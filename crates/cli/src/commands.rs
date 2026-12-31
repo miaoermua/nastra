@@ -1,0 +1,529 @@
+//! Command definitions and dispatch, testable against a fake `ApiClient`.
+
+use crate::client::{check_response, ApiClient, ClientError, ExitCode};
+use clap::{Parser, Subcommand};
+use serde_json::{json, Value};
+use std::io::Write;
+
+const API: &str = "/api/v1";
+
+fn cell(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "-".into(),
+        other => other.to_string(),
+    }
+}
+
+#[derive(Debug, Parser)]
+#[command(name = "nastra", version, about = "Nastra command-line client")]
+pub struct Cli {
+    /// Remote host URL; defaults to the local Unix socket/HTTP endpoint.
+    #[arg(long, global = true, default_value = "http://127.0.0.1:8080")]
+    pub host: String,
+    /// Output stable JSON matching the API.
+    #[arg(long, global = true)]
+    pub json: bool,
+    /// Skip confirmation prompts for dangerous operations.
+    #[arg(long, global = true)]
+    pub yes: bool,
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Overview of the host.
+    Status,
+    /// Manage modules.
+    Module {
+        #[command(subcommand)]
+        command: ModuleCommands,
+    },
+    /// Manage systemd units.
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommands,
+    },
+    /// Query journal entries.
+    Logs {
+        #[arg(long)]
+        unit: Option<String>,
+        #[arg(long)]
+        kernel: bool,
+        #[arg(long)]
+        follow: bool,
+    },
+    /// Connect to a remote host.
+    Login { url: String },
+    /// Recovery commands requiring root and a stopped nastra-web.
+    Admin {
+        #[command(subcommand)]
+        command: AdminCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ModuleCommands {
+    List,
+    Enable { id: String },
+    Disable { id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ServiceCommands {
+    List {
+        #[arg(long)]
+        failed: bool,
+    },
+    Restart {
+        name: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AdminCommands {
+    ResetPassword { user: String },
+    DisableModule { id: String },
+}
+
+/// Output to a writer so tests can assert both table and JSON rendering.
+pub fn run(
+    cli: &Cli,
+    client: &dyn ApiClient,
+    out: &mut impl Write,
+) -> Result<ExitCode, ClientError> {
+    match &cli.command {
+        Commands::Status => {
+            let data = check_response(client.get(&format!("{API}/system"))?)?;
+            render(cli, out, &data, |w, v| {
+                let _ = writeln!(w, "HOSTNAME\tDISTRO\tKERNEL\tUPTIME");
+                let _ = writeln!(
+                    w,
+                    "{}\t{}\t{}\t{}",
+                    cell(&v["hostname"]),
+                    cell(&v["distro"]),
+                    cell(&v["kernel"]),
+                    cell(&v["uptime_seconds"])
+                );
+            })
+        }
+        Commands::Module { command } => match command {
+            ModuleCommands::List => {
+                let data = check_response(client.get(&format!("{API}/modules"))?)?;
+                render(cli, out, &data, |w, v| {
+                    let _ = writeln!(w, "ID\tSTATE\tPROVIDER\tNAME");
+                    if let Some(items) = v.as_array() {
+                        for m in items {
+                            let _ = writeln!(
+                                w,
+                                "{}\t{}\t{}\t{}",
+                                cell(&m["id"]),
+                                cell(&m["state"]),
+                                cell(&m["provider"]),
+                                cell(&m["name"]["en"])
+                            );
+                        }
+                    }
+                })
+            }
+            ModuleCommands::Enable { id } => set_module(cli, client, out, id, true),
+            ModuleCommands::Disable { id } => set_module(cli, client, out, id, false),
+        },
+        Commands::Service { command } => match command {
+            ServiceCommands::List { failed } => {
+                let data = check_response(client.get(&format!("{API}/modules/services/units"))?)?;
+                let items: Vec<Value> = data
+                    .as_array()
+                    .map(|v| {
+                        v.iter()
+                            .filter(|u| !failed || u["active_state"] != "active")
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let items = Value::Array(items);
+                render(cli, out, &items, |w, v| {
+                    let _ = writeln!(w, "UNIT\tACTIVE\tSUB\tENABLED");
+                    if let Some(items) = v.as_array() {
+                        for u in items {
+                            let _ = writeln!(
+                                w,
+                                "{}\t{}\t{}\t{}",
+                                cell(&u["name"]),
+                                cell(&u["active_state"]),
+                                cell(&u["sub_state"]),
+                                cell(&u["enabled"])
+                            );
+                        }
+                    }
+                })
+            }
+            ServiceCommands::Restart { name } => {
+                let path = format!("{API}/modules/services/units/{name}/restart");
+                let data = check_response(client.post(&path, None)?)?;
+                render(cli, out, &data, |w, v| {
+                    let _ = writeln!(w, "queued restart as {}", cell(&v["job_id"]));
+                })
+            }
+        },
+        Commands::Logs {
+            unit,
+            kernel,
+            follow,
+        } => {
+            let mut query = Vec::new();
+            if let Some(unit) = unit {
+                query.push(format!("unit={unit}"));
+            }
+            if *kernel {
+                query.push("kernel=true".into());
+            }
+            if *follow {
+                query.push("follow=true".into());
+            }
+            let suffix = if query.is_empty() {
+                String::new()
+            } else {
+                format!("?{}", query.join("&"))
+            };
+            let path = format!("{API}/modules/logs/entries{suffix}");
+            let data = check_response(client.get(&path)?)?;
+            render(cli, out, &data, |w, v| {
+                let _ = writeln!(w, "TIMESTAMP\tUNIT\tPRIORITY\tMESSAGE");
+                if let Some(items) = v.as_array() {
+                    for e in items {
+                        let _ = writeln!(
+                            w,
+                            "{}\t{}\t{}\t{}",
+                            cell(&e["timestamp"]),
+                            cell(&e["unit"]),
+                            cell(&e["priority"]),
+                            cell(&e["message"])
+                        );
+                    }
+                }
+            })
+        }
+        Commands::Login { url } => {
+            // Persist host selection for subsequent commands.
+            let config_dir = dirs_config();
+            std::fs::create_dir_all(&config_dir).map_err(|e| ClientError::Connection {
+                host: url.clone(),
+                detail: e.to_string(),
+            })?;
+            std::fs::write(config_dir.join("host"), url).map_err(|e| ClientError::Connection {
+                host: url.clone(),
+                detail: e.to_string(),
+            })?;
+            let _ = writeln!(out, "connected to {url}");
+            Ok(ExitCode::Ok)
+        }
+        Commands::Admin { command } => {
+            if !cli.yes {
+                let _ = writeln!(
+                    out,
+                    "dangerous recovery command: pass --yes to confirm (requires root and stopped nastra-web)"
+                );
+                return Ok(ExitCode::OperationFailed);
+            }
+            let (target, payload) = match command {
+                AdminCommands::ResetPassword { user } => ("reset-password", json!({"user": user})),
+                AdminCommands::DisableModule { id } => ("disable-module", json!({"id": id})),
+            };
+            let path = format!("{API}/admin/{target}");
+            let data = check_response(client.post(&path, Some(&payload))?)?;
+            render(cli, out, &data, |w, v| {
+                let _ = writeln!(w, "{}", cell(v));
+            })
+        }
+    }
+}
+
+fn set_module(
+    cli: &Cli,
+    client: &dyn ApiClient,
+    out: &mut impl Write,
+    id: &str,
+    enabled: bool,
+) -> Result<ExitCode, ClientError> {
+    let path = format!("{API}/modules/{id}");
+    let data = check_response(client.patch(&path, &json!({"enabled": enabled}))?)?;
+    render(cli, out, &data, |w, v| {
+        let _ = writeln!(w, "{}\t{}", cell(&v["id"]), cell(&v["state"]));
+    })
+}
+
+fn render(
+    cli: &Cli,
+    out: &mut impl Write,
+    data: &Value,
+    table: impl FnOnce(&mut dyn Write, &Value),
+) -> Result<ExitCode, ClientError> {
+    if cli.json {
+        let _ = serde_json::to_writer_pretty(&mut *out, data)
+            .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+        let _ = writeln!(out);
+    } else {
+        table(out, data);
+    }
+    Ok(ExitCode::Ok)
+}
+
+fn dirs_config() -> std::path::PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            std::path::PathBuf::from(home).join(".config")
+        })
+        .join("nastra")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::{exit_code_for, Response};
+    use std::cell::RefCell;
+
+    struct FakeClient {
+        responses: RefCell<std::collections::VecDeque<Result<Response, ClientError>>>,
+        calls: RefCell<Vec<(String, String)>>,
+    }
+
+    impl FakeClient {
+        fn new(responses: Vec<Result<Response, ClientError>>) -> Self {
+            Self {
+                responses: RefCell::new(responses.into()),
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl ApiClient for FakeClient {
+        fn get(&self, path: &str) -> Result<Response, ClientError> {
+            self.calls.borrow_mut().push(("GET".into(), path.into()));
+            self.responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
+        }
+        fn post(&self, path: &str, _body: Option<&Value>) -> Result<Response, ClientError> {
+            self.calls.borrow_mut().push(("POST".into(), path.into()));
+            self.responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
+        }
+        fn patch(&self, path: &str, _body: &Value) -> Result<Response, ClientError> {
+            self.calls.borrow_mut().push(("PATCH".into(), path.into()));
+            self.responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
+        }
+    }
+
+    fn ok(body: Value) -> Result<Response, ClientError> {
+        Ok(Response { status: 200, body })
+    }
+
+    fn cli(command: Commands, json: bool) -> Cli {
+        Cli {
+            host: "http://fake".into(),
+            json,
+            yes: true,
+            command,
+        }
+    }
+
+    #[test]
+    fn clap_parses_all_documented_commands_and_flags() {
+        let parsed =
+            Cli::try_parse_from(["nastra", "status", "--json", "--host", "nastra.local"]).unwrap();
+        assert!(parsed.json);
+        assert_eq!(parsed.host, "nastra.local");
+        assert!(matches!(parsed.command, Commands::Status));
+
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "module", "enable", "services"]).unwrap().command,
+            Commands::Module { command: ModuleCommands::Enable { id } } if id == "services"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "service", "list", "--failed"])
+                .unwrap()
+                .command,
+            Commands::Service {
+                command: ServiceCommands::List { failed: true }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "service", "restart", "ssh.service"]).unwrap().command,
+            Commands::Service { command: ServiceCommands::Restart { name } } if name == "ssh.service"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "logs", "--unit", "ssh.service", "--kernel", "--follow"])
+                .unwrap()
+                .command,
+            Commands::Logs { unit: Some(u), kernel: true, follow: true } if u == "ssh.service"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "login", "https://nastra.local"]).unwrap().command,
+            Commands::Login { url } if url == "https://nastra.local"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "admin", "reset-password", "alice", "--yes"])
+                .unwrap()
+                .command,
+            Commands::Admin { command: AdminCommands::ResetPassword { user } } if user == "alice"
+        ));
+        assert!(Cli::try_parse_from(["nastra", "unknown"]).is_err());
+    }
+
+    #[test]
+    fn exit_codes_match_docs() {
+        assert_eq!(u8::from(ExitCode::Ok), 0);
+        assert_eq!(u8::from(ExitCode::OperationFailed), 1);
+        assert_eq!(u8::from(ExitCode::ArgumentError), 2);
+        assert_eq!(u8::from(ExitCode::ConnectionError), 3);
+        assert_eq!(u8::from(ExitCode::PermissionDenied), 4);
+        assert_eq!(
+            exit_code_for(&ClientError::Connection {
+                host: "x".into(),
+                detail: "err".into()
+            }),
+            ExitCode::ConnectionError
+        );
+        assert_eq!(
+            exit_code_for(&ClientError::Api {
+                code: "FORBIDDEN".into(),
+                message: "no".into()
+            }),
+            ExitCode::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn table_and_json_output() {
+        let data =
+            json!({"hostname": "nas", "distro": "Linux", "kernel": "6.1", "uptime_seconds": 12});
+        let mut out = Vec::new();
+        let client = FakeClient::new(vec![ok(data.clone())]);
+        assert_eq!(
+            run(&cli(Commands::Status, false), &client, &mut out),
+            Ok(ExitCode::Ok)
+        );
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains("nas\tLinux\t6.1\t12"));
+        assert_eq!(
+            client.calls.borrow()[0],
+            ("GET".into(), "/api/v1/system".into())
+        );
+
+        let mut out = Vec::new();
+        let client = FakeClient::new(vec![ok(data)]);
+        assert_eq!(
+            run(&cli(Commands::Status, true), &client, &mut out),
+            Ok(ExitCode::Ok)
+        );
+        let rendered: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(rendered["hostname"], "nas");
+    }
+
+    #[test]
+    fn module_enable_and_disable_hit_patch_endpoint() {
+        let mut out = Vec::new();
+        let client = FakeClient::new(vec![ok(json!({"id": "services", "state": "active"}))]);
+        assert_eq!(
+            run(
+                &cli(
+                    Commands::Module {
+                        command: ModuleCommands::Enable {
+                            id: "services".into()
+                        }
+                    },
+                    false
+                ),
+                &client,
+                &mut out
+            ),
+            Ok(ExitCode::Ok)
+        );
+        assert_eq!(
+            client.calls.borrow()[0],
+            ("PATCH".into(), "/api/v1/modules/services".into())
+        );
+        assert!(String::from_utf8(out).unwrap().contains("services\tactive"));
+    }
+
+    #[test]
+    fn service_restart_posts_and_json_error_maps_to_exit_code() {
+        let mut out = Vec::new();
+        let client = FakeClient::new(vec![ok(json!({"job_id": "job-1"}))]);
+        assert_eq!(
+            run(
+                &cli(
+                    Commands::Service {
+                        command: ServiceCommands::Restart {
+                            name: "ssh.service".into()
+                        }
+                    },
+                    false
+                ),
+                &client,
+                &mut out
+            ),
+            Ok(ExitCode::Ok)
+        );
+        assert_eq!(
+            client.calls.borrow()[0],
+            (
+                "POST".into(),
+                "/api/v1/modules/services/units/ssh.service/restart".into()
+            )
+        );
+        assert!(String::from_utf8(out).unwrap().contains("job-1"));
+
+        let mut out = Vec::new();
+        let client = FakeClient::new(vec![Ok(Response {
+            status: 403,
+            body: json!({"code": "MODULE_DISABLED", "message": "disabled", "request_id": "r1"}),
+        })]);
+        assert_eq!(
+            run(&cli(Commands::Status, false), &client, &mut out),
+            Err(ClientError::Api {
+                code: "MODULE_DISABLED".into(),
+                message: "disabled".into()
+            })
+        );
+    }
+
+    #[test]
+    fn logs_query_includes_filters() {
+        let mut out = Vec::new();
+        let client = FakeClient::new(vec![ok(json!([]))]);
+        assert_eq!(
+            run(
+                &cli(
+                    Commands::Logs {
+                        unit: Some("ssh.service".into()),
+                        kernel: true,
+                        follow: false
+                    },
+                    true
+                ),
+                &client,
+                &mut out
+            ),
+            Ok(ExitCode::Ok)
+        );
+        assert_eq!(
+            client.calls.borrow()[0],
+            (
+                "GET".into(),
+                "/api/v1/modules/logs/entries?unit=ssh.service&kernel=true".into()
+            )
+        );
+    }
+}

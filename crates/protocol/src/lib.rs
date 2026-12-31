@@ -1,0 +1,308 @@
+//! Shared wire types for Nastra's HTTP API, SSE streams, and agent requests.
+//!
+//! All serialized types in this crate use `snake_case` field names and
+//! `SCREAMING_SNAKE_CASE` error codes. Enums that appear in JSON use
+//! `snake_case` variants; `AgentRequest` is the sole exception and uses
+//! `#[serde(tag = "op", content = "args")]` with `PascalCase` variants as
+//! documented in `docs/security.md`.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Stable error codes clients switch on. Never parse `ApiError::message`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ErrorCode {
+    /// Module is disabled or unavailable.
+    ModuleDisabled,
+    /// Operation requires a two-step plan.
+    PlanRequired,
+    /// Plan expired or the resource fingerprint changed.
+    PlanStale,
+    /// Requested systemd unit was not found.
+    ServiceNotFound,
+    /// Authentication is required or failed.
+    Unauthorized,
+    /// Caller lacks permission for this operation.
+    Forbidden,
+    /// Request body or parameters are invalid.
+    InvalidRequest,
+    /// Internal server error.
+    Internal,
+    /// The capability or backend is not available on this host.
+    Unsupported,
+    /// Too many authentication attempts.
+    RateLimited,
+}
+
+impl ErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ModuleDisabled => "MODULE_DISABLED",
+            Self::PlanRequired => "PLAN_REQUIRED",
+            Self::PlanStale => "PLAN_STALE",
+            Self::ServiceNotFound => "SERVICE_NOT_FOUND",
+            Self::Unauthorized => "UNAUTHORIZED",
+            Self::Forbidden => "FORBIDDEN",
+            Self::InvalidRequest => "INVALID_REQUEST",
+            Self::Internal => "INTERNAL",
+            Self::Unsupported => "UNSUPPORTED",
+            Self::RateLimited => "RATE_LIMITED",
+        }
+    }
+}
+
+/// Error response body for every `/api/v1` endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    pub code: ErrorCode,
+    pub message: String,
+    pub request_id: String,
+}
+
+impl ApiError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            request_id: Uuid::new_v4().to_string(),
+        }
+    }
+
+    pub fn with_request_id(mut self, request_id: impl Into<String>) -> Self {
+        self.request_id = request_id.into();
+        self
+    }
+}
+
+/// Lifecycle state of an asynchronous operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+}
+
+/// An asynchronous job as returned by `GET /api/v1/jobs/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: String,
+    pub status: JobStatus,
+    pub action: String,
+    pub target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub created_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<u64>,
+}
+
+/// State of a module as shown in the desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModuleState {
+    Unavailable,
+    Disabled,
+    Active,
+    External,
+    Degraded,
+}
+
+/// Host overview returned by `GET /api/v1/system`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemInfo {
+    pub hostname: String,
+    pub distro: String,
+    pub kernel: String,
+    pub uptime_seconds: u64,
+}
+
+/// One module entry returned by `GET /api/v1/modules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleSummary {
+    pub id: String,
+    pub version: String,
+    pub name: LocalizedName,
+    pub state: ModuleState,
+    pub provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub permissions: Vec<String>,
+    pub providers: Vec<String>,
+}
+
+/// Bilingual display name from `manifest.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalizedName {
+    pub zh: String,
+    pub en: String,
+}
+
+/// A systemd unit as exposed by the services module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceUnit {
+    pub name: String,
+    pub description: String,
+    pub active_state: String,
+    pub sub_state: String,
+    pub load_state: String,
+    pub enabled: bool,
+}
+
+/// A single journal log entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogEntry {
+    pub timestamp: u64,
+    pub unit: String,
+    pub priority: u8,
+    pub message: String,
+    pub cursor: String,
+}
+
+/// Query parameters for `GET /api/v1/modules/logs/entries`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogQuery {
+    pub unit: Option<String>,
+    pub kernel: bool,
+    pub priority: Option<u8>,
+    pub since: Option<u64>,
+    pub cursor: Option<String>,
+}
+
+/// A step inside a dangerous-operation plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanStep {
+    pub description: String,
+    pub operation: String,
+}
+
+/// A two-step plan for dangerous operations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub id: String,
+    pub action: String,
+    pub target: String,
+    pub steps: Vec<PlanStep>,
+    pub impact: String,
+    pub resource_fingerprint: String,
+    pub created_at: u64,
+    pub expires_at: u64,
+}
+
+/// SSE event frames emitted by `/api/v1/events` and log streams.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    JobUpdated { job: Job },
+    ModuleStateChanged { id: String, state: ModuleState },
+    Log { entry: LogEntry },
+    Heartbeat { timestamp: u64 },
+}
+
+/// Whitelisted privileged operations accepted by `nastra-agent`.
+///
+/// There is deliberately no arbitrary command variant. Serialization uses
+/// `#[serde(tag = "op", content = "args")]` per `docs/security.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", content = "args")]
+pub enum AgentRequest {
+    StartUnit { name: String },
+    StopUnit { name: String },
+    RestartUnit { name: String },
+    EnableUnit { name: String },
+    DisableUnit { name: String },
+}
+
+impl AgentRequest {
+    pub fn unit_name(&self) -> &str {
+        match self {
+            Self::StartUnit { name }
+            | Self::StopUnit { name }
+            | Self::RestartUnit { name }
+            | Self::EnableUnit { name }
+            | Self::DisableUnit { name } => name,
+        }
+    }
+
+    pub fn op_name(&self) -> &'static str {
+        match self {
+            Self::StartUnit { .. } => "start",
+            Self::StopUnit { .. } => "stop",
+            Self::RestartUnit { .. } => "restart",
+            Self::EnableUnit { .. } => "enable",
+            Self::DisableUnit { .. } => "disable",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_code_wire_names_are_screaming_snake_case() {
+        assert_eq!(
+            serde_json::to_value(ErrorCode::ModuleDisabled).unwrap(),
+            serde_json::json!("MODULE_DISABLED")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::PlanStale).unwrap(),
+            serde_json::json!("PLAN_STALE")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::ServiceNotFound).unwrap(),
+            serde_json::json!("SERVICE_NOT_FOUND")
+        );
+    }
+
+    #[test]
+    fn api_error_body_shape() {
+        let err = ApiError::new(ErrorCode::PlanRequired, "plan required").with_request_id("req-1");
+        assert_eq!(
+            serde_json::to_value(err).unwrap(),
+            serde_json::json!({
+                "code": "PLAN_REQUIRED",
+                "message": "plan required",
+                "request_id": "req-1"
+            })
+        );
+    }
+
+    #[test]
+    fn agent_request_tag_op_shape() {
+        let req = AgentRequest::RestartUnit {
+            name: "ssh.service".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&req).unwrap(),
+            serde_json::json!({"op": "RestartUnit", "args": {"name": "ssh.service"}})
+        );
+        assert!(serde_json::from_value::<AgentRequest>(
+            serde_json::json!({"op": "Exec", "args": {"cmd": "rm -rf /"}})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn module_states_are_snake_case() {
+        assert_eq!(
+            serde_json::to_value(ModuleState::Unavailable).unwrap(),
+            serde_json::json!("unavailable")
+        );
+        assert_eq!(
+            serde_json::to_value(ModuleState::External).unwrap(),
+            serde_json::json!("external")
+        );
+    }
+
+    #[test]
+    fn event_tag_shape() {
+        let ev = Event::Heartbeat { timestamp: 42 };
+        assert_eq!(
+            serde_json::to_value(ev).unwrap(),
+            serde_json::json!({"type": "heartbeat", "timestamp": 42})
+        );
+    }
+}
