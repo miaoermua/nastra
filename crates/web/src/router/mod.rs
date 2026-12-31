@@ -6,6 +6,7 @@
 //! state-changing calls.
 
 pub mod notifications;
+pub mod resources;
 pub mod services;
 
 use axum::http::{HeaderMap, StatusCode};
@@ -33,6 +34,7 @@ pub const PERM_FILES_WRITE: &str = "files.write";
 pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(services::routes())
+        .merge(resources::routes())
         .merge(notifications::routes())
 }
 
