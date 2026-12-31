@@ -35,7 +35,7 @@ export function Desktop() {
     setOpenMode,
     hideIcon,
     setIconOrder,
-    setTaskManagerOpen,
+    setResourceMonitorOpen,
   } = useWindowStore();
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [selected, setSelected] = useState<ModuleKey | null>(null);
@@ -109,7 +109,7 @@ export function Desktop() {
       y,
       items: [
         { type: "action", label: t("desktop.refresh"), onSelect: () => void modulesQuery.refetch() },
-        { type: "action", label: t("desktop.taskManager"), onSelect: () => setTaskManagerOpen(true) },
+        { type: "action", label: t("desktop.resourceMonitor"), onSelect: () => setResourceMonitorOpen(true) },
         { type: "separator" },
         { type: "action", label: t("nav.settings"), onSelect: () => openApp("settings") },
       ],

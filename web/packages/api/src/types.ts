@@ -58,6 +58,8 @@ export interface SystemInfo {
   distro: string;
   kernel: string;
   uptime_seconds: number;
+  /** nastra-web version, when the server reports it (additive field). */
+  nastra_version?: string;
 }
 
 /** GET /api/v1/modules — mirrors protocol `ModuleSummary`. */
@@ -149,4 +151,46 @@ export interface Plan {
   resource_fingerprint: string;
   created_at: number;
   expires_at: number;
+}
+
+/** CPU usage of one sampling tick, 0-100 per entry. */
+export interface CpuUsage {
+  total_percent: number;
+  per_core: number[];
+}
+
+/** Memory usage in bytes. `available_bytes` is what the kernel reports as
+ * reclaimable, not `total - used`. */
+export interface MemoryUsage {
+  total_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  swap_total_bytes: number;
+  swap_used_bytes: number;
+}
+
+/** One process row in the resource snapshot (ps/cgroup sample). */
+export interface ResourceProcess {
+  pid: number;
+  ppid: number;
+  name: string;
+  user: string;
+  cpu_percent: number;
+  /** Resident set size in bytes. */
+  memory_bytes: number;
+  /** Single-letter state (R, S, D, Z, ...). */
+  state: string;
+}
+
+/** GET /api/v1/system/resources — one snapshot of host resource usage. The
+ * resource monitor polls this every 2s (docs/design.md). */
+export interface SystemResources {
+  /** Unix epoch seconds. */
+  timestamp: number;
+  cpu: CpuUsage;
+  memory: MemoryUsage;
+  /** 1, 5 and 15 minute load average. */
+  load_average: [number, number, number];
+  process_count: number;
+  processes: ResourceProcess[];
 }

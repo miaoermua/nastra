@@ -23,7 +23,7 @@ export function Taskbar() {
     restoreWindow,
     closeWindow,
     setActive,
-    setTaskManagerOpen,
+    setResourceMonitorOpen,
   } = useWindowStore();
   const [menu, setMenu] = useState<MenuState | null>(null);
 
@@ -54,7 +54,7 @@ export function Taskbar() {
       x,
       y,
       items: [
-        { type: "action", label: t("desktop.taskManager"), onSelect: () => setTaskManagerOpen(true) },
+        { type: "action", label: t("desktop.resourceMonitor"), onSelect: () => setResourceMonitorOpen(true) },
         { type: "separator" },
         { type: "action", label: t("nav.settings"), onSelect: () => activate("settings") },
       ],
@@ -118,9 +118,9 @@ export function Taskbar() {
       })}
       <button
         type="button"
-        onClick={() => setTaskManagerOpen(true)}
-        title={t("desktop.taskManager")}
-        aria-label={t("desktop.taskManager")}
+        onClick={() => setResourceMonitorOpen(true)}
+        title={t("desktop.resourceMonitor")}
+        aria-label={t("desktop.resourceMonitor")}
         className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-800"
       >
         <Activity size={16} strokeWidth={2} />

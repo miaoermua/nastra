@@ -15,7 +15,7 @@ import { Card, CardBody } from "@nastra/ui";
 import { Sidebar } from "./components/Sidebar";
 import { Desktop } from "./components/Desktop";
 import { Taskbar } from "./components/Taskbar";
-import { TaskManager } from "./components/TaskManager";
+import { ResourceMonitor } from "./components/ResourceMonitor";
 import { MODULE_ICONS } from "./components/moduleIcons";
 import { useWindowStore, type ModuleKey } from "./store";
 
@@ -182,7 +182,7 @@ function WindowLayer() {
 }
 
 export default function App() {
-  const { taskManagerOpen } = useWindowStore();
+  const { resourceMonitorOpen } = useWindowStore();
 
   return (
     <BrowserRouter>
@@ -198,7 +198,7 @@ export default function App() {
           </main>
         </div>
         <Taskbar />
-        {taskManagerOpen && <TaskManager />}
+        {resourceMonitorOpen && <ResourceMonitor />}
       </div>
     </BrowserRouter>
   );
