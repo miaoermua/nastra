@@ -50,6 +50,19 @@ v0.1 没有这类操作。流程：
 
 直接调用需要计划的操作时返回 `PLAN_REQUIRED`。
 
+## 模块开关
+
+`PATCH /api/v1/modules/{id}` 的请求体：
+
+```json
+{ "enabled": true }
+```
+
+- `enabled: true` 启用模块：启动后端路由、在桌面显示；`false` 禁用：停止任务、断开连接、桌面不显示。
+- 切换 Provider 时另传 `"provider": "docker"`，与 `enabled` 可分别提交。
+- 条件不满足（`unavailable`）的模块拒绝启用，返回 `MODULE_UNAVAILABLE`。
+- CLI 的 `nastra module enable/disable <id>` 就是这个接口，见 [CLI](cli.md)。
+
 ## 错误
 
 ```json

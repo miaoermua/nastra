@@ -1,0 +1,75 @@
+# 配置布局
+
+配置集中在 `/etc/nastra`，数据集中在 `/var/lib/nastra`，运行时状态在 `/run/nastra`。程序目录 `/usr` 下不放任何可变状态。
+
+```text
+/etc/nastra/
+  nastra.toml                 主配置
+  modules.d/<id>.toml         每个模块的启用状态与 Provider 选择
+  files/allowed-dirs          文件模块允许目录，见下
+/var/lib/nastra/
+  nastra.db                   Turso 数据库
+  backups/                    每日与迁移前备份
+  certs/                      导入的证书
+  keys/                       密钥（0600，仅 nastra 用户可读）
+/run/nastra/
+  agent.sock                  agent 的 Unix Socket
+  modules/<id>.sock           独立进程模块的 Socket
+  files-helper-<uid>.sock     文件辅助进程的 Socket
+```
+
+## 主配置 nastra.toml
+
+```toml
+[server]
+listen = "0.0.0.0:8443"
+session_ttl_days = 7
+
+[data]
+dir = "/var/lib/nastra"
+
+[logging]
+level = "info"
+```
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `server.listen` | `0.0.0.0:8443` | 监听地址。建议只在内网或 Tailscale 上监听 |
+| `server.session_ttl_days` | `7` | Web 会话有效期 |
+| `data.dir` | `/var/lib/nastra` | 数据目录 |
+| `logging.level` | `info` | `error` / `warn` / `info` / `debug` |
+
+没写的字段用默认值。配置文件不存在时按全默认启动，不自动生成。
+
+## 模块配置 modules.d
+
+每个模块一个文件，只存用户的意图，不存系统状态：
+
+```toml
+enabled = true
+provider = "docker"
+```
+
+文件不存在时按清单默认值处理：默认启用、默认 Provider。
+
+## 文件模块允许目录
+
+`/etc/nastra/files/allowed-dirs`，每行一条：
+
+```text
+/home/alma/Documents  文档  rw
+/mnt/data             数据  r
+```
+
+格式：绝对路径、显示名、`r` 或 `rw`。规则与[安全模型](security.md)一致：默认没有条目（文件模块 `unavailable`），不允许 `/`，条目之间不允许互相包含。管理员在“设置”里增删时同步写这个文件，两边以文件为准。
+
+## 修改后如何生效
+
+| 改动 | 生效方式 |
+|---|---|
+| `nastra.toml` 的 `server.*` | 重启 `nastra-web` |
+| `logging.level` | 发送 `SIGHUP`，重载不重启 |
+| `modules.d/` | `nastra-web` 监听目录变化自动重载；也可以在设置里改，效果相同 |
+| `files/allowed-dirs` | 在设置里改立即生效；手改文件后自动重载 |
+
+原则：能通过设置界面改的优先用界面，手改文件是等效路径，不是特权路径。`nastra admin` 在 `nastra-web` 停止时可以直接读改这些文件，见 [CLI](cli.md)。

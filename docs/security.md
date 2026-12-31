@@ -30,7 +30,7 @@ pub enum AgentRequest {
 ## 文件访问
 
 - 每个 Nastra 用户对应一个已有的 Linux 用户，由管理员在“设置”中指定，存入数据库。不允许映射到 root。
-- `nastra-web` 自己不读写用户文件。agent 启动一个以目标 UID 运行的辅助进程 `nastra-files`，web 通过 Unix Socket 与它通信，空闲后退出。
+- `nastra-web` 自己不读写用户文件。agent 启动一个以目标 UID 运行的辅助进程 `nastra-files`，web 通过 Unix Socket 与它通信，空闲后退出。这个辅助进程和文件模块由同一个软件包 `nastra-files` 提供，装了文件模块就有它，卸载即消失。
 - 使用 `openat2` 和 `RESOLVE_BENEATH` 防止通过符号链接或 `..` 逃出允许的目录。
 
 允许目录的规则：
@@ -49,6 +49,8 @@ pub enum AgentRequest {
 - 默认不建议直接暴露到公网。推荐 Tailscale 或 WireGuard。
 - 首次启动生成一次性初始化码，写入本机日志，不设默认密码。
 - 登录限速；支持 TOTP。
+
+账号体系、角色划分、会话与令牌规则见[权限与角色](access.md)。登录用 Nastra 独立账号，不依赖 PAM。
 
 ## 不在防护范围内
 
