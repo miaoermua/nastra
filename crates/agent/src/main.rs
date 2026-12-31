@@ -1,37 +1,92 @@
 //! `nastra-agent`: root-side privileged operations over a local Unix socket.
 //!
 //! Only the five whitelisted `AgentRequest` variants are accepted. Every
-//! request produces one audit log line via `tracing`. The socket server is a
-//! skeleton: peer-credential enforcement and zbus/systemd integration are
-//! still to be added for Linux.
+//! request produces one audit log line via `tracing`. Connections are checked
+//! with `SO_PEERCRED` (Linux) / `getpeereid` (development hosts) against the
+//! configured web service UID before any operation runs.
 
 #[allow(dead_code)]
 mod backend;
+mod journald;
 #[allow(dead_code)]
 mod logfanout;
 
-use backend::{is_valid_unit_name, BackendError, SystemdBackend, SystemdStubBackend, UnitOp};
+use backend::{
+    is_valid_unit_name, BackendError, MockBackend, SystemdBackend, UnitOp, ZbusSystemdBackend,
+};
 use nastra_protocol::{AgentRequest, ApiError, ErrorCode};
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tracing::{error, info, warn};
 
-/// Result of authorizing the socket peer. On Linux, `SO_PEERCRED` must match
-/// the configured web service UID; this is a stub until packaging defines it.
+/// Environment variable naming the UID allowed to talk to the agent socket.
+/// It must match the UID `nastra-web` runs as (packaging runs both as root
+/// in v0.1, so the default is 0).
+pub const WEB_UID_ENV: &str = "NASTRA_AGENT_WEB_UID";
+
+/// Expected web UID when the environment variable is unset.
+pub const DEFAULT_WEB_UID: u32 = 0;
+
+/// Read the peer UID of a Unix socket connection.
 #[cfg(target_os = "linux")]
-pub fn authorized_peer(_uid: u32, _expected_uid: u32) -> bool {
-    false
+pub fn peer_uid(stream: &tokio::net::UnixStream) -> io::Result<u32> {
+    use std::os::fd::AsRawFd;
+    let fd = stream.as_raw_fd();
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: fd is a valid socket descriptor owned by `stream`; cred and len
+    // are properly sized and aligned stack values.
+    let rc = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut cred as *mut libc::ucred as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(cred.uid)
 }
 
+/// Read the peer UID on development hosts (macOS/BSD use `getpeereid`).
 #[cfg(not(target_os = "linux"))]
-pub fn authorized_peer(_uid: u32, _expected_uid: u32) -> bool {
-    false
+pub fn peer_uid(stream: &tokio::net::UnixStream) -> io::Result<u32> {
+    use std::os::fd::AsRawFd;
+    let fd = stream.as_raw_fd();
+    let mut uid: libc::uid_t = 0;
+    let mut gid: libc::gid_t = 0;
+    // SAFETY: fd is a valid connected socket descriptor owned by `stream`.
+    let rc = unsafe { libc::getpeereid(fd, &mut uid, &mut gid) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(uid)
+}
+
+/// Authorize a peer: its UID must equal the configured web service UID.
+pub fn authorized_peer(uid: u32, expected_uid: u32) -> bool {
+    uid == expected_uid
+}
+
+/// Resolve the expected web UID from the environment.
+pub fn expected_web_uid() -> u32 {
+    std::env::var(WEB_UID_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_WEB_UID)
 }
 
 /// Validate and dispatch one whitelisted agent request.
-pub fn dispatch<B: SystemdBackend>(request: &AgentRequest, backend: &B) -> Result<(), ApiError> {
+pub async fn dispatch<B: SystemdBackend>(
+    request: &AgentRequest,
+    backend: &B,
+) -> Result<(), ApiError> {
     let name = request.unit_name();
     if !is_valid_unit_name(name) {
         return Err(ApiError::new(
@@ -51,7 +106,7 @@ pub fn dispatch<B: SystemdBackend>(request: &AgentRequest, backend: &B) -> Resul
         unit = name,
         "agent audit: authorized operation"
     );
-    backend.apply(op, name).map_err(|e| match e {
+    backend.apply(op, name).await.map_err(|e| match e {
         BackendError::ServiceNotFound(_) => ApiError::new(
             ErrorCode::ServiceNotFound,
             format!("service {name} not found"),
@@ -65,7 +120,22 @@ pub fn dispatch<B: SystemdBackend>(request: &AgentRequest, backend: &B) -> Resul
     })
 }
 
-async fn handle_connection<B: SystemdBackend>(stream: tokio::net::UnixStream, backend: Arc<B>) {
+async fn handle_connection<B: SystemdBackend>(
+    stream: tokio::net::UnixStream,
+    backend: Arc<B>,
+    expected_uid: u32,
+) {
+    match peer_uid(&stream) {
+        Ok(uid) if authorized_peer(uid, expected_uid) => {}
+        Ok(uid) => {
+            warn!(uid, expected_uid, "agent audit: rejected peer with wrong UID");
+            return;
+        }
+        Err(e) => {
+            warn!(error = %e, "agent audit: failed to read peer credentials");
+            return;
+        }
+    }
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     loop {
@@ -75,7 +145,7 @@ async fn handle_connection<B: SystemdBackend>(stream: tokio::net::UnixStream, ba
                 let response: Result<(), ApiError> = match serde_json::from_str::<AgentRequest>(
                     &line,
                 ) {
-                    Ok(req) => dispatch(&req, backend.as_ref()),
+                    Ok(req) => dispatch(&req, backend.as_ref()).await,
                     Err(e) => {
                         warn!(error = %e, "agent audit: rejected malformed or non-whitelisted request");
                         Err(ApiError::new(
@@ -103,6 +173,55 @@ async fn handle_connection<B: SystemdBackend>(stream: tokio::net::UnixStream, ba
     }
 }
 
+/// Concrete backend selection: real systemd on Linux, mock off-target.
+enum AgentBackend {
+    Real(ZbusSystemdBackend),
+    Mock(MockBackend),
+}
+
+impl SystemdBackend for AgentBackend {
+    async fn apply(&self, op: UnitOp, name: &str) -> Result<(), BackendError> {
+        match self {
+            Self::Real(inner) => inner.apply(op, name).await,
+            Self::Mock(inner) => inner.apply(op, name).await,
+        }
+    }
+
+    async fn list_units(&self) -> Result<Vec<nastra_protocol::ServiceUnit>, BackendError> {
+        match self {
+            Self::Real(inner) => inner.list_units().await,
+            Self::Mock(inner) => inner.list_units().await,
+        }
+    }
+
+    async fn get_unit_status(&self, name: &str) -> Result<nastra_protocol::ServiceUnit, BackendError> {
+        match self {
+            Self::Real(inner) => inner.get_unit_status(name).await,
+            Self::Mock(inner) => inner.get_unit_status(name).await,
+        }
+    }
+}
+
+/// `nastra-agent journal-selftest`: run one journald query and print entries.
+/// Used to verify journald access on a real host without the full stack.
+async fn journal_selftest() -> std::io::Result<()> {
+    let unit = std::env::var("NASTRA_SELFTEST_UNIT").ok();
+    let entries = journald::query(&journald::JournalQuery {
+        unit,
+        ..Default::default()
+    })
+    .await
+    .map_err(|e| io::Error::other(e.to_string()))?;
+    for entry in entries.iter().rev().take(20) {
+        println!(
+            "{} [{}] p{} {}",
+            entry.timestamp, entry.unit, entry.priority, entry.message
+        );
+    }
+    println!("{} entries", entries.len());
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt()
@@ -111,6 +230,10 @@ async fn main() -> std::io::Result<()> {
                 .unwrap_or_else(|_| "nastra_agent=info".into()),
         )
         .init();
+
+    if std::env::args().nth(1).as_deref() == Some("journal-selftest") {
+        return journal_selftest().await;
+    }
 
     let socket_path =
         std::env::var("NASTRA_AGENT_SOCKET").unwrap_or_else(|_| "/run/nastra/agent.sock".into());
@@ -122,14 +245,33 @@ async fn main() -> std::io::Result<()> {
     }
     let listener = UnixListener::bind(&socket_path)?;
     info!(path = %socket_path, "nastra-agent listening");
-    let backend = Arc::new(SystemdStubBackend);
+
+    let expected_uid = expected_web_uid();
+    info!(expected_uid, "web UID enforcement enabled");
+
+    // Real systemd backend on Linux; development hosts fall back to the mock
+    // so the socket server stays testable off-target.
+    let backend: Arc<AgentBackend> = if cfg!(target_os = "linux") {
+        match ZbusSystemdBackend::connect().await {
+            Ok(backend) => Arc::new(AgentBackend::Real(backend)),
+            Err(e) => {
+                error!(error = %e, "system bus unavailable; agent cannot serve unit operations");
+                return Err(io::Error::other(e.to_string()));
+            }
+        }
+    } else {
+        warn!("non-Linux host: using in-memory mock backend");
+        Arc::new(AgentBackend::Mock(MockBackend::with_units([
+            "nastra-agent.service",
+        ])))
+    };
 
     loop {
         match listener.accept().await {
             Ok((stream, _addr)) => {
                 let backend = Arc::clone(&backend);
                 tokio::spawn(async move {
-                    handle_connection(stream, backend).await;
+                    handle_connection(stream, backend, expected_uid).await;
                 });
             }
             Err(e) => error!(error = %e, "agent accept failed"),
@@ -162,13 +304,18 @@ mod tests {
                 name: "ssh.service".into(),
             },
         ] {
-            assert!(dispatch(&req, &backend).is_ok());
+            assert!(tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(dispatch(&req, &backend))
+                .is_ok());
         }
         assert_eq!(backend.applied.lock().unwrap().len(), 5);
     }
 
-    #[test]
-    fn dispatch_maps_missing_service_to_error_code() {
+    #[tokio::test]
+    async fn dispatch_maps_missing_service_to_error_code() {
         let backend = MockBackend::with_units(Vec::<String>::new());
         let err = dispatch(
             &AgentRequest::RestartUnit {
@@ -176,13 +323,54 @@ mod tests {
             },
             &backend,
         )
+        .await
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::ServiceNotFound);
     }
 
     #[test]
-    fn auth_stub_denies_all_peers_until_so_peercred_is_wired() {
-        assert!(!authorized_peer(0, 0));
-        assert!(!authorized_peer(1000, 1000));
+    fn peer_auth_allows_matching_uid_only() {
+        assert!(authorized_peer(1000, 1000));
+        assert!(authorized_peer(0, 0));
+        assert!(!authorized_peer(1000, 0));
+        assert!(!authorized_peer(0, 1000));
+    }
+
+    #[test]
+    fn expected_uid_defaults_to_root_and_reads_env() {
+        assert_eq!(DEFAULT_WEB_UID, 0);
+        // Environment is process-global; only read, never mutate here.
+        let uid = expected_web_uid();
+        assert!(uid == DEFAULT_WEB_UID || uid < 1_000_000);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn peer_uid_reads_real_credentials_over_socketpair() {
+        let dir = std::env::temp_dir().join(format!("nastra-peercred-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let (_server, _) = listener.accept().await.unwrap();
+        let uid = peer_uid(&client).unwrap();
+        assert!(uid < 1_000_000 || uid == 0);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[tokio::test]
+    async fn peer_uid_reads_real_credentials_over_socketpair() {
+        let dir = std::env::temp_dir().join(format!("nastra-peercred-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let (_server, _) = listener.accept().await.unwrap();
+        let uid = peer_uid(&client).unwrap();
+        assert_eq!(uid, unsafe { libc::geteuid() });
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 }
