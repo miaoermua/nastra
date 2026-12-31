@@ -11,6 +11,7 @@ pub mod notifications;
 pub mod resources;
 pub mod services;
 pub mod settings;
+pub mod shares;
 pub mod storage;
 
 #[cfg(test)]
@@ -36,6 +37,8 @@ pub const PERM_NOTIFICATIONS_READ: &str = "notifications.read";
 pub const PERM_NOTIFICATIONS_WRITE: &str = "notifications.write";
 pub const PERM_FILES_READ: &str = "files.read";
 pub const PERM_FILES_WRITE: &str = "files.write";
+pub const PERM_SHARES_READ: &str = "shares.read";
+pub const PERM_SHARES_WRITE: &str = "shares.write";
 /// Coarse permission guarding the generic out-of-process module proxy.
 pub const PERM_MODULE_PROXY: &str = "modules.proxy";
 
@@ -50,6 +53,7 @@ pub fn routes() -> Router<AppState> {
         .merge(notifications::routes())
         .merge(files::routes())
         .merge(storage::routes())
+        .merge(shares::routes())
 }
 
 /// Map a database failure onto the shared error body.

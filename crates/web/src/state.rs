@@ -113,6 +113,12 @@ impl SystemdHandle {
     }
 
     /// Apply one whitelisted unit operation and refresh the fallback entry.
+    ///
+    /// On development hosts the fallback list is authoritative (the same
+    /// list `get_unit` reads): units present there are applied against the
+    /// list directly, so the state stays consistent with what the status
+    /// endpoints report; unknown units still fail like the mock backend
+    /// does.
     pub async fn apply(
         &self,
         fallback: &RwLock<Vec<ServiceUnit>>,
@@ -123,7 +129,12 @@ impl SystemdHandle {
             #[cfg(target_os = "linux")]
             Self::Real(backend) => backend.apply(op, name).await,
             Self::Dev(mock) => {
-                let result = SystemdBackend::apply(mock.as_ref(), op, name).await;
+                let known = fallback.read().unwrap().iter().any(|u| u.name == name);
+                let result = if known {
+                    Ok(())
+                } else {
+                    SystemdBackend::apply(mock.as_ref(), op, name).await
+                };
                 if result.is_ok()
                     && let Some(unit) = fallback
                         .write()
@@ -185,9 +196,10 @@ pub struct AppState {
     /// Capability registry used to evaluate module manifest conditions.
     pub capabilities: CapabilityRegistry,
     /// Capability probe evaluator (real host probes in production, fake in
-    /// tests). Shared so the shares routes and module manifests see the same
-    /// view of installed backends.
-    pub probe: Arc<dyn ProbeEvaluator + Send + Sync>,
+    /// tests). Swappable at runtime so tests can install a fake probe after
+    /// the state — and every clone of it, the router included — see the
+    /// shared inner Arc.
+    pub probe: Arc<RwLock<Arc<dyn ProbeEvaluator + Send + Sync>>>,
     /// Socket directory for out-of-process module backends; `None` uses
     /// [`crate::modules_proxy::MODULE_SOCK_DIR`].
     pub module_sock_dir: Option<std::path::PathBuf>,
@@ -331,7 +343,9 @@ impl AppState {
             journal_follow: Arc::new(tokio::sync::OnceCell::new()),
             capabilities: CapabilityRegistry::builtin()
                 .expect("built-in capability registry is malformed"),
-            probe: Arc::new(HostProbe),
+            probe: Arc::new(RwLock::new(
+                Arc::new(HostProbe) as Arc<dyn ProbeEvaluator + Send + Sync>
+            )),
             module_sock_dir: std::env::var_os(crate::modules_proxy::MODULE_SOCK_DIR_ENV)
                 .map(std::path::PathBuf::from),
         };
@@ -378,14 +392,18 @@ impl AppState {
                 // their seeded state; the manifest only confirms presence.
                 continue;
             }
-            let state =
-                module_manifest_state(&manifest, &self.capabilities, &distro, self.probe.as_ref());
+            let state = module_manifest_state(
+                &manifest,
+                &self.capabilities,
+                &distro,
+                self.probe_evaluator().as_ref(),
+            );
             let reason = if state == ModuleState::Unavailable {
                 Some(module_unavailable_reason(
                     &manifest,
                     &self.capabilities,
                     &distro,
-                    self.probe.as_ref(),
+                    self.probe_evaluator().as_ref(),
                 ))
             } else {
                 None
@@ -426,6 +444,30 @@ impl AppState {
             load_state: "loaded".into(),
             enabled,
         }
+    }
+
+    /// Build a unit record for tests (public so router tests can seed the
+    /// fallback unit list).
+    pub fn test_unit(name: &str, active: bool) -> ServiceUnit {
+        Self::unit(
+            name,
+            "",
+            if active { "active" } else { "inactive" },
+            if active { "running" } else { "dead" },
+            false,
+        )
+    }
+
+    /// Snapshot of the current capability probe evaluator (shared by every
+    /// clone of this state).
+    pub fn probe_evaluator(&self) -> Arc<dyn ProbeEvaluator + Send + Sync> {
+        self.probe.read().unwrap().clone()
+    }
+
+    /// Swap the capability probe evaluator (tests install a fake probe so
+    /// the shares routes report managed backends).
+    pub fn set_probe(&self, probe: Arc<dyn ProbeEvaluator + Send + Sync>) {
+        *self.probe.write().unwrap() = probe;
     }
 
     fn log(timestamp: u64, unit: &str, priority: u8, message: &str) -> LogEntry {
@@ -770,7 +812,7 @@ fn module_unavailable_reason(
 }
 
 /// Resolve the distro key used for package hints.
-fn distro_key() -> String {
+pub fn distro_key() -> String {
     #[cfg(target_os = "linux")]
     {
         std::fs::read_to_string("/etc/os-release")
@@ -918,5 +960,23 @@ path_exists = "/nonexistent/path/for/test"
         let modules = state.modules.read().unwrap();
         assert!(!modules.contains_key("broken"));
         assert!(modules.contains_key("settings"), "desktop still boots");
+    }
+}
+
+/// Flip a unit's active state in the fallback list (tests use it to make a
+/// shares plan stale between plan and apply).
+pub fn set_unit_active(state: &AppState, name: &str, active: bool) {
+    let mut units = state.units.write().unwrap();
+    if let Some(unit) = units.iter_mut().find(|u| u.name == name) {
+        unit.active_state = if active {
+            "active".into()
+        } else {
+            "inactive".into()
+        };
+        unit.sub_state = if active {
+            "running".into()
+        } else {
+            "dead".into()
+        };
     }
 }

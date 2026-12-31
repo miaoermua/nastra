@@ -1612,3 +1612,435 @@ async fn static_files_serve_desktop_and_spa_fallback() {
     unsafe { std::env::remove_var("NASTRA_WEB_DIST") };
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
+
+// --- shares ----------------------------------------------------------------
+
+/// Fake capability probe: reports command probes whose binary is listed as
+/// available, everything else unavailable (development-host behaviour).
+struct FakeProbe {
+    available: Vec<&'static str>,
+}
+
+impl nastra_platform::ProbeEvaluator for FakeProbe {
+    fn evaluate(&self, probe: &nastra_platform::ProbeKind) -> nastra_platform::ProbeResult {
+        let name = match probe {
+            nastra_platform::ProbeKind::Command { command, .. } => command.clone(),
+            _ => String::new(),
+        };
+        nastra_platform::ProbeResult {
+            available: self.available.iter().any(|c| *c == name),
+            detail: None,
+        }
+    }
+}
+
+/// Seed the SMB/NFS units (inactive) into the fallback unit list.
+fn seed_share_units(state: &AppState) {
+    let mut units = state.units.write().unwrap();
+    units.push(crate::state::AppState::test_unit("smbd.service", false));
+    units.push(crate::state::AppState::test_unit(
+        "nfs-server.service",
+        false,
+    ));
+}
+
+fn shares_protocol(json: &serde_json::Value, id: &str) -> serde_json::Value {
+    json["protocols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["protocol"] == id)
+        .unwrap_or_else(|| panic!("protocol {id} missing in {json}"))
+        .clone()
+}
+
+#[tokio::test]
+async fn shares_status_and_unmanaged_plan_refusal() {
+    let t = app().await;
+    let anon = send(&t.app, request(Method::GET, "/api/v1/shares", "", None)).await;
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // Dev host: probes unavailable, both protocols unmanaged but HTTP 200.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/shares", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    let protocols = json["protocols"].as_array().unwrap();
+    assert_eq!(protocols.len(), 2);
+    assert_eq!(protocols[0]["protocol"], "smb");
+    assert_eq!(protocols[1]["protocol"], "nfs");
+    for item in protocols {
+        assert_eq!(item["status"], "unmanaged");
+        assert!(item["packages"].is_array(), "{item}");
+        assert!(item["reason"].is_string());
+        assert!(item.get("service").is_none());
+    }
+
+    // Plan on an unmanaged protocol: deliberate 409, never a 500.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = read_json(resp).await;
+    assert_eq!(body["code"], "UNSUPPORTED");
+    assert!(body["message"].as_str().unwrap().contains("samba"));
+
+    // Unknown protocol: 404 SERVICE_NOT_FOUND.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/ftp/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(read_json(resp).await["code"], "SERVICE_NOT_FOUND");
+
+    // Missing/invalid body: 400 INVALID_REQUEST.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+}
+
+#[tokio::test]
+async fn shares_managed_enable_disable_round_trip() {
+    let t = app().await;
+    // Fake probe reports samba and NFS installed; seed both units (inactive).
+    t.state.set_probe(std::sync::Arc::new(FakeProbe {
+        available: vec!["smbd", "exportfs"],
+    }));
+    seed_share_units(&t.state);
+
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // Status: installed but inactive → disabled, with the resolved unit.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/shares", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let smb = shares_protocol(&read_json(resp).await, "smb");
+    assert_eq!(smb["status"], "disabled");
+    assert_eq!(smb["service"], "smbd.service");
+    assert!(smb.get("packages").is_none());
+
+    // Already-disabled plan is refused with 409 INVALID_REQUEST.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": false }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // Plan enable → 200 with two steps and an impact line.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan = read_json(resp).await;
+    let plan_id = plan["plan_id"].as_str().unwrap().to_string();
+    assert_eq!(plan["steps"].as_array().unwrap().len(), 2);
+    assert!(plan["impact"].as_str().unwrap().contains("SMB"));
+    assert!(plan["expires_at"].as_u64().unwrap() > 0);
+
+    // Unknown plan id → 404 INVALID_REQUEST.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": "no-such-plan" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // Apply → enabled, job succeeded, response carries the fresh status.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let applied = read_json(resp).await;
+    assert_eq!(applied["ok"], true);
+    assert_eq!(applied["protocol"]["status"], "enabled");
+    let job_id = applied["job_id"].as_str().unwrap().to_string();
+    let job = t.state.job(&job_id).await.unwrap().unwrap();
+    assert_eq!(job.status, nastra_protocol::JobStatus::Succeeded);
+    assert_eq!(job.action, "shares.enable");
+    assert_eq!(job.target, "smb");
+
+    // GET now says enabled.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/shares", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(
+        shares_protocol(&read_json(resp).await, "smb")["status"],
+        "enabled"
+    );
+
+    // Reusing the consumed plan → 404.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    // Already-enabled plan is refused.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // Plan disable, then flip the unit underneath it → PLAN_STALE.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": false }),
+        ),
+    )
+    .await;
+    let stale_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    crate::state::set_unit_active(&t.state, "smbd.service", false);
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": stale_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "PLAN_STALE");
+
+    // Fresh plan → apply → disabled (the unit is active again after the
+    // stale apply was refused).
+    crate::state::set_unit_active(&t.state, "smbd.service", true);
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": false }),
+        ),
+    )
+    .await;
+    let plan = read_json(resp).await;
+    let plan_id = plan["plan_id"].as_str().unwrap().to_string();
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(read_json(resp).await["protocol"]["status"], "disabled");
+}
+
+#[tokio::test]
+async fn shares_apply_rejects_plan_for_other_protocol() {
+    let t = app().await;
+    t.state.set_probe(std::sync::Arc::new(FakeProbe {
+        available: vec!["smbd", "exportfs"],
+    }));
+    seed_share_units(&t.state);
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": true }),
+        ),
+    )
+    .await;
+    let plan_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The SMB plan applied against nfs is a 400, not applied.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/nfs/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+}
+
+#[tokio::test]
+async fn shares_write_requires_admin() {
+    let t = app().await;
+    let _admin = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "viewer".into(),
+            password_hash: nastra_core::hash_password("viewer-password").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    let (session, csrf) = login(&t.app, "viewer", "viewer-password", None).await;
+
+    // Ordinary users may read...
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/shares", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // ...but not plan.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "enabled": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(read_json(resp).await["code"], "FORBIDDEN");
+
+    // ...nor apply.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/shares/smb/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": "whatever" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
