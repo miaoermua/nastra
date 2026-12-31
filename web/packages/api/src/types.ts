@@ -1,20 +1,24 @@
-// Hand-written mirror of docs/api.md until OpenAPI generation lands.
-// The server exports OpenAPI from utoipa; once that exists, regenerate these
-// types and delete this file. Clients must ignore unknown fields (docs/api.md,
-// compatibility rules), so adding fields here is safe but renaming is not.
+// Hand-written mirror of docs/api.md and crates/protocol/src/lib.rs until
+// OpenAPI generation lands. The server exports OpenAPI from utoipa; once that
+// exists, regenerate these types and delete this file. Clients must ignore
+// unknown fields (docs/api.md, compatibility rules), so adding fields here is
+// safe but renaming is not.
 
-/** Known error codes. Unknown codes from newer servers stay valid strings. */
+/** Stable error codes from the protocol crate, plus MODULE_UNAVAILABLE from
+ * docs/api.md (module toggle endpoint rejects enabling an unavailable module).
+ * Unknown codes from newer servers stay valid strings. */
 export const ERROR_CODES = [
-  "SERVICE_NOT_FOUND",
   "MODULE_DISABLED",
+  "MODULE_UNAVAILABLE",
   "PLAN_REQUIRED",
   "PLAN_STALE",
+  "SERVICE_NOT_FOUND",
   "UNAUTHORIZED",
   "FORBIDDEN",
-  "CSRF_FAILED",
-  "RATE_LIMITED",
-  "BAD_REQUEST",
+  "INVALID_REQUEST",
   "INTERNAL",
+  "UNSUPPORTED",
+  "RATE_LIMITED",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number] | (string & {});
@@ -23,15 +27,15 @@ export type ErrorCode = (typeof ERROR_CODES)[number] | (string & {});
 export interface ApiErrorBody {
   code: ErrorCode;
   message: string;
-  request_id?: string;
+  request_id: string;
 }
 
 export class ApiError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
-  readonly requestId?: string;
+  readonly requestId: string;
 
-  constructor(code: ErrorCode, message: string, status: number, requestId?: string) {
+  constructor(code: ErrorCode, message: string, status: number, requestId: string) {
     super(message);
     this.name = "ApiError";
     this.code = code;
@@ -40,79 +44,109 @@ export class ApiError extends Error {
   }
 }
 
-/** `enabled` | `disabled` (user toggled off) | `unavailable` (conditions not met). */
-export type ModuleState = "enabled" | "disabled" | "unavailable";
+/** Module state per protocol `ModuleState` (snake_case on the wire). */
+export type ModuleState = "unavailable" | "disabled" | "active" | "external" | "degraded";
 
 export interface LocalizedName {
   zh: string;
   en: string;
 }
 
-/** GET /api/v1/system */
+/** GET /api/v1/system — mirrors protocol `SystemInfo`. */
 export interface SystemInfo {
   hostname: string;
-  distribution: string;
+  distro: string;
   kernel: string;
   uptime_seconds: number;
 }
 
-/** GET /api/v1/modules */
+/** GET /api/v1/modules — mirrors protocol `ModuleSummary`. */
 export interface ModuleSummary {
   id: string;
   version: string;
-  api_version: number;
   name: LocalizedName;
   state: ModuleState;
-  permissions?: string[];
-  providers?: string[];
+  provider: string;
+  /** Why the module is unavailable/degraded, when reported. */
+  reason?: string;
+  permissions: string[];
+  providers: string[];
 }
 
-/** Actions on GET /api/v1/modules/services/units. */
+/** Actions on unit endpoints, matching protocol `AgentRequest` variants. */
 export type UnitAction = "start" | "stop" | "restart" | "enable" | "disable";
 
-/** GET /api/v1/modules/services/units */
+/** GET /api/v1/modules/services/units — mirrors protocol `ServiceUnit`. */
 export interface ServiceUnit {
   name: string;
-  description?: string;
-  /** systemd LoadState, e.g. "loaded" | "not-found" | "masked". */
-  load_state: string;
+  description: string;
   /** systemd ActiveState, e.g. "active" | "inactive" | "failed". */
   active_state: string;
-  sub_state?: string;
-  enabled?: boolean;
+  /** systemd SubState, e.g. "running" | "exited". */
+  sub_state: string;
+  /** systemd LoadState, e.g. "loaded" | "not-found" | "masked". */
+  load_state: string;
+  enabled: boolean;
 }
 
-/** GET /api/v1/modules/logs/entries and the SSE stream payload. */
+/** A journal entry — mirrors protocol `LogEntry`. Timestamp is a Unix epoch
+ * number; `cursor` supports resume/catch-up on the log stream. */
 export interface LogEntry {
-  /** ISO 8601 timestamp from journald. */
-  timestamp: string;
-  message: string;
-  unit?: string;
+  timestamp: number;
+  unit: string;
   /** syslog priority value 0-7. */
-  priority?: number;
-  /** True for kernel messages (no unit). */
-  kernel?: boolean;
+  priority: number;
+  message: string;
+  cursor: string;
 }
 
-export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "canceled";
+/** Query parameters for GET /api/v1/modules/logs/entries — protocol `LogQuery`. */
+export interface LogQuery {
+  unit?: string;
+  kernel?: boolean;
+  /** Show entries at or below this priority (smaller = more severe). */
+  priority?: number;
+  since?: number;
+  cursor?: string;
+}
 
-/** GET /api/v1/jobs/{id} — long-running task status, persisted server-side. */
+/** Job lifecycle per docs/tasks.md state machine. NOTE: the protocol crate
+ * currently serializes `pending` and has no `cancelled`; the docs are the
+ * contract for the state machine — flagged for a protocol-side fix. */
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+/** GET /api/v1/jobs/{id} — mirrors protocol `Job`. */
 export interface Job {
   id: string;
   status: JobStatus;
-  /** Optional human label of what the job does. */
-  description?: string;
-  created_at?: string;
-  finished_at?: string;
-  /** Error summary when status is "failed". */
+  action: string;
+  target: string;
   error?: string;
+  created_at: number;
+  finished_at?: number;
 }
 
-/** Two-step flow for dangerous operations (docs/api.md). */
+/** 202 body for accepted long-running operations (docs/api.md, docs/tasks.md). */
+export interface JobAccepted {
+  job_id: string;
+  status: JobStatus;
+}
+
+/** One step inside a dangerous-operation plan — protocol `PlanStep`. */
+export interface PlanStep {
+  description: string;
+  operation: string;
+}
+
+/** Two-step plan — mirrors protocol `Plan`. The docs call the identifier
+ * `plan_id`; the wire field is `id`. */
 export interface Plan {
-  plan_id: string;
-  /** ISO 8601 expiry; plans live for 10 minutes. */
-  expires_at: string;
-  steps: Array<{ description: string }>;
-  affected: string[];
+  id: string;
+  action: string;
+  target: string;
+  steps: PlanStep[];
+  impact: string;
+  resource_fingerprint: string;
+  created_at: number;
+  expires_at: number;
 }

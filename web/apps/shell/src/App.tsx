@@ -67,7 +67,7 @@ function DashboardPage() {
   const rows: Array<[string, string]> = systemQuery.data
     ? [
         [t("dashboard.hostname"), systemQuery.data.hostname],
-        [t("dashboard.distribution"), systemQuery.data.distribution],
+        [t("dashboard.distribution"), systemQuery.data.distro],
         [t("dashboard.kernel"), systemQuery.data.kernel],
         [t("dashboard.uptime"), formatUptime(systemQuery.data.uptime_seconds)],
       ]

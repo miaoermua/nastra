@@ -71,7 +71,7 @@ export class ApiClient {
         body.code ?? "INTERNAL",
         body.message ?? response.statusText,
         response.status,
-        body.request_id,
+        body.request_id ?? "",
       );
     }
     return data as T;

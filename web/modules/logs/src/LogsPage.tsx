@@ -43,10 +43,22 @@ export function LogsPage() {
   followingRef.current = following;
   const [connected, setConnected] = useState(false);
 
-  // Filters (client-side over what we have; the API also supports unit/kernel/priority).
+  // Filters. The entries endpoint also accepts unit/kernel/priority/since/cursor
+  // server-side; here we filter the loaded window client-side instead.
   const [unitFilter, setUnitFilter] = useState("");
   const [kernelOnly, setKernelOnly] = useState(false);
   const [maxSeverity, setMaxSeverity] = useState<number | null>(null);
+
+  /** Kernel messages carry no unit (protocol LogEntry has no `kernel` field). */
+  function isKernel(entry: LogEntry): boolean {
+    return entry.unit === "";
+  }
+
+  /** Protocol timestamps are Unix epoch seconds; render as HH:MM:SS. */
+  function formatTimestamp(ts: number): string {
+    const d = new Date(ts * 1000);
+    return d.toLocaleTimeString([], { hour12: false });
+  }
 
   function flush() {
     const batch = bufferRef.current;
@@ -78,7 +90,7 @@ export function LogsPage() {
   useEffect(() => {
     let cancelled = false;
     api
-      .get<LogEntry[]>("/api/v1/modules/logs/entries", { limit: MAX_LINES })
+      .get<LogEntry[]>("/api/v1/modules/logs/entries")
       .then((entries) => {
         if (!cancelled) setLines(capLines(entries));
       })
@@ -120,9 +132,9 @@ export function LogsPage() {
   const filtered = useMemo(
     () =>
       lines.filter((entry) => {
-        if (kernelOnly && !entry.kernel) return false;
-        if (unitFilter && !(entry.unit ?? "").includes(unitFilter)) return false;
-        if (maxSeverity !== null && (entry.priority ?? 6) > maxSeverity) return false;
+        if (kernelOnly && !isKernel(entry)) return false;
+        if (unitFilter && !entry.unit.includes(unitFilter)) return false;
+        if (maxSeverity !== null && entry.priority > maxSeverity) return false;
         return true;
       }),
     [lines, unitFilter, kernelOnly, maxSeverity],
@@ -211,14 +223,12 @@ export function LogsPage() {
                   className="absolute left-0 top-0 flex w-full gap-2 px-3 py-0.5 hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
                   style={{ transform: `translateY(${item.start}px)` }}
                 >
-                  <span className="shrink-0 text-zinc-400">{entry.timestamp}</span>
+                  <span className="shrink-0 text-zinc-400">{formatTimestamp(entry.timestamp)}</span>
                   <span className="shrink-0 w-16 text-zinc-500">
-                    {entry.kernel ? "kernel" : (entry.unit ?? "—")}
+                    {isKernel(entry) ? "kernel" : entry.unit || "—"}
                   </span>
                   <span className="shrink-0 w-14 text-zinc-500">
-                    {entry.priority !== undefined
-                      ? (PRIORITY_LABELS[entry.priority] ?? String(entry.priority))
-                      : ""}
+                    {PRIORITY_LABELS[entry.priority] ?? String(entry.priority)}
                   </span>
                   <span className="whitespace-pre-wrap">{entry.message}</span>
                 </div>

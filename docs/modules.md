@@ -136,6 +136,7 @@ crate 名允许和 id 不同（例如 crate 叫 `nastra-file-browser`、id 是 `
 | 服务 | systemd | 可禁用 | v0.1 |
 | 日志 | journald（系统与内核） | 外部服务 | v0.1 |
 | 文件 | 浏览、下载、普通上传 | File Browser、Nextcloud 等 | v0.1 |
+| 同步 | rsync（单向同步） | Syncthing 等 | v0.2 |
 | 终端 | 映射用户的 shell，默认禁用 | 外部服务 | v0.2 |
 | 存储 | 磁盘、SMART、Btrfs/ZFS 状态 | 外部服务 | v0.2 |
 | 快照 | Btrfs、ZFS | 外部服务 | v0.2 |
@@ -147,3 +148,30 @@ crate 名允许和 id 不同（例如 crate 叫 `nastra-file-browser`、id 是 `
 | 虚拟机 | libvirt 或 Incus 轻量管理 | PVE | v0.5 |
 
 模块接口在至少三个真实模块（其中一个为独立进程）使用之前不承诺稳定。
+
+## 文件拷贝与移动
+
+文件模块 v0.1 只做浏览、下载、普通上传。拷贝与移动的规则单独定下，实现在存储模块阶段跟进：
+
+- **拷贝用 rsync**，跨目录、跨盘都走它；**同盘移动用 rename(2)**，不经过拷贝。上传、下载、浏览仍由文件模块自己处理。
+- **执行位置**：不由 `nastra-web` 直接 fork 子进程，由文件模块的 `nastra-files` 辅助进程以目标 UID 运行，与现有文件访问边界一致（见[安全模型](security.md)）。受允许目录约束：源和目标都必须落在 allowed-dirs 条目内，路径参数以 `--` 分隔和 `-s` 防护，不默认带 `--delete`。
+- **长任务**：拷贝包装成 Job，进度事件走 `job.progress`，百分比从 `rsync --info=progress2` 的输出解析，见[任务与事件模型](tasks.md)。
+- **能力**：未装 rsync 时能力探针 `storage.rsync` 报不可用，提示用户自行安装，Nastra 不代装。注册表条目：
+
+```toml
+[capabilities."storage.rsync"]
+probe = { type = "command", name = "rsync" }
+packages.debian = ["rsync"]
+packages.fedora = ["rsync"]
+```
+
+## 同步
+
+独立官方模块，`id = "sync"`，`requires = ["storage.rsync"]`，复用上面文件拷贝的注册表条目：未装 rsync 时报 `unavailable` 并提示安装，Nastra 不代装。
+
+- **方向**：只做单向同步，source → target。target 可以是本地 allowed-dirs 内的目录，也可以是经 ssh 的远端目标；ssh 密钥由管理员提供和管理，不存明文密码。
+- **危险操作走两步**：生成计划时执行 `rsync --dry-run --itemize-changes`，向用户展示哪些文件将新增、覆盖、删除；确认后 apply 才真正执行（流程与[任务与事件模型](tasks.md)的计划一致）。默认**不带** `--delete`，要让 target 删除多余文件必须在界面上显式勾选。
+- **执行边界**：与文件拷贝相同——在 `nastra-files` 辅助进程里以目标 UID 运行，受 allowed-dirs 约束，路径参数用 `--` 与 `-s` 防注入。
+- **任务与进度**：每次同步包成 Job，进度事件走 `job.progress`，百分比从 `rsync --info=progress2` 解析。
+- **触发**：v0.2 只做手动触发。调度模型尚未设计（[任务与事件模型](tasks.md)目前没有定时/调度章节），定时同步留待调度模型定稿后加入。
+- **记录**：每条同步规则的上次成功时间和结果存数据库，只作意图和历史，不缓存文件状态——系统状态仍以文件为准。

@@ -15,7 +15,7 @@
 - [ ] CI 检查模块依赖方向
 - [ ] 模块开关与外部服务链接
 - [ ] Web 桌面外壳：窗口、任务栏、启动器
-- [ ] 文件：浏览、下载、普通上传
+- [ ] 文件：浏览、下载、普通上传（拷贝/移动用 rsync + rename 的方案已定，见[模块与 Provider](modules.md)，实现随存储阶段）
 - [ ] `platform/` 适配层：系统探测、能力注册表（探针 + 各系统包名）
 - [ ] deb 包（amd64、arm64）与通用安装脚本
 - [ ] 官方二进制在 glibc 2.35 基线上构建，CI 检查符号版本
@@ -26,7 +26,7 @@
 
 ## v0.2 存储
 
-终端、磁盘与 SMART（先只读）、Btrfs 与 ZFS 状态、快照、SMB 与 NFS。
+终端、磁盘与 SMART（先只读）、Btrfs 与 ZFS 状态、快照、SMB 与 NFS、同步（rsync 单向，手动触发，见[模块与 Provider](modules.md)）。
 
 同时发布 rpm 包和 Arch 的 PKGBUILD，把“通用第一”兑现到 deb 之外的系统。
 
