@@ -3,6 +3,7 @@
 //! All responses under `/api/v1` share the same snake_case wire convention and
 //! the `{code, message, request_id}` error body from `docs/api.md`.
 
+pub mod config;
 pub mod state;
 
 use axum::extract::{Path, Query, State};
