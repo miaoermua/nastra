@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import {
   BrowserRouter,
   Navigate,
+  Outlet,
   Route,
   Routes,
   useNavigate,
@@ -15,7 +16,9 @@ import { Card, CardBody } from "@nastra/ui";
 import { Sidebar } from "./components/Sidebar";
 import { Desktop } from "./components/Desktop";
 import { Taskbar } from "./components/Taskbar";
-import { TaskManager } from "./components/TaskManager";
+import { ResourceMonitor } from "./components/ResourceMonitor";
+import { LoginPage } from "./components/LoginPage";
+import { NotificationBell } from "./components/NotificationBell";
 import { MODULE_ICONS } from "./components/moduleIcons";
 import { useWindowStore, type ModuleKey } from "./store";
 
@@ -181,25 +184,40 @@ function WindowLayer() {
   );
 }
 
-export default function App() {
-  const { taskManagerOpen } = useWindowStore();
+/** Desktop chrome shared by every /app route; the routed page renders in <Outlet />. */
+function ShellLayout() {
+  const { resourceMonitorOpen } = useWindowStore();
 
   return (
-    <BrowserRouter>
-      <div className="relative flex h-full flex-col">
-        <div className="flex min-w-0 flex-1">
-          <Sidebar />
+    <div className="relative flex h-full flex-col">
+      <div className="flex min-w-0 flex-1">
+        <Sidebar />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-9 shrink-0 items-center justify-end border-b border-zinc-200 px-2 dark:border-zinc-800">
+            <NotificationBell />
+          </header>
           <main className="min-w-0 flex-1 overflow-hidden">
-            <Routes>
-              <Route path="/" element={<Navigate to="/app/dashboard" replace />} />
-              <Route path="/app/:module" element={<WindowLayer />} />
-              <Route path="*" element={<Navigate to="/app/dashboard" replace />} />
-            </Routes>
+            <Outlet />
           </main>
         </div>
-        <Taskbar />
-        {taskManagerOpen && <TaskManager />}
       </div>
+      <Taskbar />
+      {resourceMonitorOpen && <ResourceMonitor />}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route element={<ShellLayout />}>
+          <Route path="/" element={<Navigate to="/app/dashboard" replace />} />
+          <Route path="/app/:module/:section?" element={<WindowLayer />} />
+          <Route path="*" element={<Navigate to="/app/dashboard" replace />} />
+        </Route>
+      </Routes>
     </BrowserRouter>
   );
 }

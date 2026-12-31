@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, Card, CardBody, CardHeader, type BadgeTone } from "@nastra/ui";
 import { useApiClient, type ModuleState, type ModuleSummary, type SystemInfo } from "@nastra/api";
+import { useWidgetsStore } from "@nastra/settings/store";
 import { useWindowStore, type WidgetId } from "../store";
 
 const STATE_TONES: Record<ModuleState, BadgeTone> = {
@@ -97,7 +98,12 @@ function ModulesWidget() {
  */
 export function Widgets() {
   const { widgetOrder, moveWidget } = useWindowStore();
+  const { enabledIds } = useWidgetsStore();
   const dragId = useRef<WidgetId | null>(null);
+
+  // Only widgets toggled on in settings are rendered (docs/design.md).
+  const visible = widgetOrder.filter((id) => enabledIds.includes(id));
+  if (visible.length === 0) return null;
 
   function render(id: WidgetId) {
     return id === "system" ? <SystemWidget /> : <ModulesWidget />;
@@ -105,7 +111,7 @@ export function Widgets() {
 
   return (
     <aside className="hidden w-72 shrink-0 flex-col gap-3 overflow-auto border-l border-zinc-200 p-3 lg:flex dark:border-zinc-800">
-      {widgetOrder.map((id) => (
+      {visible.map((id) => (
         <div
           key={id}
           draggable

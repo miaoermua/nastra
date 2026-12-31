@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { SystemResources } from "@nastra/api";
 
 export type ModuleKey = "dashboard" | "services" | "logs" | "files" | "settings";
 
@@ -26,7 +27,7 @@ interface ShellStore {
   iconOrder: ModuleKey[] | null;
   /** Widget column order; dragging swaps positions. */
   widgetOrder: WidgetId[];
-  taskManagerOpen: boolean;
+  resourceMonitorOpen: boolean;
 
   openWindow: (key: ModuleKey, title: string) => void;
   closeWindow: (key: ModuleKey) => void;
@@ -37,7 +38,7 @@ interface ShellStore {
   hideIcon: (key: ModuleKey) => void;
   setIconOrder: (order: ModuleKey[]) => void;
   moveWidget: (from: WidgetId, to: WidgetId) => void;
-  setTaskManagerOpen: (open: boolean) => void;
+  setResourceMonitorOpen: (open: boolean) => void;
 }
 
 /**
@@ -52,7 +53,7 @@ export const useWindowStore = create<ShellStore>((set) => ({
   hiddenIcons: [],
   iconOrder: null,
   widgetOrder: ["system", "modules"],
-  taskManagerOpen: false,
+  resourceMonitorOpen: false,
 
   openWindow: (key, title) =>
     set((state) => {
@@ -108,5 +109,57 @@ export const useWindowStore = create<ShellStore>((set) => ({
       return { widgetOrder: order };
     }),
 
-  setTaskManagerOpen: (open) => set({ taskManagerOpen: open }),
+  setResourceMonitorOpen: (open) => set({ resourceMonitorOpen: open }),
+}));
+
+/** One point in the resource monitor's time-series charts. */
+export interface ResourceSample {
+  /** Unix epoch seconds of the snapshot. */
+  timestamp: number;
+  cpu_percent: number;
+  memory_percent: number;
+}
+
+/** Samples kept for the charts: 60 ticks at the 2s poll interval = 2 minutes. */
+export const RESOURCE_HISTORY_LIMIT = 60;
+
+interface ResourcesStore {
+  /** Latest snapshot from GET /api/v1/system/resources. */
+  latest: SystemResources | null;
+  /** Rolling window of chart samples, oldest first. */
+  history: ResourceSample[];
+  /** Last polling error, cleared by the next successful snapshot. */
+  error: string | null;
+  push: (snapshot: SystemResources) => void;
+  setError: (message: string | null) => void;
+  reset: () => void;
+}
+
+/**
+ * Resource monitor slice (docs/design.md). Kept out of the window store so
+ * samples only re-render the process/chart views, not the desktop.
+ */
+export const useResourcesStore = create<ResourcesStore>((set) => ({
+  latest: null,
+  history: [],
+  error: null,
+
+  push: (snapshot) =>
+    set((state) => {
+      const { total_bytes, used_bytes } = snapshot.memory;
+      const memory_percent = total_bytes > 0 ? (used_bytes / total_bytes) * 100 : 0;
+      const sample: ResourceSample = {
+        timestamp: snapshot.timestamp,
+        cpu_percent: snapshot.cpu.total_percent,
+        memory_percent,
+      };
+      return {
+        latest: snapshot,
+        history: [...state.history, sample].slice(-RESOURCE_HISTORY_LIMIT),
+        error: null,
+      };
+    }),
+
+  setError: (error) => set({ error }),
+  reset: () => set({ latest: null, history: [], error: null }),
 }));

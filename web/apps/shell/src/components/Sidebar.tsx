@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { cn } from "@nastra/ui";
 import { useWindowStore, type ModuleKey } from "../store";
-import { MODULE_ICONS } from "./moduleIcons";
+import { AppIcon } from "./AppIcon";
 
 const NAV_ITEMS: ModuleKey[] = ["dashboard", "services", "logs", "files", "settings"];
 
@@ -27,25 +27,22 @@ export function Sidebar() {
       aria-label={t("nav.dashboard")}
       className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-zinc-200 bg-zinc-50 py-3 dark:border-zinc-800 dark:bg-zinc-900"
     >
-      {NAV_ITEMS.map((key) => {
-        const Icon = MODULE_ICONS[key];
-        return (
-          <button
-            key={key}
-            type="button"
-            title={t(`nav.${key}`)}
-            aria-label={t(`nav.${key}`)}
-            onClick={() => open(key)}
-            className={cn(
-              "flex h-10 w-10 items-center justify-center rounded-md",
-              "hover:bg-zinc-200 dark:hover:bg-zinc-800",
-              activeKey === key && "bg-zinc-200 dark:bg-zinc-700",
-            )}
-          >
-            <Icon size={20} strokeWidth={2} />
-          </button>
-        );
-      })}
+      {NAV_ITEMS.map((key) => (
+        <button
+          key={key}
+          type="button"
+          title={t(`nav.${key}`)}
+          aria-label={t(`nav.${key}`)}
+          onClick={() => open(key)}
+          className={cn(
+            "flex h-10 w-10 items-center justify-center rounded-md",
+            "hover:bg-zinc-200 dark:hover:bg-zinc-800",
+            activeKey === key && "bg-zinc-200 dark:bg-zinc-700",
+          )}
+        >
+          <AppIcon appId={key} size={20} strokeWidth={2} className="h-5 w-5" />
+        </button>
+      ))}
       <div className="mt-auto">
         <button
           type="button"

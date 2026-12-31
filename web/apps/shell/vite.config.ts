@@ -6,7 +6,15 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   optimizeDeps: {
     // Workspace packages ship TypeScript sources consumed directly by Vite.
-    exclude: ["@nastra/api", "@nastra/ui", "@nastra/services", "@nastra/logs", "@nastra/files", "@nastra/settings"],
+    exclude: [
+      "@nastra/api",
+      "@nastra/ui",
+      "@nastra/services",
+      "@nastra/logs",
+      "@nastra/files",
+      "@nastra/settings",
+      "@nastra/settings/store",
+    ],
   },
   server: {
     // Dev proxy to a locally running nastra-web; override target if needed.
