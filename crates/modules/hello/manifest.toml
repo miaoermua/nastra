@@ -1,0 +1,13 @@
+# Example out-of-process module (docs/modules.md: v0.1 must ship one to
+# prove the external mounting path). Packaged as `nastra-module-hello`
+# with the manifest under /usr/share/nastra/modules/hello/.
+id = "hello"
+version = "0.1.0"
+api_version = 1
+name = { zh = "示例", en = "Hello" }
+permissions = ["hello.read"]
+providers = ["external"]
+
+[window]
+width = 480
+height = 320

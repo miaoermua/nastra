@@ -1744,6 +1744,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nastra-module-hello"
+version = "0.1.0-dev"
+dependencies = [
+ "axum",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "nastra-platform"
 version = "0.1.0-dev"
 dependencies = [
@@ -1775,6 +1790,7 @@ dependencies = [
  "libc",
  "nastra-agent",
  "nastra-core",
+ "nastra-module-hello",
  "nastra-platform",
  "nastra-protocol",
  "serde",

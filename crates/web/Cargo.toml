@@ -32,5 +32,6 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+nastra-module-hello = { path = "../modules/hello" }
 tempfile.workspace = true
 tower.workspace = true

@@ -24,7 +24,10 @@ pub const EXIT_RSYNC: i32 = 4;
 pub const EXIT_RSYNC_MISSING: i32 = 5;
 
 #[derive(Parser, Debug)]
-#[command(name = "nastra-files", about = "Nastra privileged file copy/move helper")]
+#[command(
+    name = "nastra-files",
+    about = "Nastra privileged file copy/move helper"
+)]
 struct Cli {
     /// Source path (must be inside an allowed dir).
     #[arg(long)]
@@ -163,10 +166,7 @@ fn contained_via_openat2(_target: &Path, _allowed: &[PathBuf]) -> bool {
 }
 
 /// Resolve what happens when the destination already exists.
-pub fn resolve_conflict(
-    dst: &Path,
-    conflict: &str,
-) -> Result<Option<PathBuf>, String> {
+pub fn resolve_conflict(dst: &Path, conflict: &str) -> Result<Option<PathBuf>, String> {
     if !dst.exists() && !dst.symlink_metadata().is_ok() {
         return Ok(None);
     }
@@ -218,12 +218,7 @@ fn emit_progress(percent: f64) {
 /// Run rsync without `--delete`, streaming progress into `emit_progress`.
 fn rsync_copy(src: &Path, dst: &Path) -> Result<(), String> {
     let mut child = std::process::Command::new("rsync")
-        .args([
-            "-a",
-            "--protect-args",
-            "--info=progress2",
-            "--",
-        ])
+        .args(["-a", "--protect-args", "--info=progress2", "--"])
         .arg(src)
         .arg(dst)
         .stdout(Stdio::null())
@@ -285,12 +280,18 @@ pub fn run(cli: &Cli) -> Result<(), String> {
         return Err(format!("source does not exist: {}", cli.src.display()));
     }
     if !path_within(&cli.src, &allowed) || !contained_via_openat2(&cli.src, &allowed) {
-        return Err(format!("source outside allowed dirs: {}", cli.src.display()));
+        return Err(format!(
+            "source outside allowed dirs: {}",
+            cli.src.display()
+        ));
     }
     // Destination may not exist yet; validate its parent instead.
     let dst_parent = cli.dst.parent().unwrap_or(Path::new("/"));
     if !path_within(dst_parent, &allowed) || !contained_via_openat2(dst_parent, &allowed) {
-        return Err(format!("destination outside allowed dirs: {}", cli.dst.display()));
+        return Err(format!(
+            "destination outside allowed dirs: {}",
+            cli.dst.display()
+        ));
     }
 
     if let Some(uid) = cli.uid {
@@ -319,7 +320,10 @@ fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
     match run(&cli) {
         Ok(()) => {
-            println!("{}", serde_json::json!({ "type": "result", "status": "ok" }));
+            println!(
+                "{}",
+                serde_json::json!({ "type": "result", "status": "ok" })
+            );
             std::process::ExitCode::from(EXIT_OK as u8)
         }
         Err(message) => {

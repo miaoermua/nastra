@@ -8,6 +8,7 @@ members = [
     "crates/web",
     "crates/cli",
     "crates/files-helper",
+    "crates/modules/hello",
 ]
 
 [workspace.package]
