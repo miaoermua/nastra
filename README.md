@@ -25,9 +25,13 @@ Nastra = NAS + Strata（层）。
 - [依赖策略](docs/dependencies.md)
 - [模块与 Provider](docs/modules.md)
 - [API 约定](docs/api.md)
+- [任务与事件模型](docs/tasks.md)
 - [CLI](docs/cli.md)
 - [Web 桌面](docs/web.md)
 - [安全模型](docs/security.md)
+- [权限与角色](docs/access.md)
+- [安装、升级与卸载](docs/setup.md)
+- [配置布局](docs/config.md)
 - [路线图](docs/roadmap.md)
 - [协作方式](CONTRIBUTING.md)
 

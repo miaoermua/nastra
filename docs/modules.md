@@ -87,6 +87,19 @@ packages.fedora = ["docker-ce", "docker-ce-cli", "containerd.io"]
 | `nastra-files`、`nastra-storage`、`nastra-containers` …… | 各功能模块，单独安装和卸载 |
 | `nastra-full` | 元包，安装全部官方模块 |
 
+## 模块、crate、软件包与前端的对应
+
+一个模块涉及四处，身份统一用清单里的 `id`，不用 crate 名：
+
+| 位置 | 内容 |
+|---|---|
+| `crates/modules/<name>/` | 模块后端 crate，由自己的软件包发布 |
+| 软件包 `nastra-<name>` | 携带该 crate 编译产物与 `/usr/share/nastra/modules/<id>/` 清单 |
+| `web/modules/<id>/` | 官方前端页面，目录名就是模块 id |
+| `/etc/nastra/modules.d/<id>.toml` | 启用状态与 Provider 选择 |
+
+crate 名允许和 id 不同（例如 crate 叫 `nastra-file-browser`、id 是 `files`），对应关系写在各自软件包的元数据里。文件模块比较特殊：`nastra-files` 软件包同时携带文件模块和它的受限辅助进程，见[安全模型](security.md)的文件访问一节。
+
 ## 特权操作
 
 - 官方模块的特权操作定义在各自的协议模块中，由 `nastra-agent` 执行，规则见[安全模型](security.md)。
