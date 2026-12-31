@@ -132,7 +132,7 @@ const resources = {
       files: { title: "文件", placeholder: "文件浏览尚未实现。允许目录由管理员在设置中配置。" },
       settings: {
         title: "设置",
-        nav: { overview: "概览", storage: "存储", network: "网络", users: "用户", apps: "应用" },
+        nav: { overview: "概览", storage: "存储", shares: "共享", network: "网络", users: "用户", apps: "应用" },
         common: {
           loading: "加载中…",
           unavailable: "暂不可用",
@@ -156,6 +156,7 @@ const resources = {
           quickLinks: "快速入口",
           links: {
             storage: { title: "存储", description: "磁盘、阵列、文件系统与同步规则" },
+            shares: { title: "共享", description: "SMB 与 NFS 协议开关" },
             network: { title: "网络", description: "接口、端口、证书与代理" },
             users: { title: "用户", description: "账号、Passkey、2FA 与设备令牌" },
             apps: { title: "应用", description: "模块开关、桌面快捷方式与小组件" },
@@ -193,6 +194,20 @@ const resources = {
             target: "目标",
             lastResult: "上次结果",
           },
+        },
+        shares: {
+          title: "共享",
+          description: "SMB 与 NFS 协议开关；切换只操作系统服务单元，走计划 → 确认两步。",
+          smb: "SMB",
+          nfs: "NFS",
+          toggle: "切换 {{protocol}} 共享",
+          status: { enabled: "已启用", disabled: "已禁用", unmanaged: "未处理" },
+          unmanagedHint: "{{protocol}} 后端未安装，需自行安装：{{packages}}",
+          confirm: "确认执行",
+          cancel: "取消",
+          planFor: "{{protocol}} 操作计划",
+          errorPlan: "生成计划失败",
+          errorApply: "执行失败",
         },
         network: {
           title: "网络",
@@ -430,7 +445,7 @@ const resources = {
       files: { title: "Files", placeholder: "File browsing is not implemented yet. Allowed directories are configured by the admin in Settings." },
       settings: {
         title: "Settings",
-        nav: { overview: "Overview", storage: "Storage", network: "Network", users: "Users", apps: "Apps" },
+        nav: { overview: "Overview", storage: "Storage", shares: "Shares", network: "Network", users: "Users", apps: "Apps" },
         common: {
           loading: "Loading…",
           unavailable: "Unavailable",
@@ -454,6 +469,7 @@ const resources = {
           quickLinks: "Shortcuts",
           links: {
             storage: { title: "Storage", description: "Disks, arrays, filesystems and sync rules" },
+            shares: { title: "Shares", description: "SMB and NFS protocol switches" },
             network: { title: "Network", description: "Interfaces, ports, certificates and proxy" },
             users: { title: "Users", description: "Accounts, passkeys, 2FA and device tokens" },
             apps: { title: "Apps", description: "Modules, desktop shortcuts and widgets" },
@@ -491,6 +507,20 @@ const resources = {
             target: "Target",
             lastResult: "Last result",
           },
+        },
+        shares: {
+          title: "Shares",
+          description: "SMB and NFS protocol switches; toggling only touches systemd units and goes through plan → confirm.",
+          smb: "SMB",
+          nfs: "NFS",
+          toggle: "Toggle {{protocol}} sharing",
+          status: { enabled: "enabled", disabled: "disabled", unmanaged: "unmanaged" },
+          unmanagedHint: "{{protocol}} backend is not installed; install it yourself: {{packages}}",
+          confirm: "Confirm",
+          cancel: "Cancel",
+          planFor: "Plan for {{protocol}}",
+          errorPlan: "Could not create the plan",
+          errorApply: "Could not apply the plan",
         },
         network: {
           title: "Network",

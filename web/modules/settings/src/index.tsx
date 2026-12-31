@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
-import { Blocks, Gauge, HardDrive, Network, Users, type LucideIcon } from "lucide-react";
+import { Blocks, Gauge, HardDrive, Network, Share2, Users, type LucideIcon } from "lucide-react";
 import { cn } from "@nastra/ui";
 
 export {
@@ -14,12 +14,13 @@ export {
 } from "./store";
 
 /** Fixed order of the settings sidebar (docs/design.md). */
-export const SETTINGS_SECTIONS = ["overview", "storage", "network", "users", "apps"] as const;
+export const SETTINGS_SECTIONS = ["overview", "storage", "shares", "network", "users", "apps"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const SECTION_ICONS: Record<SettingsSection, LucideIcon> = {
   overview: Gauge,
   storage: HardDrive,
+  shares: Share2,
   network: Network,
   users: Users,
   apps: Blocks,
@@ -29,6 +30,7 @@ const SECTION_ICONS: Record<SettingsSection, LucideIcon> = {
 const SECTION_PAGES: Record<SettingsSection, LazyExoticComponent<ComponentType>> = {
   overview: lazy(() => import("./pages/OverviewPage")),
   storage: lazy(() => import("./pages/StoragePage")),
+  shares: lazy(() => import("./pages/SharesPage")),
   network: lazy(() => import("./pages/NetworkPage")),
   users: lazy(() => import("./pages/UsersPage")),
   apps: lazy(() => import("./pages/AppsPage")),

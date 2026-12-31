@@ -97,6 +97,30 @@ export interface ProxySettings {
   no_proxy: string[];
 }
 
+/** GET /api/v1/shares — one protocol row (SMB or NFS). */
+export type ShareProtocolId = "smb" | "nfs" | (string & {});
+
+export type ShareStatusKind = "enabled" | "disabled" | "unmanaged";
+
+export interface ShareProtocol {
+  protocol: ShareProtocolId;
+  status: ShareStatusKind;
+  /** Resolved systemd unit, present for enabled/disabled. */
+  service?: string;
+  /** Distro package hints, present for unmanaged. */
+  packages?: string[];
+  /** Short reason, present for unmanaged. */
+  reason?: string;
+}
+
+/** POST /api/v1/shares/{protocol}/plan */
+export interface SharePlan {
+  plan_id: string;
+  expires_at: number;
+  steps: Array<{ description: string; operation: string }>;
+  impact: string;
+}
+
 /** GET /api/v1/auth/users — Nastra accounts (docs/access.md). */
 export interface Account {
   id: string;
