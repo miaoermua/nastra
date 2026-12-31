@@ -336,10 +336,10 @@ pub fn parse_mdadm_detail(device: &str, text: &str) -> Option<ArrayInfo> {
                 .map(|v| v.parse::<u32>().is_ok())
                 .unwrap_or(false)
             {
-                if let Some(path) = trimmed.split_whitespace().last() {
-                    if path.starts_with("/dev/") {
-                        members.push(path.to_string());
-                    }
+                if let Some(path) = trimmed.split_whitespace().last()
+                    && path.starts_with("/dev/")
+                {
+                    members.push(path.to_string());
                 }
             } else if trimmed.is_empty() {
                 in_table = false;
@@ -514,10 +514,10 @@ pub fn list_arrays(runner: &dyn CommandRunner) -> Vec<ArrayInfo> {
     let mut arrays = Vec::new();
     if let Some(scan) = run(runner, &["mdadm", "--detail", "--scan"]) {
         for device in parse_mdadm_scan(&scan) {
-            if let Some(detail) = run(runner, &["mdadm", "--detail", &device]) {
-                if let Some(array) = parse_mdadm_detail(&device, &detail) {
-                    arrays.push(array);
-                }
+            if let Some(detail) = run(runner, &["mdadm", "--detail", &device])
+                && let Some(array) = parse_mdadm_detail(&device, &detail)
+            {
+                arrays.push(array);
             }
         }
     }

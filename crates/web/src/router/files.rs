@@ -18,7 +18,7 @@
 
 use axum::body::Body;
 use axum::extract::{Multipart, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -30,9 +30,9 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::err;
-use crate::files::{allowed_dirs, helper_path, run_helper, ALLOWED_DIRS_ENV, ALLOWED_DIRS_FILE};
+use crate::files::{ALLOWED_DIRS_ENV, ALLOWED_DIRS_FILE, allowed_dirs, helper_path, run_helper};
 use crate::router::{
-    authorize, authorize_csrf, db_error, require_module, PERM_FILES_READ, PERM_FILES_WRITE,
+    PERM_FILES_READ, PERM_FILES_WRITE, authorize, authorize_csrf, db_error, require_module,
 };
 use crate::state::AppState;
 
@@ -125,11 +125,7 @@ pub fn id_from_path(path: &std::path::Path) -> String {
         })
         .collect();
     let id = id.trim_matches('-').to_string();
-    if id.is_empty() {
-        "root".into()
-    } else {
-        id
-    }
+    if id.is_empty() { "root".into() } else { id }
 }
 
 /// Parse one `allowed-dirs` line.
@@ -293,10 +289,10 @@ pub fn validate_relative(rel: &str) -> Result<(), ApiFailure> {
     for component in candidate.components() {
         match component {
             Component::ParentDir => {
-                return Err(ApiFailure::path_not_allowed("path must not contain '..'"))
+                return Err(ApiFailure::path_not_allowed("path must not contain '..'"));
             }
             Component::RootDir | Component::Prefix(_) => {
-                return Err(ApiFailure::path_not_allowed("path must be relative"))
+                return Err(ApiFailure::path_not_allowed("path must be relative"));
             }
             _ => {}
         }
@@ -508,7 +504,7 @@ pub(crate) async fn entries(
                 StatusCode::FORBIDDEN,
                 ErrorCode::Forbidden,
                 "permission denied reading directory",
-            )
+            );
         }
         Err(e) => return ApiFailure::not_found(format!("cannot read directory: {e}")).response(),
     };
@@ -674,19 +670,19 @@ pub(crate) async fn download(
                 StatusCode::FORBIDDEN,
                 ErrorCode::Forbidden,
                 "permission denied",
-            )
+            );
         }
         Err(e) => return ApiFailure::not_found(format!("file not found: {e}")).response(),
     };
-    if status == StatusCode::PARTIAL_CONTENT {
-        if let Err(e) = file.seek(std::io::SeekFrom::Start(start)).await {
-            tracing::warn!(error = %e, "seek failed for ranged download");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal,
-                "cannot read file",
-            );
-        }
+    if status == StatusCode::PARTIAL_CONTENT
+        && let Err(e) = file.seek(std::io::SeekFrom::Start(start)).await
+    {
+        tracing::warn!(error = %e, "seek failed for ranged download");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            "cannot read file",
+        );
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(8);
     tokio::spawn(async move {
@@ -917,7 +913,7 @@ pub(crate) async fn upload(
                             ErrorCode::Internal,
                             format!("cannot create upload spool: {e}"),
                         )
-                        .response()
+                        .response();
                     }
                 };
                 let mut stream = field;

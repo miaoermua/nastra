@@ -20,9 +20,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, MutexGuard};
 
-pub use backup::{backup_before_migration, backup_db, daily_backup, BackupKind};
+pub use backup::{BackupKind, backup_before_migration, backup_db, daily_backup};
 pub use jobs::JobRecord;
-pub use migrations::{Migration, MIGRATIONS};
+pub use migrations::{MIGRATIONS, Migration};
 pub use notifications::NotificationRecord;
 pub use sessions::SessionRecord;
 pub use sync::{SyncRule, SyncRuleInput};
@@ -82,10 +82,10 @@ impl Db {
     /// [`open_and_migrate`] to do both with a pre-migration backup.
     pub async fn open(path: impl AsRef<Path>) -> Result<Self, DbError> {
         let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
         }
         let path_str = path
             .to_str()

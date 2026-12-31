@@ -20,13 +20,13 @@ use nastra_core::db::NotificationRecord;
 use nastra_protocol::ErrorCode;
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
-use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
 
 use crate::err;
 use crate::router::{
-    authorize, authorize_csrf, db_error, now_seconds, PERM_NOTIFICATIONS_READ,
-    PERM_NOTIFICATIONS_WRITE,
+    PERM_NOTIFICATIONS_READ, PERM_NOTIFICATIONS_WRITE, authorize, authorize_csrf, db_error,
+    now_seconds,
 };
 use crate::state::AppState;
 
@@ -206,7 +206,7 @@ pub(crate) async fn mark_read(
                 StatusCode::NOT_FOUND,
                 ErrorCode::InvalidRequest,
                 format!("notification {id} not found"),
-            )
+            );
         }
         Err(e) => return db_error(e),
     }

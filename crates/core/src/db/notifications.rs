@@ -5,7 +5,7 @@
 //! `GET /api/v1/notifications`. Items are listed newest first; `cursor` is the
 //! id of the last item of the previous page.
 
-use super::{int_col, opt_text_col, text_col, Db, DbError};
+use super::{Db, DbError, int_col, opt_text_col, text_col};
 
 /// One stored notification, scoped to a Nastra account.
 #[derive(Debug, Clone, PartialEq, Eq)]

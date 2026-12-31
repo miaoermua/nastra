@@ -14,14 +14,14 @@ pub mod validation;
 mod tests;
 
 pub use execution::{
-    execute_plan, execute_plan_with, ActionOutcome, BoxFuture, ExecutionResult, PlanExecutionError,
-    PlanRecordError, PlanRecorder, SystemError, SystemExecutor,
+    ActionOutcome, BoxFuture, ExecutionResult, PlanExecutionError, PlanRecordError, PlanRecorder,
+    SystemError, SystemExecutor, execute_plan, execute_plan_with,
 };
-pub use expiration::{expire_if_due, expires_at_from, is_expired, purge_expired, PLAN_TTL};
+pub use expiration::{PLAN_TTL, expire_if_due, expires_at_from, is_expired, purge_expired};
 pub use model::{
     ActionRisk, Compensation, ObservedResource, OperationPlan, PlannedAction, Precondition,
     ResourceIdentity, ResourceKind, ServiceState,
 };
 pub use validation::{
-    check_executable, revalidate, validate_plan, PlanValidationError, Revalidation,
+    PlanValidationError, Revalidation, check_executable, revalidate, validate_plan,
 };

@@ -124,26 +124,25 @@ impl SystemdHandle {
             Self::Real(backend) => backend.apply(op, name).await,
             Self::Dev(mock) => {
                 let result = SystemdBackend::apply(mock.as_ref(), op, name).await;
-                if result.is_ok() {
-                    if let Some(unit) = fallback
+                if result.is_ok()
+                    && let Some(unit) = fallback
                         .write()
                         .unwrap()
                         .iter_mut()
                         .find(|u| u.name == name)
-                    {
-                        match op {
-                            nastra_agent::backend::UnitOp::Start
-                            | nastra_agent::backend::UnitOp::Restart => {
-                                unit.active_state = "active".into();
-                                unit.sub_state = "running".into();
-                            }
-                            nastra_agent::backend::UnitOp::Stop => {
-                                unit.active_state = "inactive".into();
-                                unit.sub_state = "dead".into();
-                            }
-                            nastra_agent::backend::UnitOp::Enable => unit.enabled = true,
-                            nastra_agent::backend::UnitOp::Disable => unit.enabled = false,
+                {
+                    match op {
+                        nastra_agent::backend::UnitOp::Start
+                        | nastra_agent::backend::UnitOp::Restart => {
+                            unit.active_state = "active".into();
+                            unit.sub_state = "running".into();
                         }
+                        nastra_agent::backend::UnitOp::Stop => {
+                            unit.active_state = "inactive".into();
+                            unit.sub_state = "dead".into();
+                        }
+                        nastra_agent::backend::UnitOp::Enable => unit.enabled = true,
+                        nastra_agent::backend::UnitOp::Disable => unit.enabled = false,
                     }
                 }
                 result
@@ -383,14 +382,14 @@ impl AppState {
         for id in ids {
             if let Some(enabled) = self.db.module_enabled(&id).await? {
                 let mut modules = self.modules.write().unwrap();
-                if let Some(module) = modules.get_mut(&id) {
-                    if module.state != ModuleState::Unavailable {
-                        module.state = if enabled {
-                            ModuleState::Active
-                        } else {
-                            ModuleState::Disabled
-                        };
-                    }
+                if let Some(module) = modules.get_mut(&id)
+                    && module.state != ModuleState::Unavailable
+                {
+                    module.state = if enabled {
+                        ModuleState::Active
+                    } else {
+                        ModuleState::Disabled
+                    };
                 }
             }
         }
@@ -556,23 +555,23 @@ impl AppState {
             .unwrap()
             .iter()
             .filter(|e| {
-                if let Some(unit) = &query.unit {
-                    if &e.unit != unit {
-                        return false;
-                    }
+                if let Some(unit) = &query.unit
+                    && &e.unit != unit
+                {
+                    return false;
                 }
                 if query.kernel && e.unit != "kernel" {
                     return false;
                 }
-                if let Some(max_priority) = query.priority {
-                    if e.priority > max_priority {
-                        return false;
-                    }
+                if let Some(max_priority) = query.priority
+                    && e.priority > max_priority
+                {
+                    return false;
                 }
-                if let Some(since) = query.since {
-                    if e.timestamp < since {
-                        return false;
-                    }
+                if let Some(since) = query.since
+                    && e.timestamp < since
+                {
+                    return false;
                 }
                 true
             })
@@ -643,10 +642,10 @@ fn module_manifest_state(
     evaluator: &impl ProbeEvaluator,
 ) -> ModuleState {
     for condition in &manifest.conditions {
-        if let Some(path) = &condition.path_exists {
-            if !std::path::Path::new(path).exists() {
-                return ModuleState::Unavailable;
-            }
+        if let Some(path) = &condition.path_exists
+            && !std::path::Path::new(path).exists()
+        {
+            return ModuleState::Unavailable;
         }
         if !registry
             .missing(&condition.requires, distro, evaluator)
@@ -685,10 +684,10 @@ fn module_unavailable_reason(
     evaluator: &impl ProbeEvaluator,
 ) -> String {
     for condition in &manifest.conditions {
-        if let Some(path) = &condition.path_exists {
-            if !std::path::Path::new(path).exists() {
-                return format!("missing path: {path}");
-            }
+        if let Some(path) = &condition.path_exists
+            && !std::path::Path::new(path).exists()
+        {
+            return format!("missing path: {path}");
         }
         let missing = registry.missing(&condition.requires, distro, evaluator);
         if let Some(outcome) = missing.first() {

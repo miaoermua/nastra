@@ -18,11 +18,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use nastra_core::db::{SyncRule, SyncRuleInput};
 use nastra_core::StoredPlan;
+use nastra_core::db::{SyncRule, SyncRuleInput};
 use nastra_platform::{
-    self as platform, list_arrays, list_disks, list_filesystems, parse_itemize, smart_for,
-    DiskInfo, ItemizeSummary, SmartInfo, SystemRunner,
+    self as platform, DiskInfo, ItemizeSummary, SmartInfo, SystemRunner, list_arrays, list_disks,
+    list_filesystems, parse_itemize, smart_for,
 };
 use nastra_protocol::{ErrorCode, JobStatus, PlanStep};
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,7 @@ use std::time::SystemTime;
 use crate::err;
 use crate::router::files::resolve_allowed_path;
 use crate::router::{
-    authorize, authorize_csrf, db_error, now_seconds, PERM_STORAGE_READ, PERM_STORAGE_WRITE,
+    PERM_STORAGE_READ, PERM_STORAGE_WRITE, authorize, authorize_csrf, db_error, now_seconds,
 };
 use crate::state::AppState;
 
@@ -426,7 +426,7 @@ pub(crate) async fn create_rule(
                 StatusCode::CONFLICT,
                 ErrorCode::InvalidRequest,
                 format!("sync rule {id} already exists"),
-            )
+            );
         }
         Ok(None) => {}
         Err(e) => return db_error(e),
@@ -502,7 +502,7 @@ pub(crate) async fn update_rule(
                 StatusCode::NOT_FOUND,
                 ErrorCode::ServiceNotFound,
                 format!("sync rule {id} not found"),
-            )
+            );
         }
         Err(e) => return db_error(e),
     }
@@ -574,7 +574,7 @@ pub(crate) async fn plan_rule(
                 StatusCode::NOT_FOUND,
                 ErrorCode::ServiceNotFound,
                 format!("sync rule {id} not found"),
-            )
+            );
         }
         Err(e) => return db_error(e),
     };
@@ -608,7 +608,7 @@ pub(crate) async fn plan_rule(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ErrorCode::Unsupported,
                 reason,
-            )
+            );
         }
     };
     let plan = StoredPlan::new(
@@ -665,7 +665,7 @@ pub(crate) async fn apply_rule(
                 StatusCode::NOT_FOUND,
                 ErrorCode::ServiceNotFound,
                 format!("sync rule {id} not found"),
-            )
+            );
         }
         Err(e) => return db_error(e),
     };
@@ -682,14 +682,14 @@ pub(crate) async fn apply_rule(
                 StatusCode::CONFLICT,
                 ErrorCode::PlanStale,
                 "plan expired or the rule changed",
-            )
+            );
         }
         Err(nastra_core::PlanError::NotFound) => {
             return err(
                 StatusCode::NOT_FOUND,
                 ErrorCode::InvalidRequest,
                 "plan not found",
-            )
+            );
         }
     }
     let (source, target) = match resolve_rule_paths(&state, &rule) {

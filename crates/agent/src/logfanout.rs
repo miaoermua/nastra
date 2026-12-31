@@ -6,8 +6,8 @@
 
 use nastra_protocol::LogEntry;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{broadcast, mpsc};
 
 /// Bounded capacity per subscriber before downgrading.

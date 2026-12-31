@@ -1,7 +1,7 @@
 //! Web session repository (`docs/access.md`: HttpOnly cookie + CSRF token,
 //! default 7-day lifetime).
 
-use super::{int_col, text_col, Db, DbError};
+use super::{Db, DbError, int_col, text_col};
 
 /// A stored web session. `id` is the hash of the cookie value, never the raw
 /// cookie secret.

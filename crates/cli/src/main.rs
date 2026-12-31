@@ -4,8 +4,8 @@ mod client;
 mod commands;
 
 use clap::Parser;
-use client::{exit_code_for, CurlClient};
-use commands::{run, Cli};
+use client::{CurlClient, exit_code_for};
+use commands::{Cli, run};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

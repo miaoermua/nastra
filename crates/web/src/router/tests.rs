@@ -2,9 +2,9 @@
 //! router with a temporary database.
 
 use super::*;
-use axum::body::Body;
-use axum::http::{header, Method, Request, StatusCode};
 use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
 use nastra_core::db::{NewUser, Role};
 use nastra_protocol::ModuleState;
 use tower::ServiceExt;
@@ -321,9 +321,11 @@ async fn resources_snapshot_has_the_documented_shape() {
         processes.len() as u64,
         snap["process_count"].as_u64().unwrap()
     );
-    assert!(processes
-        .iter()
-        .any(|p| p["pid"].as_u64().unwrap() == std::process::id() as u64));
+    assert!(
+        processes
+            .iter()
+            .any(|p| p["pid"].as_u64().unwrap() == std::process::id() as u64)
+    );
 }
 
 // --- notifications ---------------------------------------------------------

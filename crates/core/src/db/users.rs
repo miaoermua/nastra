@@ -1,7 +1,7 @@
 //! User repository (`docs/access.md`): Nastra's own accounts, each optionally
 //! mapped to an existing Linux user. `totp_secret` is reserved for TOTP.
 
-use super::{int_col, opt_int_col, opt_text_col, text_col, unix_seconds, Db, DbError};
+use super::{Db, DbError, int_col, opt_int_col, opt_text_col, text_col, unix_seconds};
 use std::time::SystemTime;
 
 /// Two-level role model from `docs/access.md`.

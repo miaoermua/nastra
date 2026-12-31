@@ -6,7 +6,7 @@
 //! configured web service UID before any operation runs.
 
 use nastra_agent::backend::{
-    is_valid_unit_name, BackendError, MockBackend, SystemdBackend, UnitOp, ZbusSystemdBackend,
+    BackendError, MockBackend, SystemdBackend, UnitOp, ZbusSystemdBackend, is_valid_unit_name,
 };
 use nastra_agent::{journald, logfanout};
 use nastra_protocol::{AgentRequest, ApiError, ErrorCode};
@@ -324,12 +324,14 @@ mod tests {
                 name: "ssh.service".into(),
             },
         ] {
-            assert!(tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(dispatch(&req, &backend))
-                .is_ok());
+            assert!(
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(dispatch(&req, &backend))
+                    .is_ok()
+            );
         }
         assert_eq!(backend.applied.lock().unwrap().len(), 5);
     }

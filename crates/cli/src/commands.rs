@@ -1,8 +1,8 @@
 //! Command definitions and dispatch, testable against a fake `ApiClient`.
 
-use crate::client::{check_response, ApiClient, ClientError, ExitCode};
+use crate::client::{ApiClient, ClientError, ExitCode, check_response};
 use clap::{Parser, Subcommand};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::Write;
 
 const API: &str = "/api/v1";
@@ -283,7 +283,7 @@ fn dirs_config() -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::{exit_code_for, Response};
+    use crate::client::{Response, exit_code_for};
     use std::cell::RefCell;
 
     struct FakeClient {
@@ -413,9 +413,11 @@ mod tests {
             run(&cli(Commands::Status, false), &client, &mut out),
             Ok(ExitCode::Ok)
         );
-        assert!(String::from_utf8(out)
-            .unwrap()
-            .contains("nas\tLinux\t6.1\t12"));
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("nas\tLinux\t6.1\t12")
+        );
         assert_eq!(
             client.calls.borrow()[0],
             ("GET".into(), "/api/v1/system".into())

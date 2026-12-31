@@ -1,13 +1,13 @@
 use super::execution::{
-    execute_plan_with, BoxFuture, ExecutionResult, PlanExecutionError, PlanRecordError,
-    PlanRecorder, SystemError, SystemExecutor,
+    BoxFuture, ExecutionResult, PlanExecutionError, PlanRecordError, PlanRecorder, SystemError,
+    SystemExecutor, execute_plan_with,
 };
-use super::expiration::{is_expired, purge_expired, PLAN_TTL};
+use super::expiration::{PLAN_TTL, is_expired, purge_expired};
 use super::model::{
     ActionRisk, Compensation, ObservedResource, OperationPlan, PlannedAction, Precondition,
     ResourceIdentity, ResourceKind, ServiceState,
 };
-use super::validation::{revalidate, validate_plan, PlanValidationError};
+use super::validation::{PlanValidationError, revalidate, validate_plan};
 use chrono::{DateTime, Duration, Utc};
 use nastra_protocol::PlanStatus;
 use std::collections::{HashMap, HashSet};
@@ -485,12 +485,14 @@ async fn failure_does_not_roll_back_completed_actions() {
 
     // The completed step was not reversed: only the planned actions ran.
     assert_eq!(system.executed(), vec!["wipe-signature", "format"]);
-    assert!(system
-        .state
-        .lock()
-        .unwrap()
-        .applied
-        .contains("wipe-signature"));
+    assert!(
+        system
+            .state
+            .lock()
+            .unwrap()
+            .applied
+            .contains("wipe-signature")
+    );
 
     // Compensation is offered explicitly, never applied automatically.
     let compensations = result.pending_compensations(&plan);

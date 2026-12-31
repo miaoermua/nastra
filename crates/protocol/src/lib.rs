@@ -337,10 +337,12 @@ mod tests {
             serde_json::to_value(&req).unwrap(),
             serde_json::json!({"op": "RestartUnit", "args": {"name": "ssh.service"}})
         );
-        assert!(serde_json::from_value::<AgentRequest>(
-            serde_json::json!({"op": "Exec", "args": {"cmd": "rm -rf /"}})
-        )
-        .is_err());
+        assert!(
+            serde_json::from_value::<AgentRequest>(
+                serde_json::json!({"op": "Exec", "args": {"cmd": "rm -rf /"}})
+            )
+            .is_err()
+        );
     }
 
     #[test]

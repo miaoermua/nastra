@@ -12,16 +12,16 @@
 //! Development hosts and tests override the socket directory via
 //! `NASTRA_MODULE_SOCK_DIR`.
 
+use axum::Router;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
-use axum::Router;
 use nastra_protocol::ErrorCode;
 use std::path::PathBuf;
 
 use crate::err;
-use crate::router::{authorize, authorize_csrf, require_module, PERM_MODULE_PROXY};
+use crate::router::{PERM_MODULE_PROXY, authorize, authorize_csrf, require_module};
 use crate::state::AppState;
 
 /// Directory holding per-module Unix sockets (`docs/modules.md`).
@@ -114,7 +114,7 @@ async fn proxy_impl(state: AppState, id: String, request: Request) -> Response {
                 StatusCode::BAD_REQUEST,
                 ErrorCode::InvalidRequest,
                 format!("proxy body read failed: {e}"),
-            )
+            );
         }
     };
 
@@ -199,7 +199,7 @@ async fn forward(
 mod tests {
     use super::*;
     use axum::body::Body;
-    use axum::http::{header, Method, Request};
+    use axum::http::{Method, Request, header};
     use tower::ServiceExt;
 
     /// A minimal HTTP/1.1 module backend listening on a Unix socket: answers

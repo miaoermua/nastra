@@ -2,7 +2,7 @@
 //! for the rsync-based sync module documented in `docs/modules.md`; it also
 //! records the last successful run and its result.
 
-use super::{int_col, opt_int_col, opt_text_col, text_col, Db, DbError};
+use super::{Db, DbError, int_col, opt_int_col, opt_text_col, text_col};
 
 /// A stored one-way sync rule with its last run record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,27 +194,30 @@ mod tests {
         assert!(rule.last_result.is_none());
 
         // A failed run only updates the last result.
-        assert!(db
-            .record_sync_result("photos", false, 1100, "exit code 23")
-            .await
-            .unwrap());
+        assert!(
+            db.record_sync_result("photos", false, 1100, "exit code 23")
+                .await
+                .unwrap()
+        );
         let rule = db.sync_rule_by_id("photos").await.unwrap().unwrap();
         assert_eq!(rule.last_success_at, None);
         assert_eq!(rule.last_result.as_deref(), Some("exit code 23"));
 
         // A successful run records the time and result.
-        assert!(db
-            .record_sync_result("photos", true, 1200, "ok: 42 files")
-            .await
-            .unwrap());
+        assert!(
+            db.record_sync_result("photos", true, 1200, "ok: 42 files")
+                .await
+                .unwrap()
+        );
         let rule = db.sync_rule_by_id("photos").await.unwrap().unwrap();
         assert_eq!(rule.last_success_at, Some(1200));
         assert_eq!(rule.last_result.as_deref(), Some("ok: 42 files"));
 
-        assert!(!db
-            .record_sync_result("missing", true, 1, "x")
-            .await
-            .unwrap());
+        assert!(
+            !db.record_sync_result("missing", true, 1, "x")
+                .await
+                .unwrap()
+        );
         assert_eq!(db.list_sync_rules().await.unwrap().len(), 1);
     }
 }

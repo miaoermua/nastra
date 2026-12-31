@@ -4,7 +4,7 @@
 //! intent to enable or disable a module (`module.<id>.enabled`) before
 //! `/etc/nastra/modules.d/` is wired up.
 
-use super::{text_col, Db, DbError};
+use super::{Db, DbError, text_col};
 
 /// Setting key for a module's enabled intent: `module.<id>.enabled`.
 pub fn module_enabled_key(module_id: &str) -> String {

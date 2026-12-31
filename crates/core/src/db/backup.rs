@@ -5,7 +5,7 @@
 //! copy is a complete snapshot. Two triggers are provided: before running new
 //! migrations, and once per day.
 
-use super::{unix_seconds, Db, DbError};
+use super::{Db, DbError, unix_seconds};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -71,12 +71,11 @@ pub async fn daily_backup(
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if let Some(rest) = name.strip_prefix(DAILY_PREFIX) {
-                if let Some(ts) = rest.strip_suffix(".db").and_then(|s| s.parse::<u64>().ok()) {
-                    if ts / SECONDS_PER_DAY == day {
-                        return Ok(None);
-                    }
-                }
+            if let Some(rest) = name.strip_prefix(DAILY_PREFIX)
+                && let Some(ts) = rest.strip_suffix(".db").and_then(|s| s.parse::<u64>().ok())
+                && ts / SECONDS_PER_DAY == day
+            {
+                return Ok(None);
             }
         }
     }
@@ -133,14 +132,18 @@ mod tests {
         let next_day = day1 + Duration::from_secs(SECONDS_PER_DAY);
 
         assert!(daily_backup(&db, dir.path(), day1).await.unwrap().is_some());
-        assert!(daily_backup(&db, dir.path(), later_same_day)
-            .await
-            .unwrap()
-            .is_none());
-        assert!(daily_backup(&db, dir.path(), next_day)
-            .await
-            .unwrap()
-            .is_some());
+        assert!(
+            daily_backup(&db, dir.path(), later_same_day)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            daily_backup(&db, dir.path(), next_day)
+                .await
+                .unwrap()
+                .is_some()
+        );
         assert!(
             daily_backup(&db, dir.path(), next_day + Duration::from_secs(1))
                 .await
@@ -164,11 +167,13 @@ mod tests {
         let db = seeded_db(dir.path()).await;
         let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let backup = backup_before_migration(&db, dir.path(), now).await.unwrap();
-        assert!(backup
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with(PRE_MIGRATION_PREFIX));
+        assert!(
+            backup
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(PRE_MIGRATION_PREFIX)
+        );
         let reopened = Db::open(&backup).await.unwrap();
         assert!(reopened.user_by_name("admin").await.unwrap().is_some());
     }

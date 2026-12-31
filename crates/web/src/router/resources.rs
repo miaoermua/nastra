@@ -6,15 +6,15 @@
 //! on Linux, Mach APIs on macOS); CPU percentages are a delta against the
 //! previous sample, so the first call after start reports 0 %.
 
+use axum::Router;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::Router;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::router::{authorize, PERM_RESOURCES_READ};
+use crate::router::{PERM_RESOURCES_READ, authorize};
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {

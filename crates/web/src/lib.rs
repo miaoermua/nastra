@@ -11,12 +11,12 @@ pub mod router;
 pub mod state;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response, Sse};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use nastra_core::db::{DbError, NewUser, Role};
 use nastra_core::StoredPlan;
+use nastra_core::db::{DbError, NewUser, Role};
 use nastra_protocol::{
     ApiError, ErrorCode, Event, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState,
     ModuleSummary, Plan, PlanStep,
@@ -24,8 +24,8 @@ use nastra_protocol::{
 use serde::{Deserialize, Serialize};
 use state::{AppState, CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL};
 use std::time::SystemTime;
-use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
 use tracing::{info, warn};
 
 /// Body of `PATCH /api/v1/modules/{id}`.
@@ -248,10 +248,10 @@ async fn login(
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
         for part in cookie.split(';') {
-            if let Some(value) = part.trim().strip_prefix(&format!("{SESSION_COOKIE}=")) {
-                if let Err(e) = state.destroy_session(value).await {
-                    tracing::warn!(%e, "failed to delete session");
-                }
+            if let Some(value) = part.trim().strip_prefix(&format!("{SESSION_COOKIE}="))
+                && let Err(e) = state.destroy_session(value).await
+            {
+                tracing::warn!(%e, "failed to delete session");
             }
         }
     }
@@ -460,7 +460,7 @@ async fn unit_action(
                 StatusCode::NOT_FOUND,
                 ErrorCode::ServiceNotFound,
                 format!("service {name} not found"),
-            )
+            );
         }
     }
     let Some(op) = router::services::parse_action(&action) else {
@@ -814,9 +814,11 @@ mod tests {
             .unwrap();
         let modules: Vec<ModuleSummary> = serde_json::from_slice(&body).unwrap();
         assert_eq!(modules.len(), 4);
-        assert!(modules
-            .iter()
-            .any(|m| m.id == "services" && m.state == ModuleState::Active));
+        assert!(
+            modules
+                .iter()
+                .any(|m| m.id == "services" && m.state == ModuleState::Active)
+        );
 
         // Missing CSRF header is forbidden.
         let patch = serde_json::to_vec(&ModulePatch { enabled: false }).unwrap();

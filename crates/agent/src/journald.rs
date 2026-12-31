@@ -184,10 +184,10 @@ pub fn follow(
         loop {
             match lines.next_line().await {
                 Ok(Some(line)) if !line.trim().is_empty() => {
-                    if let Some(entry) = parse_entry(&line) {
-                        if tx.send(entry).await.is_err() {
-                            break;
-                        }
+                    if let Some(entry) = parse_entry(&line)
+                        && tx.send(entry).await.is_err()
+                    {
+                        break;
                     }
                 }
                 Ok(Some(_)) => continue,
@@ -225,9 +225,11 @@ mod tests {
         assert!(args.contains(&"--since".to_string()) && args.contains(&"@1700000000".to_string()));
         assert!(args.contains(&"--until".to_string()) && args.contains(&"@1700003600".to_string()));
         // No shell metacharacters can appear: each filter is one argv entry.
-        assert!(!args
-            .iter()
-            .any(|a| a.contains('&') || a.contains('|') || a.contains(';')));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains('&') || a.contains('|') || a.contains(';'))
+        );
     }
 
     #[test]

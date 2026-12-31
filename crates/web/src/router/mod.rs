@@ -14,9 +14,9 @@ pub mod storage;
 #[cfg(test)]
 mod tests;
 
+use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Router;
 use nastra_core::db::{DbError, Role};
 use nastra_protocol::ErrorCode;
 
@@ -81,7 +81,7 @@ async fn lookup_permission(
                 StatusCode::UNAUTHORIZED,
                 ErrorCode::Unauthorized,
                 "login required",
-            ))
+            ));
         }
         Err(e) => return Err(db_error(e)),
     };

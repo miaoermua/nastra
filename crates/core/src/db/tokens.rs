@@ -1,6 +1,6 @@
 //! Device token repository (`docs/access.md`: one revocable token per device).
 
-use super::{int_col, text_col, Db, DbError};
+use super::{Db, DbError, int_col, text_col};
 
 /// A device token row. Only the SHA-256 digest of the token is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]

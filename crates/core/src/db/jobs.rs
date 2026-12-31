@@ -1,7 +1,7 @@
 //! Job repository (`docs/tasks.md`): job records survive `nastra-web`
 //! restarts so history can still be queried.
 
-use super::{int_col, opt_int_col, opt_text_col, text_col, Db, DbError};
+use super::{Db, DbError, int_col, opt_int_col, opt_text_col, text_col};
 use nastra_protocol::JobStatus;
 
 /// A stored job row.
@@ -196,8 +196,8 @@ mod tests {
         assert_eq!(db.job_by_id("job-1").await.unwrap(), Some(job));
 
         // queued -> running records started_at.
-        assert!(db
-            .update_job(
+        assert!(
+            db.update_job(
                 "job-1",
                 JobStatus::Running,
                 Some(10),
@@ -207,7 +207,8 @@ mod tests {
                 1010
             )
             .await
-            .unwrap());
+            .unwrap()
+        );
         let running = db.job_by_id("job-1").await.unwrap().unwrap();
         assert_eq!(running.status, JobStatus::Running);
         assert_eq!(running.progress, Some(10));
@@ -215,8 +216,8 @@ mod tests {
         assert!(running.finished_at.is_none());
 
         // running -> failed records finished_at, error_code and error.
-        assert!(db
-            .update_job(
+        assert!(
+            db.update_job(
                 "job-1",
                 JobStatus::Failed,
                 Some(40),
@@ -226,7 +227,8 @@ mod tests {
                 1020,
             )
             .await
-            .unwrap());
+            .unwrap()
+        );
         let failed = db.job_by_id("job-1").await.unwrap().unwrap();
         assert_eq!(failed.status, JobStatus::Failed);
         assert_eq!(failed.progress, Some(40));
@@ -236,10 +238,11 @@ mod tests {
         assert_eq!(failed.started_at, Some(1010));
 
         // Unknown ids report false.
-        assert!(!db
-            .update_job("missing", JobStatus::Running, None, None, None, None, 1)
-            .await
-            .unwrap());
+        assert!(
+            !db.update_job("missing", JobStatus::Running, None, None, None, None, 1)
+                .await
+                .unwrap()
+        );
 
         // History survives a restart: reopen the same file and read it back.
         drop(db);

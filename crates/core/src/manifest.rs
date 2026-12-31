@@ -144,10 +144,10 @@ impl Manifest {
                     "condition must specify path_exists or requires".into(),
                 ));
             }
-            if let Some(path) = &cond.path_exists {
-                if !path.starts_with('/') || path.contains("..") {
-                    return Err(invalid(format!("invalid condition path: {path}")));
-                }
+            if let Some(path) = &cond.path_exists
+                && (!path.starts_with('/') || path.contains(".."))
+            {
+                return Err(invalid(format!("invalid condition path: {path}")));
             }
             for cap in &cond.requires {
                 if !is_capability_name(cap) {
@@ -155,10 +155,10 @@ impl Manifest {
                 }
             }
         }
-        if let Some(window) = &self.window {
-            if window.width == 0 || window.height == 0 {
-                return Err(invalid("window width and height must be > 0".into()));
-            }
+        if let Some(window) = &self.window
+            && (window.width == 0 || window.height == 0)
+        {
+            return Err(invalid("window width and height must be > 0".into()));
         }
         Ok(())
     }

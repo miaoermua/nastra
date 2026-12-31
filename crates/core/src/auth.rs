@@ -4,7 +4,7 @@
 //! linked to an existing Linux user by the administrator; mapping to root is
 //! forbidden per `docs/security.md`. Passwords use argon2id with a random salt.
 
-use argon2::password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier};
+use argon2::password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine;
 use sha2::{Digest, Sha256};

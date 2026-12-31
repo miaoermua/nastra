@@ -15,13 +15,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use nastra_agent::backend::{is_valid_unit_name, BackendError, UnitOp};
+use nastra_agent::backend::{BackendError, UnitOp, is_valid_unit_name};
 use nastra_protocol::{ErrorCode, Event, LogEntry, ServiceUnit};
 
 use crate::err;
-use crate::router::notifications::{notify, NotificationLevel};
+use crate::router::notifications::{NotificationLevel, notify};
 use crate::router::{
-    authorize, authorize_csrf, db_error, require_module, PERM_SERVICES_MANAGE, PERM_SERVICES_READ,
+    PERM_SERVICES_MANAGE, PERM_SERVICES_READ, authorize, authorize_csrf, db_error, require_module,
 };
 use crate::state::AppState;
 
@@ -175,7 +175,7 @@ pub(crate) async fn unit_action(
                 StatusCode::NOT_FOUND,
                 ErrorCode::ServiceNotFound,
                 format!("service {unit} not found"),
-            )
+            );
         }
         Err(e) => return backend_error(e),
     }
