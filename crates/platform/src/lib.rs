@@ -8,7 +8,9 @@
 //! are used only to tell the user which packages provide a missing capability.
 
 pub mod capability;
+pub mod shares;
 pub mod storage;
 
 pub use capability::*;
+pub use shares::*;
 pub use storage::*;
