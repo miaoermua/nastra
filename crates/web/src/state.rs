@@ -596,7 +596,11 @@ impl AppState {
             .iter()
             .filter(|e| {
                 if let Some(unit) = &query.unit
-                    && &e.unit != unit
+                    // Match the raw name or its `.service`-completed form so
+                    // `?unit=ssh` finds audit lines stored as `ssh.service`,
+                    // mirroring the journald-side normalization.
+                    && e.unit != *unit
+                    && e.unit != nastra_agent::journald::normalize_unit(unit)
                 {
                     return false;
                 }

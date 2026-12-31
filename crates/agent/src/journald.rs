@@ -247,13 +247,28 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn normalize_unit_completes_bare_names() {
         assert_eq!(normalize_unit("nastra-web"), "nastra-web.service");
         assert_eq!(normalize_unit("ssh.service"), "ssh.service");
         assert_eq!(normalize_unit("dbus.socket"), "dbus.socket");
     }
 
+    #[test]
+    fn bare_unit_filter_is_completed_in_args() {
+        // Regression: `_SYSTEMD_UNIT=nastra-web` (no suffix) matched nothing
+        // on the Debian 13 target; journalctl -u completes bare names, the
+        // raw field match does not.
+        let q = JournalQuery {
+            unit: Some("nastra-web".into()),
+            ..Default::default()
+        };
+        assert!(
+            q.args(false)
+                .contains(&"_SYSTEMD_UNIT=nastra-web.service".to_string())
+        );
+    }
+
+    #[test]
     fn kernel_flag_maps_to_dash_k() {
         let q = JournalQuery {
             kernel: true,
