@@ -503,6 +503,7 @@ pub type ApiLocalizedName = LocalizedName;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
 
