@@ -82,10 +82,11 @@ impl ApiError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
-    Pending,
+    Queued,
     Running,
     Succeeded,
     Failed,
+    Cancelled,
 }
 
 /// An asynchronous job as returned by `GET /api/v1/jobs/{id}`.
@@ -290,6 +291,22 @@ mod tests {
             serde_json::json!({"op": "Exec", "args": {"cmd": "rm -rf /"}})
         )
         .is_err());
+    }
+
+    #[test]
+    fn job_status_wire_names_match_docs() {
+        for (status, wire) in [
+            (JobStatus::Queued, "queued"),
+            (JobStatus::Running, "running"),
+            (JobStatus::Succeeded, "succeeded"),
+            (JobStatus::Failed, "failed"),
+            (JobStatus::Cancelled, "cancelled"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(status).unwrap(),
+                serde_json::json!(wire)
+            );
+        }
     }
 
     #[test]

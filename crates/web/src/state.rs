@@ -235,12 +235,12 @@ impl AppState {
         let id = format!("job-{}", uuid::Uuid::new_v4().simple());
         let job = Job {
             id: id.clone(),
-            status: JobStatus::Succeeded,
+            status: JobStatus::Queued,
             action: action.into(),
             target: target.into(),
             error: None,
             created_at: now_seconds(),
-            finished_at: Some(now_seconds()),
+            finished_at: None,
         };
         jobs.insert(id, job.clone());
         self.emit_event(Event::JobUpdated { job: job.clone() });
