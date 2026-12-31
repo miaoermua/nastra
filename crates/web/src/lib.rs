@@ -5,6 +5,7 @@
 
 pub mod auth;
 pub mod config;
+pub mod files;
 pub mod state;
 
 use axum::extract::{Path, Query, State};
@@ -41,7 +42,7 @@ pub struct LoginRequest {
     pub init_code: Option<String>,
 }
 
-fn err(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Response {
+pub fn err(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Response {
     (status, Json(ApiError::new(code, message))).into_response()
 }
 
@@ -76,7 +77,7 @@ fn db_error(error: DbError) -> Response {
 }
 
 /// Write operations verify the CSRF header against the session token.
-async fn require_csrf(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
+pub async fn require_csrf(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
     let session = require_auth(headers, state).await?;
     let supplied = headers
         .get("x-nastra-csrf")
@@ -129,6 +130,8 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/modules/{id}/units/{name}/{action}",
             post(unit_action),
         )
+        .route("/api/v1/modules/files/copy", post(files::files_copy))
+        .route("/api/v1/modules/files/move", post(files::files_move))
         .route("/api/v1/modules/logs/entries", get(log_entries))
         .route("/api/v1/modules/logs/stream", get(log_stream))
         .route("/api/v1/plans/apply", post(apply_plan_direct))

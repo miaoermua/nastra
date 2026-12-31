@@ -99,7 +99,11 @@ impl AppState {
                 "文件",
                 "Files",
                 "builtin",
-                ModuleState::Unavailable,
+                if crate::files::allowed_dirs().is_empty() {
+                    ModuleState::Unavailable
+                } else {
+                    ModuleState::Active
+                },
             ),
             (
                 "settings",
