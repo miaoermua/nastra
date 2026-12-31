@@ -1,0 +1,80 @@
+# 安装、升级与卸载
+
+与[架构](architecture.md)的支持矩阵、[依赖策略](dependencies.md)的打包计划一致。安装脚本不是第三套实现：它与 deb 共用同一套目录约定、systemd unit 和升级逻辑，只是不走包管理器。
+
+## 安装产物
+
+| 格式 | 覆盖 | 阶段 |
+|---|---|---|
+| deb | Debian、Ubuntu 及衍生版 | v0.1 |
+| 通用安装脚本 | 其他发行版 | v0.1 |
+| rpm、AUR PKGBUILD | 见依赖策略 | v0.2 |
+
+同一个二进制跑在所有系统上，差异只在打包元数据。安装前检查支持条件：systemd 是 PID 1、glibc ≥ 2.35；不满足则停下并说明原因，不擅自改系统。
+
+## 通用安装脚本
+
+```bash
+curl -fsSL https://<发布地址>/install.sh | sh
+```
+
+流程：
+
+1. 检测系统与架构，不满足支持条件就退出。
+2. 下载对应平台的官方产物，校验 SHA-256 和发布签名，不只看 HTTPS。校验不通过立即终止。
+3. 装到约定目录，写入 systemd unit 并启动。
+
+## 安装布局
+
+```text
+/usr/bin/nastra                     CLI
+/usr/lib/nastra/web                 nastra-web
+/usr/lib/nastra/agent               nastra-agent
+/usr/share/nastra/modules/<id>/     模块清单与静态文件（由各模块软件包提供）
+/etc/nastra/                        配置，见[配置布局](config.md)
+/var/lib/nastra/                    数据目录
+/run/nastra/                        运行时目录
+```
+
+## systemd 服务
+
+| 单元 | 用户 | 说明 |
+|---|---|---|
+| `nastra-web.service` | `nastra` | 主服务，随系统启动 |
+| `nastra-agent.socket` | root | 只监听 `/run/nastra/agent.sock`，按需激活 |
+
+agent 只在收到请求时被拉起，不常驻。长任务用 `systemd-run` 启动瞬时 unit，重启 Nastra 不会中断它们。
+
+## 首次启动
+
+`nastra-web` 首次启动时生成管理员账号 `admin` 和一次性初始化码，写入本机日志：
+
+```bash
+journalctl -u nastra-web -b | grep nastra
+```
+
+用初始化码登录后必须立即设置密码。不设默认密码，初始化码只用一次。登录模型见[权限与角色](access.md)。
+
+## 升级
+
+- deb 走包管理器；其他系统重跑安装脚本，流程相同。
+- 保留 `/etc/nastra` 和 `/var/lib/nastra`，不做任何修改或覆盖。
+- 升级 `nastra-web` 前会先执行数据库迁移；迁移前自动备份数据库，备份位置见[安全模型](security.md)的备份要求。
+- 模块软件包可以独立升级，与核心版本解耦，只受清单中 `api_version` 约束。
+
+## 卸载
+
+两档，卸载都不触碰用户文件：
+
+| 档位 | 命令 | 效果 |
+|---|---|---|
+| 保留数据 | `nastra admin purge` 或卸载前执行 `nastra admin backup` | 删除程序与 unit，保留 `/etc/nastra` 与 `/var/lib/nastra` |
+| 清除数据 | 卸载后手动删除两个目录 | 彻底清理 |
+
+卸载后系统照常运行，Nastra 改过的服务配置以 drop-in 形式保留，文件头注明来源，可按需手动删除。
+
+## 备份与恢复
+
+Nastra 只备份自己的东西：数据库、`/etc/nastra`、导入的证书。系统数据、用户文件和模块管理的对象（快照、容器等）不属于 Nastra 的备份范围，由用户自己负责。
+
+恢复 = 停止 `nastra-web` → 放回数据库与配置 → 启动。`nastra-web` 运行时数据库被独占，恢复操作必须在停止后进行。
