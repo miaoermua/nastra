@@ -6,13 +6,17 @@ import {
   Navigate,
   Route,
   Routes,
-  useLocation,
   useNavigate,
   useParams,
 } from "react-router-dom";
+import { Minus, X } from "lucide-react";
 import { ApiError, useApiClient, type SystemInfo } from "@nastra/api";
 import { Card, CardBody } from "@nastra/ui";
 import { Sidebar } from "./components/Sidebar";
+import { Desktop } from "./components/Desktop";
+import { Taskbar } from "./components/Taskbar";
+import { TaskManager } from "./components/TaskManager";
+import { MODULE_ICONS } from "./components/moduleIcons";
 import { useWindowStore, type ModuleKey } from "./store";
 
 // Modules load on demand: the shell paints first, each module arrives as its
@@ -97,62 +101,31 @@ function DashboardPage() {
   );
 }
 
-function WindowChips(): ReactNode {
-  const { t } = useTranslation();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { windows, activeKey, closeWindow, setActive } = useWindowStore();
-
-  function close(key: ModuleKey) {
-    const remaining = windows.filter((w) => w.key !== key);
-    const nextKey = activeKey === key ? (remaining.at(-1)?.key ?? "dashboard") : null;
-    closeWindow(key);
-    if (location.pathname === `/app/${key}`) {
-      navigate(nextKey ? `/app/${nextKey}` : "/app/dashboard");
-    }
+function modulePage(key: ModuleKey): ReactNode {
+  switch (key) {
+    case "dashboard":
+      return <DashboardPage />;
+    case "services":
+      return <ServicesPage />;
+    case "logs":
+      return <LogsPage />;
+    case "files":
+      return <FilesPage />;
+    case "settings":
+      return <SettingsPage />;
   }
-
-  if (windows.length === 0) return null;
-  return (
-    <div className="flex gap-1 border-b border-zinc-200 px-2 py-1 dark:border-zinc-800">
-      {windows.map((w) => (
-        <div
-          key={w.key}
-          className={
-            "flex items-center gap-1 rounded-md px-2 py-0.5 text-xs " +
-            (activeKey === w.key
-              ? "bg-zinc-200 dark:bg-zinc-700"
-              : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800")
-          }
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setActive(w.key);
-              navigate(`/app/${w.key}`);
-            }}
-          >
-            {w.title}
-          </button>
-          <button
-            type="button"
-            aria-label={`${t("window.close")} ${w.title}`}
-            onClick={() => close(w.key)}
-            className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-          >
-            ×
-          </button>
-        </div>
-      ))}
-    </div>
-  );
 }
 
-/** Renders the page for the current route and keeps its window open. */
-function Main() {
+/**
+ * Docked window with a title bar (docs/design.md), or the desktop when the
+ * window is closed or minimized. The URL stays the single source of truth:
+ * closing keeps the URL, refresh reopens the window.
+ */
+function WindowLayer() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const params = useParams<{ module: string }>();
-  const { openWindow } = useWindowStore();
+  const { windows, openWindow, minimizeWindow, closeWindow } = useWindowStore();
   const key = isModuleKey(params.module ?? "") ? (params.module as ModuleKey) : "dashboard";
 
   // Direct URLs (/app/logs) must open the window too (docs/web.md).
@@ -160,49 +133,72 @@ function Main() {
     openWindow(key, t(`nav.${key}`));
   }, [key, openWindow, t]);
 
-  let page: ReactNode;
-  switch (key) {
-    case "dashboard":
-      page = <DashboardPage />;
-      break;
-    case "services":
-      page = <ServicesPage />;
-      break;
-    case "logs":
-      page = <LogsPage />;
-      break;
-    case "files":
-      page = <FilesPage />;
-      break;
-    case "settings":
-      page = <SettingsPage />;
-      break;
+  const win = windows.find((w) => w.key === key);
+  if (!win || win.minimized) return <Desktop />;
+
+  const Icon = MODULE_ICONS[key];
+
+  function close() {
+    closeWindow(key);
+    const remaining = windows.filter((w) => w.key !== key);
+    const next = remaining.at(-1);
+    if (next) navigate(`/app/${next.key}`);
+    // Last window closed: stay on the URL, the desktop shows through.
   }
 
   return (
-    <main className="flex-1 overflow-auto p-3">
-      <ModuleErrorBoundary>
-        <Suspense fallback={<p className="text-sm text-zinc-500">{t("dashboard.loading")}</p>}>
-          <div className="h-full">{page}</div>
-        </Suspense>
-      </ModuleErrorBoundary>
-    </main>
+    <div className="flex h-full flex-col">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-zinc-200 px-3 dark:border-zinc-800">
+        <Icon size={16} strokeWidth={2} className="text-zinc-500" />
+        <span className="flex-1 truncate text-xs font-medium">{win.title}</span>
+        <button
+          type="button"
+          aria-label={t("taskbar.minimize")}
+          onClick={() => minimizeWindow(key)}
+          className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+        >
+          <Minus size={14} strokeWidth={2} />
+        </button>
+        <button
+          type="button"
+          aria-label={t("taskbar.close")}
+          onClick={close}
+          className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+        >
+          <X size={14} strokeWidth={2} />
+        </button>
+      </div>
+      <div className="flex-1 overflow-auto p-3">
+        <ModuleErrorBoundary>
+          <Suspense
+            fallback={<p className="text-sm text-zinc-500">{t("dashboard.loading")}</p>}
+          >
+            {modulePage(key)}
+          </Suspense>
+        </ModuleErrorBoundary>
+      </div>
+    </div>
   );
 }
 
 export default function App() {
+  const { taskManagerOpen } = useWindowStore();
+
   return (
     <BrowserRouter>
-      <div className="flex h-full">
-        <Sidebar />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <WindowChips />
-          <Routes>
-            <Route path="/" element={<Navigate to="/app/dashboard" replace />} />
-            <Route path="/app/:module" element={<Main />} />
-            <Route path="*" element={<Navigate to="/app/dashboard" replace />} />
-          </Routes>
+      <div className="relative flex h-full flex-col">
+        <div className="flex min-w-0 flex-1">
+          <Sidebar />
+          <main className="min-w-0 flex-1 overflow-hidden">
+            <Routes>
+              <Route path="/" element={<Navigate to="/app/dashboard" replace />} />
+              <Route path="/app/:module" element={<WindowLayer />} />
+              <Route path="*" element={<Navigate to="/app/dashboard" replace />} />
+            </Routes>
+          </main>
         </div>
+        <Taskbar />
+        {taskManagerOpen && <TaskManager />}
       </div>
     </BrowserRouter>
   );
