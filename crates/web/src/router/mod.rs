@@ -9,6 +9,7 @@ pub mod files;
 pub mod notifications;
 pub mod resources;
 pub mod services;
+pub mod storage;
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -38,6 +39,7 @@ pub fn routes() -> Router<AppState> {
         .merge(resources::routes())
         .merge(notifications::routes())
         .merge(files::routes())
+        .merge(storage::routes())
 }
 
 /// Map a database failure onto the shared error body.
