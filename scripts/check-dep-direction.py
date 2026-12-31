@@ -27,7 +27,9 @@ ALLOWED = {
     "platform": {"core", "protocol"},
     "agent": {"protocol"},
     "web": {"core", "platform", "protocol", "agent"},
-    "cli": {"protocol"},
+    # The CLI opens the database directly only for `nastra admin` recovery
+    # commands (docs/cli.md); everything else goes through the API.
+    "cli": {"protocol", "core"},
     "files-helper": set(),
     # module-sdk does not exist yet (docs/architecture.md); when it appears
     # modules may depend on it and it on protocol only.
