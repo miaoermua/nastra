@@ -4,7 +4,7 @@
 
 ## v0.1 打通链路
 
-- [ ] 决定登录方式：PAM 或独立账号（阻塞登录相关开发）
+- [x] 决定登录方式：独立账号，不用 PAM（见[权限与角色](access.md)）
 - [ ] Cargo workspace，`nastra-web`、`nastra-agent`、`nastra`
 - [ ] Turso 数据访问层：迁移、备份、恢复测试
 - [ ] 登录与初始化码

@@ -1,0 +1,9 @@
+{
+  "name": "nastra-web",
+  "private": true,
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "dev": "pnpm --filter @nastra/shell dev"
+  }
+}
