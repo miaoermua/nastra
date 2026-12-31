@@ -32,6 +32,27 @@ pub struct Manifest {
     pub conditions: Vec<Condition>,
     #[serde(default)]
     pub window: Option<Window>,
+    /// Declared addresses for an external-service module (docs/modules.md:
+    /// each service stores its intranet and internet address). Users override
+    /// them in settings; the stored value is only the default.
+    #[serde(default)]
+    pub external: Option<ExternalSection>,
+}
+
+/// `[external]` manifest section with the default service addresses.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ExternalSection {
+    #[serde(default)]
+    pub urls: ExternalUrls,
+}
+
+/// Intranet and internet addresses of an external service.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct ExternalUrls {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub internal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external: Option<String>,
 }
 
 /// Bilingual display name.
@@ -159,6 +180,22 @@ impl Manifest {
             && (window.width == 0 || window.height == 0)
         {
             return Err(invalid("window width and height must be > 0".into()));
+        }
+        if let Some(external) = &self.external {
+            let valid = |url: &Option<String>| {
+                url.as_ref()
+                    .is_none_or(|u| u.starts_with("http://") || u.starts_with("https://"))
+            };
+            if !valid(&external.urls.internal) || !valid(&external.urls.external) {
+                return Err(invalid(
+                    "external urls must start with http:// or https://".into(),
+                ));
+            }
+            if external.urls.internal.is_none() && external.urls.external.is_none() {
+                return Err(invalid(
+                    "external section needs at least one address".into(),
+                ));
+            }
         }
         Ok(())
     }

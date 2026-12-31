@@ -153,6 +153,20 @@ pub struct ModuleSummary {
     pub reason: Option<String>,
     pub permissions: Vec<String>,
     pub providers: Vec<String>,
+    /// Addresses of an external service (docs/modules.md: one link per
+    /// service level, "链接" stores the address and opens it in a new tab).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_urls: Option<ExternalUrls>,
+}
+
+/// Internal and external addresses of an external service; the shell opens
+/// the one matching how the browser reaches Nastra, defaulting to internal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalUrls {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub internal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external: Option<String>,
 }
 
 /// Bilingual display name from `manifest.toml`.

@@ -1326,3 +1326,233 @@ async fn init_code_survives_restart_and_is_consumed() {
     let state = open().await;
     assert_eq!(state.current_init_code(), "");
 }
+
+// --- external service addresses ---------------------------------------------
+
+#[tokio::test]
+async fn external_urls_roundtrip_and_merge() {
+    let t = app().await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // Unknown module: 404.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/settings/external-urls/nope",
+            &session,
+            &csrf,
+            &serde_json::json!({ "internal": "http://x.local" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    // Built-in modules are not external services: rejected.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/settings/external-urls/services",
+            &session,
+            &csrf,
+            &serde_json::json!({ "internal": "http://x.local" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Register a manifest-style external module, then store addresses.
+    t.state.modules.write().unwrap().insert(
+        "1panel".into(),
+        nastra_protocol::ModuleSummary {
+            id: "1panel".into(),
+            version: "0.1.0".into(),
+            name: nastra_protocol::LocalizedName {
+                zh: "面板".into(),
+                en: "Panel".into(),
+            },
+            state: nastra_protocol::ModuleState::External,
+            provider: "external".into(),
+            reason: None,
+            permissions: vec![],
+            providers: vec!["external".into()],
+            external_urls: None,
+        },
+    );
+
+    // Invalid URL shape is rejected before touching storage.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/settings/external-urls/1panel",
+            &session,
+            &csrf,
+            &serde_json::json!({ "internal": "ftp://x" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Both addresses empty is rejected.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/settings/external-urls/1panel",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Valid save merges into the module list immediately...
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/settings/external-urls/1panel",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "internal": "http://192.168.1.10:8080",
+                "external": "https://panel.example.com"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let summary = t
+        .state
+        .modules
+        .read()
+        .unwrap()
+        .get("1panel")
+        .cloned()
+        .unwrap();
+    let urls = summary.external_urls.expect("urls merged");
+    assert_eq!(urls.internal.as_deref(), Some("http://192.168.1.10:8080"));
+    assert_eq!(urls.external.as_deref(), Some("https://panel.example.com"));
+
+    // ...and the module list endpoint exposes them.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/modules", &session, None),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    let module = json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "1panel")
+        .expect("1panel in list");
+    assert_eq!(
+        module["external_urls"]["external"],
+        "https://panel.example.com"
+    );
+
+    // GET returns the stored addresses.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/settings/external-urls/1panel",
+            &session,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        read_json(resp).await["internal"],
+        "http://192.168.1.10:8080"
+    );
+}
+
+#[tokio::test]
+async fn external_urls_survive_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || async {
+        let db = nastra_core::db::Db::open(dir.path().join("nastra.db"))
+            .await
+            .unwrap();
+        db.migrate().await.unwrap();
+        AppState::open(db).await.unwrap()
+    };
+    let state = open().await;
+    state.modules.write().unwrap().insert(
+        "1panel".into(),
+        nastra_protocol::ModuleSummary {
+            id: "1panel".into(),
+            version: "0.1.0".into(),
+            name: nastra_protocol::LocalizedName {
+                zh: "面板".into(),
+                en: "Panel".into(),
+            },
+            state: nastra_protocol::ModuleState::External,
+            provider: "external".into(),
+            reason: None,
+            permissions: vec![],
+            providers: vec!["external".into()],
+            external_urls: None,
+        },
+    );
+    state
+        .db
+        .set_setting(
+            &crate::router::settings::external_urls_key("1panel"),
+            r#"{"internal":"http://lan:8080"}"#,
+        )
+        .await
+        .unwrap();
+
+    // A restart reloads the stored addresses.
+    let state = open().await;
+    // Re-register the module as manifests would on a real boot.
+    state.modules.write().unwrap().insert(
+        "1panel".into(),
+        nastra_protocol::ModuleSummary {
+            id: "1panel".into(),
+            version: "0.1.0".into(),
+            name: nastra_protocol::LocalizedName {
+                zh: "面板".into(),
+                en: "Panel".into(),
+            },
+            state: nastra_protocol::ModuleState::External,
+            provider: "external".into(),
+            reason: None,
+            permissions: vec![],
+            providers: vec!["external".into()],
+            external_urls: None,
+        },
+    );
+    crate::router::settings::load_stored_external_urls(&state)
+        .await
+        .unwrap();
+    let summary = state
+        .modules
+        .read()
+        .unwrap()
+        .get("1panel")
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        summary
+            .external_urls
+            .expect("urls restored")
+            .internal
+            .as_deref(),
+        Some("http://lan:8080")
+    );
+}

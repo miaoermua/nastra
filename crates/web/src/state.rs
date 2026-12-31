@@ -277,6 +277,7 @@ impl AppState {
                     },
                     permissions: vec![format!("{id}.read")],
                     providers: vec![provider.into()],
+                    external_urls: None,
                 },
             );
         }
@@ -322,6 +323,7 @@ impl AppState {
         };
         state.load_module_intent().await?;
         state.load_module_manifests();
+        crate::router::settings::load_stored_external_urls(&state).await?;
         state.load_or_create_init_code().await?;
         Ok(state)
     }
@@ -709,6 +711,13 @@ fn manifest_module_summary(manifest: &Manifest, state: ModuleState) -> ModuleSum
         reason: None,
         permissions: manifest.permissions.clone(),
         providers: manifest.providers.clone(),
+        external_urls: manifest
+            .external
+            .clone()
+            .map(|e| nastra_protocol::ExternalUrls {
+                internal: e.urls.internal,
+                external: e.urls.external,
+            }),
     }
 }
 

@@ -271,6 +271,7 @@ mod tests {
                 reason: None,
                 permissions: vec![],
                 providers: vec!["external".into()],
+                external_urls: None,
             },
         );
         (crate::router(state.clone()), state, dir, sock_dir)

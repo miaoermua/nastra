@@ -10,6 +10,7 @@ pub mod files;
 pub mod notifications;
 pub mod resources;
 pub mod services;
+pub mod settings;
 pub mod storage;
 
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(crate::modules_proxy::routes())
         .merge(auth_tokens::routes())
+        .merge(settings::routes())
         .merge(services::routes())
         .merge(resources::routes())
         .merge(notifications::routes())
