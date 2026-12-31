@@ -19,9 +19,9 @@ function actionDisabledFor(unit: ServiceUnit, action: UnitAction): boolean {
     case "stop":
       return unit.active_state !== "active";
     case "enable":
-      return unit.enabled === true;
+      return unit.enabled;
     case "disable":
-      return unit.enabled === false;
+      return !unit.enabled;
     default:
       return false;
   }
@@ -99,13 +99,9 @@ export function ServicesPage() {
                   <Badge tone={stateTone(unit)}>{unit.active_state}</Badge>
                 </td>
                 <td className="py-2 pr-3">
-                  {unit.enabled === undefined ? (
-                    <span className="text-xs text-zinc-400">—</span>
-                  ) : (
-                    <Badge tone={unit.enabled ? "success" : "muted"}>
-                      {unit.enabled ? t("services.enabled") : t("services.disabledLabel")}
-                    </Badge>
-                  )}
+                  <Badge tone={unit.enabled ? "success" : "muted"}>
+                    {unit.enabled ? t("services.enabled") : t("services.disabledLabel")}
+                  </Badge>
                 </td>
                 <td className="py-2">
                   <div className="flex flex-wrap gap-1">
