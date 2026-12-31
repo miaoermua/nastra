@@ -18,6 +18,7 @@ chrono.workspace = true
 libc.workspace = true
 nastra-agent = { path = "../agent" }
 nastra-core = { path = "../core" }
+nastra-module-sdk.workspace = true
 nastra-platform = { path = "../platform" }
 nastra-protocol = { path = "../protocol" }
 serde.workspace = true

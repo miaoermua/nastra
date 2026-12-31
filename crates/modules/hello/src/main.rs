@@ -28,6 +28,15 @@ async fn main() {
         )
         .init();
 
+    // Validate our manifest before binding: a broken manifest must fail the
+    // module process, not silently serve (docs/modules.md installation rules).
+    if let Some(dir) = std::env::var_os("NASTRA_MODULE_MANIFEST_DIR").map(PathBuf::from)
+        && let Err(e) = nastra_module_sdk::Manifest::from_file(dir.join("manifest.toml"))
+    {
+        tracing::error!(error = %e, "invalid module manifest");
+        std::process::exit(2);
+    }
+
     let sock = std::env::var_os(SOCK_ENV)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_SOCK));

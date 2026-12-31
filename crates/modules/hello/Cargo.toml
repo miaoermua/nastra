@@ -13,6 +13,7 @@ name = "nastra-module-hello"
 path = "src/main.rs"
 
 [dependencies]
+nastra-module-sdk.workspace = true
 axum.workspace = true
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["http1", "tokio"] }

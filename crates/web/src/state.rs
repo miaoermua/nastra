@@ -12,8 +12,8 @@ use base64::Engine;
 use nastra_agent::backend::ZbusSystemdBackend;
 use nastra_agent::backend::{MockBackend, SystemdBackend};
 use nastra_core::db::{Db, DbError, JobRecord, SessionRecord};
-use nastra_core::manifest::{Manifest, ManifestError};
 use nastra_core::{LoginLimiter, PlanStore};
+use nastra_module_sdk::{Manifest, ManifestError};
 use nastra_platform::capability::{CapabilityRegistry, HostProbe, ProbeEvaluator};
 use nastra_protocol::{
     Event, Job, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState, ModuleSummary,
@@ -344,7 +344,7 @@ impl AppState {
     /// Manifest loading against an explicit directory (tests inject a
     /// temporary one; production always uses [`MODULES_DIR`]).
     pub fn load_module_manifests_from(&self, dir: &std::path::Path) {
-        let manifests = match nastra_core::manifest::load_registry(dir) {
+        let manifests = match nastra_module_sdk::load_registry(dir) {
             Ok(list) => list,
             Err(ManifestError::Validation(msg)) if msg.starts_with("cannot read") => {
                 // No module directory installed (typical for development

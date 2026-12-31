@@ -21,7 +21,9 @@ CRATES = ROOT / "crates"
 # may depend on. Anything internal not listed is a violation.
 ALLOWED = {
     "protocol": set(),
-    "core": {"protocol"},
+    # core re-exports the SDK's manifest types for its consumers; the SDK
+    # itself only knows serde, so this stays a leaf-to-leaf edge.
+    "core": {"protocol", "module-sdk"},
     "platform": {"core", "protocol"},
     "agent": {"protocol"},
     "web": {"core", "platform", "protocol", "agent"},
@@ -89,8 +91,13 @@ def main() -> int:
     for rs in core_src.rglob("*.rs"):
         text = rs.read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r"nastra[-_]module[-_][a-z0-9-]*", text):
+            name = m.group(0)
+            # nastra-module-sdk is the shared SDK (docs/architecture.md), not
+            # a concrete module crate; core re-exports its manifest types.
+            if name == "nastra-module-sdk" or name == "nastra_module_sdk":
+                continue
             violations.append(
-                f"core source names a module crate ({m.group(0)}) in {rs.relative_to(ROOT)}"
+                f"core source names a module crate ({name}) in {rs.relative_to(ROOT)}"
             )
 
     if violations:

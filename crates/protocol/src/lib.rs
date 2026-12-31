@@ -201,6 +201,8 @@ pub struct LogEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogQuery {
     pub unit: Option<String>,
+    // `kernel` is an optional filter (docs/api.md); absent means false.
+    #[serde(default)]
     pub kernel: bool,
     pub priority: Option<u8>,
     pub since: Option<u64>,
@@ -288,6 +290,18 @@ impl AgentRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_query_kernel_is_optional_on_the_wire() {
+        // docs/api.md lists `kernel` as one of several optional filters; a
+        // query without it must deserialize (regression: it used to be a
+        // required bool and every plain `?unit=...` request 400'd).
+        let query: LogQuery = serde_urlencoded::from_str("unit=ssh.service").unwrap();
+        assert!(!query.kernel);
+        assert_eq!(query.unit.as_deref(), Some("ssh.service"));
+        let query: LogQuery = serde_urlencoded::from_str("kernel=true").unwrap();
+        assert!(query.kernel);
+    }
 
     #[test]
     fn error_code_wire_names_are_screaming_snake_case() {

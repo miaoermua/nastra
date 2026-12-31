@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use nastra_protocol::PlanStatus;
 use thiserror::Error;
 
-use crate::manifest::is_capability_name;
+use crate::is_capability_name;
 
 use super::execution::{PlanExecutionError, SystemExecutor};
 use super::expiration::is_expired;

@@ -1723,6 +1723,7 @@ dependencies = [
  "argon2",
  "base64",
  "chrono",
+ "nastra-module-sdk",
  "nastra-protocol",
  "serde",
  "serde_json",
@@ -1752,6 +1753,7 @@ dependencies = [
  "axum",
  "hyper",
  "hyper-util",
+ "nastra-module-sdk",
  "serde",
  "serde_json",
  "tempfile",
@@ -1759,6 +1761,16 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "nastra-module-sdk"
+version = "0.1.0-dev"
+dependencies = [
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -1777,6 +1789,7 @@ version = "0.1.0-dev"
 dependencies = [
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "uuid",
 ]
 
@@ -1793,6 +1806,7 @@ dependencies = [
  "libc",
  "nastra-agent",
  "nastra-core",
+ "nastra-module-sdk",
  "nastra-platform",
  "nastra-protocol",
  "serde",
