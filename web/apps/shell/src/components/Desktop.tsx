@@ -9,7 +9,8 @@ import {
   type ModuleKey,
   type OpenMode,
 } from "../store";
-import { ALL_MODULE_KEYS, MODULE_ICONS } from "./moduleIcons";
+import { ALL_MODULE_KEYS } from "./moduleIcons";
+import { AppIcon } from "./AppIcon";
 import { Widgets } from "./Widgets";
 
 interface MenuState {
@@ -169,7 +170,6 @@ export function Desktop() {
         className="grid flex-1 content-start gap-5 overflow-auto p-6 outline-none [grid-template-columns:repeat(auto-fill,96px)]"
       >
         {icons.map((key) => {
-          const Icon = MODULE_ICONS[key];
           const isSelected = selected === key;
           return (
             <button
@@ -203,7 +203,12 @@ export function Desktop() {
                   : "hover:bg-zinc-100 dark:hover:bg-zinc-800")
               }
             >
-              <Icon size={48} strokeWidth={1.5} className="text-zinc-700 dark:text-zinc-300" />
+              <AppIcon
+                appId={key}
+                size={48}
+                strokeWidth={1.5}
+                className="h-12 w-12 text-zinc-700 dark:text-zinc-300"
+              />
               <span className="w-full truncate text-center text-xs text-zinc-600 dark:text-zinc-400">
                 {t(`nav.${key}`)}
               </span>
