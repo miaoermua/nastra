@@ -9,8 +9,12 @@ name = "nastra-agent"
 path = "src/main.rs"
 
 [dependencies]
+libc.workspace = true
 nastra-protocol = { path = "../protocol" }
+serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zbus.workspace = true
