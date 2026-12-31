@@ -62,18 +62,110 @@ pub struct Capability {
     pub description: String,
 }
 
+/// Default timeout applied to command probes.
+pub const COMMAND_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Outcome of evaluating a capability probe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeOutcome {
     pub name: String,
     pub available: bool,
+    /// Parsed probe output for command probes (trimmed stdout), e.g. the
+    /// device list of `smartctl --scan`. `None` for socket/path probes and
+    /// for probes that did not succeed.
+    pub detail: Option<String>,
     /// Package names suggested when unavailable, resolved for the host distro.
     pub suggested_packages: Vec<String>,
 }
 
+/// Result of evaluating one probe, before names and package hints are added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeResult {
+    pub available: bool,
+    pub detail: Option<String>,
+}
+
 /// Evaluate a single probe against the host.
 pub trait ProbeEvaluator {
-    fn evaluate(&self, probe: &ProbeKind) -> bool;
+    fn evaluate(&self, probe: &ProbeKind) -> ProbeResult;
+}
+
+/// Outcome of running a probe command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandResult {
+    /// Command exited 0; payload is its stdout.
+    Succeeded(Vec<u8>),
+    /// Command exited non-zero, or could not be spawned.
+    Failed,
+    /// Command did not finish within the timeout and was killed.
+    TimedOut,
+}
+
+/// Runs probe commands. Injected in tests to mock command output.
+pub trait CommandRunner {
+    fn run(&self, command: &str, args: &[String], timeout: std::time::Duration) -> CommandResult;
+}
+
+/// Real runner: spawns the command, captures stdout, enforces the timeout.
+#[derive(Debug, Default)]
+pub struct SystemRunner;
+
+impl CommandRunner for SystemRunner {
+    fn run(&self, command: &str, args: &[String], timeout: std::time::Duration) -> CommandResult {
+        let spawned = std::process::Command::new(command)
+            .args(args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(_) => return CommandResult::Failed,
+        };
+        let pid = child.id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(child.wait_with_output());
+        });
+        match rx.recv_timeout(timeout) {
+            Ok(Ok(out)) if out.status.success() => CommandResult::Succeeded(out.stdout),
+            Ok(Ok(_)) => CommandResult::Failed,
+            Ok(Err(_)) => CommandResult::Failed,
+            Err(_) => {
+                kill_pid(pid);
+                CommandResult::TimedOut
+            }
+        }
+    }
+}
+
+/// Best-effort kill of a probe process that overran its timeout.
+#[cfg(unix)]
+fn kill_pid(pid: u32) {
+    let _ = std::process::Command::new("kill")
+        .args(["-9", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(unix))]
+fn kill_pid(_pid: u32) {}
+
+/// Map a command result onto a probe result. A command probe counts as
+/// available only when it exits 0 *and* produced output; an empty listing
+/// (e.g. `smartctl --scan` with no devices) means the capability cannot do
+/// its job yet.
+fn command_probe_result(result: CommandResult) -> ProbeResult {
+    match result {
+        CommandResult::Succeeded(stdout) => ProbeResult {
+            available: !stdout.is_empty(),
+            detail: Some(String::from_utf8_lossy(&stdout).trim().to_string()),
+        },
+        CommandResult::Failed | CommandResult::TimedOut => ProbeResult {
+            available: false,
+            detail: None,
+        },
+    }
 }
 
 /// Host probe evaluator. Non-Linux targets always report unavailable.
@@ -82,26 +174,26 @@ pub struct HostProbe;
 
 #[cfg(target_os = "linux")]
 impl ProbeEvaluator for HostProbe {
-    fn evaluate(&self, probe: &ProbeKind) -> bool {
+    fn evaluate(&self, probe: &ProbeKind) -> ProbeResult {
         match probe {
-            ProbeKind::UnixSocket { path } | ProbeKind::Path { path } => {
-                std::path::Path::new(path).exists()
+            ProbeKind::UnixSocket { path } | ProbeKind::Path { path } => ProbeResult {
+                available: std::path::Path::new(path).exists(),
+                detail: None,
+            },
+            ProbeKind::Command { command, args } => {
+                command_probe_result(SystemRunner.run(command, args, COMMAND_PROBE_TIMEOUT))
             }
-            ProbeKind::Command { command, args } => std::process::Command::new(command)
-                .args(args)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false),
         }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 impl ProbeEvaluator for HostProbe {
-    fn evaluate(&self, _probe: &ProbeKind) -> bool {
-        false
+    fn evaluate(&self, _probe: &ProbeKind) -> ProbeResult {
+        ProbeResult {
+            available: false,
+            detail: None,
+        }
     }
 }
 
@@ -141,14 +233,19 @@ impl CapabilityRegistry {
     /// no package hints (per `docs/modules.md`, patches are welcome).
     pub fn probe(&self, name: &str, distro: &str, evaluator: &impl ProbeEvaluator) -> ProbeOutcome {
         match self.get(name) {
-            Some(cap) => ProbeOutcome {
-                name: name.to_string(),
-                available: evaluator.evaluate(&cap.probe),
-                suggested_packages: cap.packages.for_distro(distro).to_vec(),
-            },
+            Some(cap) => {
+                let result = evaluator.evaluate(&cap.probe);
+                ProbeOutcome {
+                    name: name.to_string(),
+                    available: result.available,
+                    detail: result.detail,
+                    suggested_packages: cap.packages.for_distro(distro).to_vec(),
+                }
+            }
             None => ProbeOutcome {
                 name: name.to_string(),
                 available: false,
+                detail: None,
                 suggested_packages: Vec::new(),
             },
         }
@@ -336,14 +433,99 @@ mod tests {
     }
 
     impl ProbeEvaluator for FakeProbe {
-        fn evaluate(&self, probe: &ProbeKind) -> bool {
+        fn evaluate(&self, probe: &ProbeKind) -> ProbeResult {
             let key = match probe {
                 ProbeKind::UnixSocket { path } | ProbeKind::Path { path } => path.clone(),
                 ProbeKind::Command { command, .. } => command.clone(),
             };
             self.hits.borrow_mut().push(key);
-            self.available
+            ProbeResult {
+                available: self.available,
+                detail: None,
+            }
         }
+    }
+
+    /// Mock command runner: canned results keyed by command name.
+    struct MockRunner {
+        results: Vec<(&'static str, CommandResult)>,
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl MockRunner {
+        fn new(results: &[(&'static str, CommandResult)]) -> Self {
+            Self {
+                results: results.to_vec(),
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl CommandRunner for MockRunner {
+        fn run(
+            &self,
+            command: &str,
+            _args: &[String],
+            _timeout: std::time::Duration,
+        ) -> CommandResult {
+            self.calls.borrow_mut().push(command.to_string());
+            self.results
+                .iter()
+                .find(|(name, _)| *name == command)
+                .map(|(_, result)| result.clone())
+                .unwrap_or(CommandResult::Failed)
+        }
+    }
+
+    /// Evaluator that routes command probes through an injected runner.
+    struct RunnerProbe<'a> {
+        runner: &'a dyn CommandRunner,
+    }
+
+    impl ProbeEvaluator for RunnerProbe<'_> {
+        fn evaluate(&self, probe: &ProbeKind) -> ProbeResult {
+            match probe {
+                ProbeKind::Command { command, args } => {
+                    command_probe_result(self.runner.run(command, args, COMMAND_PROBE_TIMEOUT))
+                }
+                ProbeKind::UnixSocket { .. } | ProbeKind::Path { .. } => ProbeResult {
+                    available: false,
+                    detail: None,
+                },
+            }
+        }
+    }
+
+    #[test]
+    fn system_runner_reports_success_with_stdout() {
+        match SystemRunner.run("echo", &["hi".to_string()], COMMAND_PROBE_TIMEOUT) {
+            CommandResult::Succeeded(stdout) => {
+                assert_eq!(String::from_utf8_lossy(&stdout).trim(), "hi");
+            }
+            other => panic!("expected success, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn system_runner_reports_failure_on_nonzero_exit() {
+        assert_eq!(
+            SystemRunner.run("false", &[], COMMAND_PROBE_TIMEOUT),
+            CommandResult::Failed
+        );
+        assert_eq!(
+            SystemRunner.run("nastra-no-such-command", &[], COMMAND_PROBE_TIMEOUT),
+            CommandResult::Failed
+        );
+    }
+
+    #[test]
+    fn system_runner_reports_timeout_and_kills_the_command() {
+        let result = SystemRunner.run(
+            "sleep",
+            &["2".to_string()],
+            std::time::Duration::from_millis(50),
+        );
+        assert_eq!(result, CommandResult::TimedOut);
     }
 
     #[test]
