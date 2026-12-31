@@ -19,6 +19,7 @@ export const ERROR_CODES = [
   "INTERNAL",
   "UNSUPPORTED",
   "RATE_LIMITED",
+  "TWO_FACTOR_REQUIRED",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number] | (string & {});
@@ -193,4 +194,75 @@ export interface SystemResources {
   load_average: [number, number, number];
   process_count: number;
   processes: ResourceProcess[];
+}
+
+/** Request body for POST /api/v1/auth/login. `code` is the TOTP or backup
+ * code, sent on the second attempt after `two_factor_required`. */
+export interface LoginRequest {
+  username: string;
+  password: string;
+  code?: string;
+}
+
+/** POST /api/v1/auth/login and the passkey authenticate/finish response. */
+export interface LoginResponse {
+  status: "ok" | "two_factor_required";
+}
+
+/** One registered WebAuthn credential (docs/api.md, "Passkey"). */
+export interface Passkey {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at?: number;
+}
+
+export interface PasskeyList {
+  passkeys: Passkey[];
+}
+
+/** GET /api/v1/auth/2fa */
+export interface TwoFactorStatus {
+  enabled: boolean;
+  backup_codes_left?: number;
+}
+
+/** POST /api/v1/auth/2fa without a code starts enrollment and returns these
+ * once; POST with `code` confirms it. */
+export interface TwoFactorEnrollment {
+  secret: string;
+  otpauth_uri: string;
+  backup_codes: string[];
+}
+
+/** One signed-in browser session. */
+export interface Session {
+  id: string;
+  created_at: number;
+  last_seen_at?: number;
+  user_agent?: string;
+  /** True for the session making this request; it cannot revoke itself here. */
+  current: boolean;
+}
+
+export interface SessionList {
+  sessions: Session[];
+}
+
+/** One device token (CLI or other client); the secret is shown once. */
+export interface DeviceToken {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at?: number;
+}
+
+export interface DeviceTokenList {
+  tokens: DeviceToken[];
+}
+
+export interface DeviceTokenIssued {
+  token: DeviceToken;
+  /** Shown once on creation; never returned by GET again. */
+  secret: string;
 }

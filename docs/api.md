@@ -229,6 +229,51 @@ v0.1 没有这类操作。流程：
 - **CLI 与其他客户端**：每台设备一个令牌，可单独吊销。
 - **本机 CLI**：可走 Unix Socket，用对端 UID 鉴权。
 
+### 登录与 2FA
+
+`POST /api/v1/auth/login`，请求体 `{ "username", "password", "code"? }`：
+
+- 账号未启用 2FA：成功返回 `200` + `{ "status": "ok" }`，同时下发会话 Cookie。
+- 账号启用 2FA 且请求没带 `code`：返回 `200` + `{ "status": "two_factor_required" }`，**不建立会话**；客户端显示验证码输入框后带上 `code`（TOTP 6 位码或备用码）重试。
+- 凭证错误返回 `401` + `UNAUTHORIZED`；尝试过于频繁返回 `429` + `RATE_LIMITED`。
+
+### Passkey（WebAuthn）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/auth/passkey/register/start` | 已登录用户注册 passkey：`{ "name" }` → `{ "challenge_id", "options" }`，`options` 用 WebAuthn JSON 映射（二进制字段 base64url 编码） |
+| POST | `/api/v1/auth/passkey/register/finish` | `{ "challenge_id", "name", "credential" }` → 新建的 Passkey |
+| POST | `/api/v1/auth/passkey/authenticate/start` | 未登录认证：`{}` → `{ "challenge_id", "options" }` |
+| POST | `/api/v1/auth/passkey/authenticate/finish` | `{ "challenge_id", "credential" }` → 与登录相同的 `{ "status": "ok" | "two_factor_required" }` |
+| GET | `/api/v1/auth/passkeys` | 当前用户的 passkey 列表 `{ "passkeys": [{ "id", "name", "created_at", "last_used_at"? }] }` |
+| PATCH | `/api/v1/auth/passkeys/{id}` | 重命名 `{ "name" }` |
+| DELETE | `/api/v1/auth/passkeys/{id}` | 删除 |
+
+`challenge` 一次性有效，由服务端保存到 finish 校验；过期或不匹配返回 `INVALID_REQUEST`。`credential` 是浏览器 `registration`/`authentication` 响应的 JSON（`id`、`rawId`、`type`、`response`、`clientExtensionResults`）。账号启用了 2FA 时，passkey 认证成功仍需 `code`，流程与密码登录相同。
+
+### 2FA（TOTP）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/auth/2fa` | `{ "enabled", "backup_codes_left"? }` |
+| POST | `/api/v1/auth/2fa` | 不带 `code`（请求体 `{}`）：开始启用，返回 `{ "secret", "otpauth_uri", "backup_codes" }`，此时 2FA **尚未生效**；带 `{ "code" }`：确认启用并返回当前状态 |
+| DELETE | `/api/v1/auth/2fa` | 停用 2FA 并作废所有备用码 |
+
+`otpauth_uri` 只在客户端本地生成二维码，不发给第三方。备用码每个只能用一次。
+
+### 设备令牌、会话与账号
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/auth/device-tokens` | 当前用户的设备令牌 `{ "tokens": [{ "id", "name", "created_at", "last_used_at"? }] }` |
+| POST | `/api/v1/auth/device-tokens` | `{ "name" }` → `{ "token", "secret" }`，`secret` 只返回这一次 |
+| DELETE | `/api/v1/auth/device-tokens/{id}` | 吊销，立即生效 |
+| GET | `/api/v1/auth/sessions` | 当前用户的浏览器会话 `{ "sessions": [{ "id", "created_at", "last_seen_at"?, "user_agent"?, "current" }] }` |
+| DELETE | `/api/v1/auth/sessions/{id}` | 终止会话；当前会话不能通过它终止（返回 `INVALID_REQUEST`） |
+| GET | `/api/v1/auth/users` | 账号列表 `{ "users": [{ "id", "username", "role", "two_factor_enabled", "created_at" }] }`，仅管理员 |
+
+Passkey、2FA、设备令牌与会话端点都要求已登录，普通用户只能操作自己的记录。
+
 v0.1 的审计输出是 `nastra-web` 的结构化日志行（tracing）：登录成功/失败、模块启停各一条，不落数据库。落库的审计日志见[权限与角色](access.md)。
 
 ## 兼容性
