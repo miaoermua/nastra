@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApiClient, type ModuleState, type ModuleSummary } from "@nastra/api";
 import { Badge, Switch, type BadgeTone } from "@nastra/ui";
+import { WIDGET_IDS, useWidgetsStore } from "../store";
 import { Empty, Row, Section, Table, Unavailable } from "../ui";
 
 const STATE_TONES: Record<ModuleState, BadgeTone> = {
@@ -15,6 +16,29 @@ const STATE_TONES: Record<ModuleState, BadgeTone> = {
 /** A module is on when the server reports it running (docs/api.md). */
 export function moduleEnabled(module: ModuleSummary): boolean {
   return module.state === "active" || module.state === "degraded" || module.state === "external";
+}
+
+/** Per-widget switches; persisted to settings.widgets.enabled[]. */
+function WidgetsPanel() {
+  const { t } = useTranslation();
+  const { enabledIds, toggle } = useWidgetsStore();
+
+  return (
+    <Section title={t("settings.apps.widgets")} description={t("settings.apps.widgetsHint")}>
+      <ul className="space-y-1.5 text-xs">
+        {WIDGET_IDS.map((id) => (
+          <li key={id} className="flex items-center gap-2">
+            <span className="flex-1">{t(`widgets.${id}`)}</span>
+            <Switch
+              checked={enabledIds.includes(id)}
+              label={t("settings.apps.toggleWidget", { name: t(`widgets.${id}`) })}
+              onChange={() => toggle(id)}
+            />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
 }
 
 /** 应用: module switches, desktop shortcuts, widgets and external services. */
@@ -75,6 +99,8 @@ export default function AppsPage() {
           </ul>
         )}
       </Section>
+
+      <WidgetsPanel />
 
       <Section title={t("settings.apps.external")} description={t("settings.apps.externalHint")}>
         {modulesQuery.isPending && (

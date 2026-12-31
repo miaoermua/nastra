@@ -4,6 +4,15 @@ import { Link, Navigate, useParams } from "react-router-dom";
 import { Blocks, Gauge, HardDrive, Network, Users, type LucideIcon } from "lucide-react";
 import { cn } from "@nastra/ui";
 
+export {
+  DEFAULT_SETTINGS,
+  SETTINGS_STORAGE_KEY,
+  WIDGET_IDS,
+  useSettingsStore,
+  useWidgetsStore,
+  type ClientSettings,
+} from "./store";
+
 /** Fixed order of the settings sidebar (docs/design.md). */
 export const SETTINGS_SECTIONS = ["overview", "storage", "network", "users", "apps"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
