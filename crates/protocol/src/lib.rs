@@ -197,11 +197,23 @@ pub struct Plan {
 
 /// SSE event frames emitted by `/api/v1/events` and log streams.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type")]
 pub enum Event {
-    JobUpdated { job: Job },
-    ModuleStateChanged { id: String, state: ModuleState },
-    Log { entry: LogEntry },
+    #[serde(rename = "job.progress")]
+    JobProgress { job: Job },
+    #[serde(rename = "job.finished")]
+    JobFinished { job: Job },
+    #[serde(rename = "module.changed")]
+    ModuleChanged { id: String, state: ModuleState },
+    #[serde(rename = "unit.changed")]
+    UnitChanged {
+        name: String,
+        active_state: String,
+        sub_state: String,
+    },
+    #[serde(rename = "log.entry")]
+    LogEntry { entry: LogEntry },
+    #[serde(rename = "heartbeat")]
     Heartbeat { timestamp: u64 },
 }
 
@@ -327,6 +339,41 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ev).unwrap(),
             serde_json::json!({"type": "heartbeat", "timestamp": 42})
+        );
+    }
+
+    #[test]
+    fn event_names_match_docs() {
+        let state = ModuleState::Active;
+        assert_eq!(
+            serde_json::to_value(Event::ModuleChanged {
+                id: "services".into(),
+                state
+            })
+            .unwrap()["type"],
+            "module.changed"
+        );
+        assert_eq!(
+            serde_json::to_value(Event::UnitChanged {
+                name: "ssh.service".into(),
+                active_state: "active".into(),
+                sub_state: "running".into(),
+            })
+            .unwrap()["type"],
+            "unit.changed"
+        );
+        assert_eq!(
+            serde_json::to_value(Event::LogEntry {
+                entry: LogEntry {
+                    timestamp: 1,
+                    unit: "ssh.service".into(),
+                    priority: 6,
+                    message: "x".into(),
+                    cursor: "c1".into(),
+                }
+            })
+            .unwrap()["type"],
+            "log.entry"
         );
     }
 }

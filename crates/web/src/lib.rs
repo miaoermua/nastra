@@ -260,7 +260,7 @@ async fn patch_module(
     };
     let summary = module.clone();
     drop(modules);
-    state.emit_event(Event::ModuleStateChanged {
+    state.emit_event(Event::ModuleChanged {
         id: id.clone(),
         state: summary.state,
     });
@@ -418,7 +418,7 @@ async fn log_stream(State(state): State<AppState>, headers: HeaderMap) -> Respon
     }
     let rx = state.log_events.subscribe();
     let stream = BroadcastStream::new(rx).filter_map(|item| match item {
-        Ok(Event::Log { entry }) => Some(Ok::<_, std::convert::Infallible>(
+        Ok(Event::LogEntry { entry }) => Some(Ok::<_, std::convert::Infallible>(
             axum::response::sse::Event::default()
                 .event("log")
                 .json_data(entry)

@@ -199,7 +199,7 @@ impl AppState {
 
     pub fn emit_log(&self, entry: LogEntry) {
         self.logs.write().unwrap().push(entry.clone());
-        let _ = self.log_events.send(Event::Log { entry });
+        let _ = self.log_events.send(Event::LogEntry { entry });
     }
 
     pub fn query_logs(&self, query: &LogQuery) -> Vec<LogEntry> {
@@ -243,7 +243,7 @@ impl AppState {
             finished_at: None,
         };
         jobs.insert(id, job.clone());
-        self.emit_event(Event::JobUpdated { job: job.clone() });
+        self.emit_event(Event::JobProgress { job: job.clone() });
         job
     }
 }
