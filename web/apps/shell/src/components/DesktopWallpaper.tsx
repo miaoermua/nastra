@@ -11,6 +11,7 @@ import {
   type WallpaperFit,
   type WallpaperResolution,
 } from "@nastra/settings/store";
+import { useEffectiveTheme } from "../hooks/useTheme";
 import { DecorCanvas } from "./DecorCanvas";
 
 /** Solid colour shown when Bing has nothing cached or a media file is missing. */
@@ -213,7 +214,9 @@ function DecorLayer({ config, theme }: { config: DecorWallpaperConfig; theme: Th
  * useWallpaperStore, so switching light/dark swaps wallpapers instantly.
  */
 export function DesktopWallpaper() {
-  const { active, theme } = useWallpaperStore();
+  const { light, dark } = useWallpaperStore();
+  const theme = useEffectiveTheme();
+  const active = theme === "dark" ? dark : light;
 
   let layer;
   switch (active.type) {
@@ -236,7 +239,7 @@ export function DesktopWallpaper() {
 
   return (
     <div
-      className="pointer-events-none absolute inset-0 overflow-hidden"
+      className="pointer-events-none fixed inset-0 overflow-hidden"
       aria-hidden="true"
       data-wallpaper-type={active.type}
     >

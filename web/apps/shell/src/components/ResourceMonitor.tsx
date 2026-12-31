@@ -19,7 +19,7 @@ import {
   type SystemResources,
 } from "@nastra/api";
 import { useResourcesStore, useWindowStore, type ResourceSample } from "../store";
-import { MODULE_ICONS } from "./moduleIcons";
+import { AppIcon } from "./AppIcon";
 
 /** Poll interval for GET /api/v1/system/resources (docs/design.md). */
 export const RESOURCE_POLL_INTERVAL_MS = 2000;
@@ -448,11 +448,16 @@ function TasksTab({ jobs }: { jobs: Job[] }) {
       )}
       <ul className="mb-4 space-y-1">
         {windows.map((win) => {
-          const Icon = MODULE_ICONS[win.key];
           return (
             <li key={win.key} className="flex items-center gap-2 text-xs">
-              <Icon size={16} strokeWidth={2} className="text-zinc-500" />
-              <span className="flex-1 truncate">{win.title}</span>
+              <AppIcon
+                appId={win.key}
+                label={t(`nav.${win.key}`)}
+                size={18}
+                tile={false}
+                className="text-zinc-500"
+              />
+              <span className="flex-1 truncate">{t(`nav.${win.key}`)}</span>
               {win.minimized && <Badge tone="muted">{t("resourcemonitor.minimized")}</Badge>}
               {activeKey === win.key && !win.minimized && (
                 <Badge tone="default">{t("resourcemonitor.active")}</Badge>
@@ -514,7 +519,7 @@ export function ResourceMonitor({ jobs = PLACEHOLDER_JOBS }: { jobs?: Job[] }) {
 
   return (
     <div
-      className="absolute inset-0 z-40 flex justify-end bg-black/20"
+      className="fixed inset-0 z-40 flex justify-end bg-black/20"
       onClick={() => setResourceMonitorOpen(false)}
     >
       <Card
