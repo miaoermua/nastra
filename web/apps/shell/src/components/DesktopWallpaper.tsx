@@ -2,10 +2,13 @@ import { useEffect, useRef, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApiClient, type BingWallpaperInfo } from "@nastra/api";
 import {
+  PRESET_BACKGROUNDS,
+  PRESET_FALLBACK_COLOR,
   useWallpaperStore,
   type ColorWallpaperConfig,
   type DecorWallpaperConfig,
   type ImageWallpaperConfig,
+  type PresetWallpaperConfig,
   type ThemeName,
   type VideoWallpaperConfig,
   type WallpaperFit,
@@ -192,6 +195,36 @@ function ColorLayer({ config }: { config: ColorWallpaperConfig }) {
   return <div className="h-full w-full" style={{ background: config.value }} />;
 }
 
+/** Built-in CSS wallpapers: paper / mist / charcoal, with blur + vignette. */
+function PresetLayer({ config }: { config: PresetWallpaperConfig }) {
+  return (
+    <div
+      className="relative h-full w-full overflow-hidden"
+      style={{ backgroundColor: PRESET_FALLBACK_COLOR[config.preset] }}
+    >
+      <div
+        className="absolute inset-0"
+        style={{
+          backgroundImage: PRESET_BACKGROUNDS[config.preset],
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+          filter: config.blur ? "blur(14px)" : undefined,
+          transform: config.blur ? "scale(1.08)" : undefined,
+        }}
+      />
+      {config.vignette && (
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.38) 100%)",
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function DecorLayer({ config, theme }: { config: DecorWallpaperConfig; theme: ThemeName }) {
   return (
     <div className="h-full w-full" style={{ background: config.backdrop }}>
@@ -231,6 +264,9 @@ export function DesktopWallpaper() {
       break;
     case "color":
       layer = <ColorLayer config={active} />;
+      break;
+    case "preset":
+      layer = <PresetLayer config={active} />;
       break;
     case "decor":
       layer = <DecorLayer config={active} theme={theme} />;

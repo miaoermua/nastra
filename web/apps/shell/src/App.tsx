@@ -7,8 +7,9 @@ import { Launcher } from "./components/Launcher";
 import { LoginPage } from "./components/LoginPage";
 import { isModuleKey } from "./components/modulePages";
 import { ResourceMonitor } from "./components/ResourceMonitor";
+import { NotificationBell } from "./components/NotificationBell";
 import { MobileTabBar, Taskbar } from "./components/Taskbar";
-import { TopBar } from "./components/TopBar";
+import { UserMenu } from "./components/UserMenu";
 import { WindowManager } from "./components/WindowManager";
 import { useAppActions } from "./hooks/useAppActions";
 import { useBreakpoint } from "./hooks/useBreakpoint";
@@ -50,27 +51,42 @@ function RouteBridge() {
   return null;
 }
 
-/** Desktop chrome shared by every /app route (docs/design.md v0.5 layout). */
+/**
+ * Shell layout (docs/design.md v0.6): three core components only — the
+ * fixed left vertical taskbar, the desktop canvas (wallpaper + icon grid +
+ * floating windows) filling the rest, and the centered Launcher overlay.
+ * No top bar: the launcher lives on the taskbar top and ⌘K works globally.
+ */
 function ShellLayout() {
   const breakpoint = useBreakpoint();
+  const mobile = breakpoint === "mobile";
   const resourceMonitorOpen = useShellStore((state) => state.resourceMonitorOpen);
   const { propertiesApp } = useTopBarStore();
   useWallpaperMirror();
   useHotkeys();
 
+  const workspaceOffset = mobile ? "" : breakpoint === "compact" ? "pl-16" : "pl-72";
+
   return (
-    <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden">
+    <div className="relative h-[100dvh] w-full overflow-hidden">
       <DesktopWallpaper />
-      <TopBar />
-      <div className="relative z-10 flex min-h-0 flex-1">
-        {breakpoint !== "mobile" && <Taskbar />}
-        <main className="relative min-w-0 flex-1 overflow-hidden">
+      {!mobile && <Taskbar />}
+      <div className={"relative z-10 flex h-[100dvh] flex-col " + workspaceOffset}>
+        <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <DesktopCanvas />
           <WindowManager />
           <Outlet />
         </main>
+        {mobile && <MobileTabBar />}
       </div>
-      {breakpoint === "mobile" && <MobileTabBar />}
+      {/* Mobile has no taskbar column: keep notifications + user reachable in
+          a small floating pill at the top-right corner. */}
+      {mobile && (
+        <div className="fixed right-2 top-2 z-30 flex items-center gap-1 rounded-full border border-black/[0.06] bg-white/[0.72] p-1 backdrop-blur-[12px] dark:border-white/10 dark:bg-zinc-900/[0.72]">
+          <NotificationBell />
+          <UserMenu />
+        </div>
+      )}
       <Launcher />
       {resourceMonitorOpen && <ResourceMonitor />}
       {propertiesApp && <AppPropertiesDialog appId={propertiesApp} />}

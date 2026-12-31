@@ -24,8 +24,6 @@ interface ShellState extends PersistedState {
   openModes: Partial<Record<ModuleKey, OpenMode>>;
   widgetOrder: WidgetId[];
   resourceMonitorOpen: boolean;
-  /** Top bar resource capsule popover (ephemeral). */
-  resourcePopoverOpen: boolean;
   /** App id whose properties dialog is open, if any. */
   propertiesApp: string | null;
 
@@ -49,7 +47,6 @@ interface ShellState extends PersistedState {
   setOpenMode: (key: ModuleKey, mode: OpenMode) => void;
   moveWidget: (from: WidgetId, to: WidgetId) => void;
   setResourceMonitorOpen: (open: boolean) => void;
-  setResourcePopoverOpen: (open: boolean) => void;
   openProperties: (appId: string) => void;
   closeProperties: () => void;
 
@@ -99,7 +96,6 @@ export const useShellStore = create<ShellState>()(
       openModes: {},
       widgetOrder: ["system", "modules"],
       resourceMonitorOpen: false,
-      resourcePopoverOpen: false,
       propertiesApp: null,
 
       openWindow: (key, opts) =>
@@ -245,8 +241,6 @@ export const useShellStore = create<ShellState>()(
 
       setResourceMonitorOpen: (open) => set({ resourceMonitorOpen: open }),
 
-      setResourcePopoverOpen: (open) => set({ resourcePopoverOpen: open }),
-
       openProperties: (appId) => set({ propertiesApp: appId }),
       closeProperties: () => set({ propertiesApp: null }),
 
@@ -338,13 +332,11 @@ export const useShellStore = create<ShellState>()(
             showIcons: true,
           },
           taskbar: { ...DEFAULT_PERSISTED.taskbar },
-          topbar: { ...DEFAULT_PERSISTED.topbar },
           windows: [],
           activeKey: null,
           openModes: {},
           widgetOrder: ["system", "modules"],
           resourceMonitorOpen: false,
-          resourcePopoverOpen: false,
           propertiesApp: null,
         })),
     }),
@@ -355,7 +347,6 @@ export const useShellStore = create<ShellState>()(
         version: PERSIST_VERSION,
         desktop: state.desktop,
         taskbar: state.taskbar,
-        topbar: state.topbar,
         windows: state.windows,
         ui: state.ui,
       }),
@@ -373,7 +364,6 @@ export const useShellStore = create<ShellState>()(
           ...current,
           desktop: { ...current.desktop, ...(stored?.desktop ?? {}) },
           taskbar: { ...current.taskbar, ...(stored?.taskbar ?? {}) },
-          topbar: { ...current.topbar, ...(stored?.topbar ?? {}) },
           windows: stored?.windows ?? current.windows,
           ui: { ...current.ui, ...(stored?.ui ?? {}) },
         };

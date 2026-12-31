@@ -71,9 +71,6 @@ export interface PersistedState {
     order: string[];
     position: "left" | "bottom";
   };
-  topbar: {
-    layout: "macos-drawer";
-  };
   windows: WindowState[];
   ui: {
     theme: ThemePreference;
@@ -112,16 +109,14 @@ export const DEFAULT_PERSISTED: PersistedState = {
     order: DEFAULT_PINNED,
     position: "left",
   },
-  topbar: { layout: "macos-drawer" },
   windows: [],
   ui: { theme: "system", wallpaper: DEFAULT_WALLPAPER_CONFIG },
 };
 
 /* ── Window geometry ──────────────────────────────────────────────────── */
 
-export const TOPBAR_HEIGHT = 34;
 export const MOBILE_TABBAR_HEIGHT = 56;
-export const TASKBAR_WIDTH_FULL = 280;
+export const TASKBAR_WIDTH_FULL = 288;
 export const TASKBAR_WIDTH_COMPACT = 64;
 export const WINDOW_MIN_WIDTH = 320;
 export const WINDOW_MIN_HEIGHT = 220;
@@ -137,10 +132,7 @@ export function workspaceSize(): { width: number; height: number } {
   const bottom = mobile ? MOBILE_TABBAR_HEIGHT : 0;
   return {
     width: Math.max(WINDOW_MIN_WIDTH, width - taskbar),
-    height: Math.max(
-      WINDOW_MIN_HEIGHT,
-      window.innerHeight - TOPBAR_HEIGHT - bottom,
-    ),
+    height: Math.max(WINDOW_MIN_HEIGHT, window.innerHeight - bottom),
   };
 }
 
@@ -154,6 +146,6 @@ export function cascadeBounds(index: number): {
   const ws = workspaceSize();
   const width = Math.min(880, Math.max(WINDOW_MIN_WIDTH, ws.width - 96));
   const height = Math.min(600, Math.max(WINDOW_MIN_HEIGHT, ws.height - 96));
-  const step = (index % 6) * 32;
+  const step = (index % 6) * 28;
   return { x: 48 + step, y: 36 + step, width, height };
 }

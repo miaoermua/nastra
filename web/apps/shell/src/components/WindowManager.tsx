@@ -64,7 +64,8 @@ function WindowFrame({
     const width = win.width;
     const onMove = (move: PointerEvent) => {
       const ws = workspaceSize();
-      const x = clamp(originX + move.clientX - startX, -(width - 120), ws.width - 120);
+      // Keep at least 40px of the title bar inside the workspace.
+      const x = clamp(originX + move.clientX - startX, 40 - width, ws.width - 40);
       const y = clamp(originY + move.clientY - startY, 0, ws.height - 40);
       useShellStore.getState().moveWindow(win.key, x, y);
     };
@@ -148,14 +149,14 @@ function WindowFrame({
         if (!focused) focusWindowAt(win.key);
       }}
       className={
-        "pointer-events-auto flex flex-col overflow-hidden border border-black/10 bg-white transition-[opacity,transform,box-shadow] duration-200 dark:border-white/10 dark:bg-zinc-950 " +
+        "pointer-events-auto flex origin-center flex-col overflow-hidden border border-black/[0.06] bg-white transition-[transform,opacity,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] dark:border-white/[0.08] dark:bg-zinc-950 " +
         (win.maximized || mobile ? "rounded-none " : "rounded-xl ") +
         (focused
-          ? "shadow-[0_1px_0_rgba(0,0,0,0.06),0_12px_32px_rgba(0,0,0,0.24),0_32px_80px_rgba(0,0,0,0.2)] ring-1 ring-black/10 dark:ring-white/10 "
-          : "opacity-95 shadow-[0_8px_24px_rgba(0,0,0,0.16)] ") +
+          ? "shadow-[0_8px_32px_rgba(0,0,0,0.18)] "
+          : "shadow-[0_2px_8px_rgba(0,0,0,0.08)] ") +
         (!mobile && win.minimized
-          ? "pointer-events-none translate-y-6 scale-95 opacity-0 "
-          : "")
+          ? "pointer-events-none scale-[0.92] opacity-30 "
+          : "scale-100 opacity-100 ")
       }
     >
       <div
@@ -164,7 +165,7 @@ function WindowFrame({
           if (mobile || (event.target as HTMLElement).closest("button")) return;
           useShellStore.getState().toggleMaximize(win.key);
         }}
-        className="relative z-10 flex h-9 shrink-0 select-none items-center gap-2 border-b border-black/[0.06] bg-white/70 px-3 backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/70"
+        className="relative z-10 flex h-9 shrink-0 select-none items-center gap-2 border-b border-black/[0.06] bg-white/70 px-3 backdrop-blur-[16px] dark:border-white/[0.08] dark:bg-zinc-900/70"
       >
         <AppIcon appId={win.key} label={title} size={18} tile={false} className="text-zinc-600 dark:text-zinc-300" />
         <span className="flex-1 truncate text-xs font-medium">{title}</span>

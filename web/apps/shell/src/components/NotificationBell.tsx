@@ -150,11 +150,11 @@ export function NotificationBell() {
       {open &&
         createPortal(
           <>
-            <div className="fixed inset-0 top-[34px] z-40" onClick={() => setOpen(false)} />
+            <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
             <div
               role="dialog"
               aria-label={t("notifications.title")}
-              className="fixed bottom-0 right-0 top-[34px] z-50 flex w-80 max-w-full flex-col overflow-hidden border-l border-black/10 bg-white/95 shadow-2xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95"
+              className="fixed bottom-0 right-0 top-0 z-50 flex w-80 max-w-full flex-col overflow-hidden border-l border-black/10 bg-white/95 shadow-2xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95"
             >
             <div className="flex items-center gap-2 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
               <h2 className="flex-1 text-xs font-semibold">{t("notifications.title")}</h2>

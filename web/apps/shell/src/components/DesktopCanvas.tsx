@@ -175,7 +175,7 @@ export function DesktopCanvas() {
           blankMenu(event.clientX, event.clientY);
         }}
         className={
-          "grid h-full flex-1 content-start gap-x-5 gap-y-3 overflow-x-auto overflow-y-hidden p-6 outline-none " +
+          "grid h-full flex-1 content-start gap-x-5 gap-y-3 overflow-hidden p-6 outline-none " +
           "grid-flow-col auto-cols-[96px] grid-rows-[repeat(8,minmax(0,1fr))]"
         }
       >
@@ -208,15 +208,16 @@ export function DesktopCanvas() {
                   setSelected(key);
                   iconMenu(key, event.clientX, event.clientY);
                 }}
+                data-selected={isSelected ? "true" : "false"}
                 className={
-                  "flex h-full max-h-24 w-24 flex-col items-center justify-center gap-1.5 rounded-2xl p-2 transition-colors " +
+                  "flex h-full max-h-24 w-24 flex-col items-center justify-center gap-1 rounded-2xl border border-white/20 bg-white/15 p-1.5 backdrop-blur-md transition-all " +
                   (isSelected
-                    ? "bg-white/20 ring-1 ring-white/40 backdrop-blur-sm"
-                    : "hover:bg-white/10")
+                    ? "bg-white/25 ring-2 ring-primary"
+                    : "hover:bg-white/25")
                 }
               >
-                <AppIcon appId={key} label={t(`nav.${key}`)} size={48} strokeWidth={1.8} />
-                <span className="w-full truncate text-center text-[11px] font-medium text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]">
+                <AppIcon appId={key} label={t(`nav.${key}`)} size={44} strokeWidth={1.8} />
+                <span className="line-clamp-2 w-full text-center text-[11px] font-medium leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]">
                   {t(`nav.${key}`)}
                 </span>
               </button>

@@ -4,6 +4,13 @@
    useApplyTheme from the user's light / dark / system preference). */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Accent colour (docs/design.md v0.6): taskbar running indicators and the
+   desktop selection ring use `bg-primary` / `ring-primary`. */
+@theme {
+  --color-primary: #2563eb;
+  --color-primary-foreground: #ffffff;
+}
+
 /* Tailwind v4 skips node_modules, so workspace packages linked there are not
    scanned by default. Point it at the shared UI kit and the module pages so
    their classes reach the stylesheet. */
