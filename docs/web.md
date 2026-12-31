@@ -13,14 +13,13 @@
 | 用途 | 选型 |
 |---|---|
 | 框架 | React + TypeScript + Vite |
-| 样式 | Tailwind CSS + shadcn/ui |
+| 样式 | Tailwind CSS，公共组件在 `@nastra/ui` |
 | 服务端数据 | TanStack Query |
 | 窗口状态 | Zustand |
-| 窗口拖拽缩放 | react-rnd |
-| 长列表 | TanStack Virtual |
-| 终端 | xterm.js |
 | 多语言 | i18next（中文、英文） |
-| API 类型 | 由 OpenAPI 生成，不手写 |
+| API 客户端 | `@nastra/api`，类型与 `docs/api.md` 对齐 |
+
+窗口拖拽缩放目前是外壳内置实现，暂未引入 react-rnd；长列表虚拟化（TanStack Virtual）和终端（xterm.js）随对应模块需要再引入。
 
 ## 外壳与模块
 
