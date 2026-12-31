@@ -91,6 +91,7 @@ pub fn path_within(path: &Path, allowed: &[PathBuf]) -> bool {
 /// (then the canonical check is the only guard).
 #[cfg(target_os = "linux")]
 fn contained_via_openat2(target: &Path, allowed: &[PathBuf]) -> bool {
+    use std::os::unix::ffi::OsStrExt;
     #[cfg(target_arch = "x86_64")]
     let sys_openat2: libc::c_long = 437;
     #[cfg(target_arch = "aarch64")]
@@ -128,7 +129,7 @@ fn contained_via_openat2(target: &Path, allowed: &[PathBuf]) -> bool {
             continue;
         }
         let how = OpenHow {
-            flags: libc::O_RDONLY | libc::O_CLOEXEC,
+            flags: (libc::O_RDONLY | libc::O_CLOEXEC) as u64,
             mode: 0,
             resolve: RESOLVE_BENEATH,
         };
