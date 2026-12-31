@@ -104,12 +104,18 @@ export function Desktop() {
     });
   }
 
+  function openWallpaperSettings() {
+    openWindow("settings", t("nav.settings"));
+    navigate("/app/settings/desktop");
+  }
+
   function blankMenu(x: number, y: number) {
     setMenu({
       x,
       y,
       items: [
         { type: "action", label: t("desktop.refresh"), onSelect: () => void modulesQuery.refetch() },
+        { type: "action", label: t("desktop.changeWallpaper"), onSelect: openWallpaperSettings },
         { type: "action", label: t("desktop.resourceMonitor"), onSelect: () => setResourceMonitorOpen(true) },
         { type: "separator" },
         { type: "action", label: t("nav.settings"), onSelect: () => openApp("settings") },

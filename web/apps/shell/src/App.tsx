@@ -15,6 +15,7 @@ import { ApiError, useApiClient, type SystemInfo } from "@nastra/api";
 import { Card, CardBody } from "@nastra/ui";
 import { Sidebar } from "./components/Sidebar";
 import { Desktop } from "./components/Desktop";
+import { DesktopWallpaper } from "./components/DesktopWallpaper";
 import { Taskbar } from "./components/Taskbar";
 import { ResourceMonitor } from "./components/ResourceMonitor";
 import { LoginPage } from "./components/LoginPage";
@@ -150,7 +151,7 @@ function WindowLayer() {
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-white dark:bg-zinc-950">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-zinc-200 px-3 dark:border-zinc-800">
         <Icon size={16} strokeWidth={2} className="text-zinc-500" />
         <span className="flex-1 truncate text-xs font-medium">{win.title}</span>
@@ -189,20 +190,24 @@ function ShellLayout() {
   const { resourceMonitorOpen } = useWindowStore();
 
   return (
-    <div className="relative flex h-full flex-col">
-      <div className="flex min-w-0 flex-1">
-        <Sidebar />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-9 shrink-0 items-center justify-end border-b border-zinc-200 px-2 dark:border-zinc-800">
-            <NotificationBell />
-          </header>
-          <main className="min-w-0 flex-1 overflow-hidden">
-            <Outlet />
-          </main>
+    <div className="relative h-full">
+      {/* Bottom-most layer: the wallpaper (docs/design.md "壁纸与桌面装饰"). */}
+      <DesktopWallpaper />
+      <div className="relative z-10 flex h-full flex-col">
+        <div className="flex min-w-0 flex-1">
+          <Sidebar />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <header className="flex h-9 shrink-0 items-center justify-end border-b border-zinc-200 px-2 dark:border-zinc-800">
+              <NotificationBell />
+            </header>
+            <main className="min-w-0 flex-1 overflow-hidden">
+              <Outlet />
+            </main>
+          </div>
         </div>
+        <Taskbar />
+        {resourceMonitorOpen && <ResourceMonitor />}
       </div>
-      <Taskbar />
-      {resourceMonitorOpen && <ResourceMonitor />}
     </div>
   );
 }
