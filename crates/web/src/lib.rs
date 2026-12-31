@@ -151,7 +151,109 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/jobs/{id}", get(job_status))
         .route("/api/v1/events", get(events_stream))
         .merge(router::routes())
+        .fallback(static_files)
         .with_state(state)
+}
+
+/// Serve the built web desktop from `/usr/share/nastra/web` (docs/setup.md
+/// layout). Requests outside the directory (or without an installed desktop)
+/// fall through to 404; API routes are matched before this fallback.
+async fn static_files(uri: axum::http::Uri) -> Response {
+    let root = std::env::var_os("NASTRA_WEB_DIST")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/usr/share/nastra/web"));
+    // Percent-decode first: `%2e%2e` must be treated exactly like `..`.
+    let path = percent_decode(uri.path().trim_start_matches('/'));
+    let target: String = if path.is_empty() {
+        "index.html".into()
+    } else {
+        path
+    };
+    // Reject any `..` component before joining: Path::starts_with is purely
+    // lexical and `root.join("..")` would pass it while pointing outside.
+    if target.split('/').any(|seg| seg == "..") {
+        return err(StatusCode::NOT_FOUND, ErrorCode::FileNotFound, "not found");
+    }
+    let candidate = root.join(&target);
+    // Refuse traversal: the final path must stay under the web root.
+    if !candidate.starts_with(&root) {
+        return err(StatusCode::NOT_FOUND, ErrorCode::FileNotFound, "not found");
+    }
+    match tokio::fs::read(&candidate).await {
+        Ok(bytes) => {
+            let mime = mime_type(&target);
+            (StatusCode::OK, [(header::CONTENT_TYPE, mime)], bytes).into_response()
+        }
+        Err(_) => {
+            // SPA routing: unknown paths fall back to the shell.
+            match tokio::fs::read(root.join("index.html")).await {
+                Ok(bytes) => (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                    bytes,
+                )
+                    .into_response(),
+                Err(_) => err(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::FileNotFound,
+                    "web desktop not installed",
+                ),
+            }
+        }
+    }
+}
+
+/// Decode `%xx` escapes and `+`; invalid escapes pass through unchanged so a
+/// malformed URL still lands on the SPA fallback instead of erroring.
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() + 1
+                && i + 2 <= bytes.len() - 1 + 1
+                && i + 2 < bytes.len() + 1 =>
+            {
+                if i + 2 < bytes.len()
+                    && let Ok(hi) = u8::from_str_radix(&(bytes[i + 1] as char).to_string(), 16)
+                    && let Ok(lo) = u8::from_str_radix(&(bytes[i + 2] as char).to_string(), 16)
+                {
+                    out.push(hi * 16 + lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Minimal extension → Content-Type mapping (no full mime crate for eight
+/// extensions the build produces).
+fn mime_type(path: &str) -> &'static str {
+    match path.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("map") => "application/json",
+        _ => "application/octet-stream",
+    }
 }
 
 async fn login(

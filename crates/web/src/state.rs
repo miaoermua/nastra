@@ -298,10 +298,19 @@ impl AppState {
                 true,
             ),
         ];
-        let logs = vec![
-            Self::log(1, "ssh.service", 6, "Accepted connection"),
-            Self::log(2, "nginx.service", 4, "worker starting"),
-        ];
+        // Demo entries keep the logs endpoint usable on development hosts
+        // without journald. On a real host the journal is the source of
+        // truth, and seeded demo lines must not leak into it (found while
+        // debugging on the Debian 13 target: fake timestamp-1 entries were
+        // merged into the real journal stream).
+        let logs = if nastra_agent::journald_available() {
+            Vec::new()
+        } else {
+            vec![
+                Self::log(1, "ssh.service", 6, "Accepted connection"),
+                Self::log(2, "nginx.service", 4, "worker starting"),
+            ]
+        };
         let state = Self {
             db,
             systemd: SystemdHandle::connect().await,

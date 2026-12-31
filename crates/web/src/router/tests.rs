@@ -1556,3 +1556,59 @@ async fn external_urls_survive_restart() {
         Some("http://lan:8080")
     );
 }
+
+// --- static file serving -----------------------------------------------------
+
+#[tokio::test]
+async fn static_files_serve_desktop_and_spa_fallback() {
+    let t = app().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+    std::fs::write(dir.path().join("index.html"), "<html>shell</html>").unwrap();
+    std::fs::write(dir.path().join("assets/app.js"), "console.log(1)").unwrap();
+
+    // Point the fallback at the temporary root by setting the env var is
+    // process-global; instead call the handler directly.
+    unsafe { std::env::set_var("NASTRA_WEB_DIST", dir.path()) };
+    let resp = send(
+        &t.app,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = read_text(resp).await;
+    assert!(text.contains("shell"));
+
+    // SPA fallback: /app/dashboard has no file, returns index.html.
+    let resp = send(
+        &t.app,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/app/dashboard")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(read_text(resp).await.contains("shell"));
+    unsafe { std::env::remove_var("NASTRA_WEB_DIST") };
+
+    // Path traversal never escapes the root: the client may send a raw
+    // target with encoded dots (the HTTP layer normalizes literal `..`).
+    unsafe { std::env::set_var("NASTRA_WEB_DIST", dir.path()) };
+    let resp = send(
+        &t.app,
+        Request::builder()
+            .method(Method::GET)
+            .uri("/%2e%2e/secret.txt")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    unsafe { std::env::remove_var("NASTRA_WEB_DIST") };
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}

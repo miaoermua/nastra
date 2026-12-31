@@ -21,6 +21,7 @@ license = "GPL-3.0-only"
 argon2 = "0.6"
 nastra-module-sdk = { path = "crates/module-sdk" }
 axum = "0.8"
+tower-http = { version = "0.6", features = ["fs"] }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.6", features = ["derive", "env"] }
