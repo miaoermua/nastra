@@ -20,7 +20,7 @@
 - [x] deb 包（amd64、arm64）与通用安装脚本
 - [x] 官方二进制在 glibc 2.35 基线上构建，CI 检查符号版本（scripts/check-glibc.py + package workflow）
 - [x] CI 覆盖正式支持系统，尽力支持系统只做构建检查
-- [ ] 性能基线：记录 RSS、CPU、首屏与日志吞吐（脚本与预算齐备，数字要在 Linux CI 的固定规格 runner 上量出）
+- [ ] 性能基线：记录 RSS、CPU、首屏与日志吞吐（脚本已能在真机跑通，首个基线记录在 docs/perf-history.md；固定规格 runner 的正式数字与首屏指标待补）
 
 第一个里程碑：在 Web 和 CLI 里都能重启一个服务，并看到它的日志。
 
