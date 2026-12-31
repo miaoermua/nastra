@@ -537,6 +537,7 @@ async fn log_stream(State(state): State<AppState>, headers: HeaderMap) -> Respon
     if let Err(resp) = check_module_enabled(&state, "logs") {
         return resp;
     }
+    state.ensure_journal_follow().await;
     let rx = state.log_events.subscribe();
     let stream = BroadcastStream::new(rx).filter_map(|item| match item {
         Ok(Event::LogEntry { entry }) => Some(Ok::<_, std::convert::Infallible>(

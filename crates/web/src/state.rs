@@ -172,6 +172,8 @@ pub struct AppState {
     /// polls so CPU percentages are a delta against the previous call.
     pub sys: Arc<Mutex<sysinfo::System>>,
     pub init_code: String,
+    /// Lazily started `journalctl -f` bridge feeding the log SSE stream.
+    journal_follow: Arc<tokio::sync::OnceCell<()>>,
 }
 
 fn now_seconds() -> u64 {
@@ -297,6 +299,7 @@ impl AppState {
             notification_events,
             sys: Arc::new(Mutex::new(system)),
             init_code: uuid::Uuid::new_v4().simple().to_string(),
+            journal_follow: Arc::new(tokio::sync::OnceCell::new()),
         };
         state.load_module_intent().await?;
         Ok(state)
@@ -400,6 +403,40 @@ impl AppState {
 
     pub fn emit_event(&self, event: Event) {
         let _ = self.events.send(event);
+    }
+
+    /// Start the `journalctl -f` bridge once per process: every journal line
+    /// is routed through [`Self::emit_log`], so SSE subscribers and the
+    /// in-memory buffer see real system logs alongside the audit lines this
+    /// process emits. No-op on hosts without a journal (and a no-op when the
+    /// bridge is already running).
+    pub async fn ensure_journal_follow(&self) {
+        if !nastra_agent::journald_available() {
+            return;
+        }
+        let state = self.clone();
+        let _ = self
+            .journal_follow
+            .get_or_init(|| async move {
+                let (tx, mut rx) = tokio::sync::mpsc::channel::<LogEntry>(256);
+                match nastra_agent::journald::follow(
+                    &nastra_agent::journald::JournalQuery::default(),
+                    tx,
+                ) {
+                    Ok(_child) => {
+                        tracing::info!("journald follow active");
+                        tokio::spawn(async move {
+                            while let Some(entry) = rx.recv().await {
+                                state.emit_log(entry);
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "journald follow unavailable");
+                    }
+                }
+            })
+            .await;
     }
 
     pub fn emit_log(&self, entry: LogEntry) {
