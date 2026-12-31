@@ -249,6 +249,26 @@ async fn main() -> std::io::Result<()> {
     let expected_uid = expected_web_uid();
     info!(expected_uid, "web UID enforcement enabled");
 
+    // Optional journald follow: NASTRA_AGENT_JOURNAL=1 streams journal
+    // entries into the shared fan-out hub and the audit log.
+    if std::env::var("NASTRA_AGENT_JOURNAL").as_deref() == Ok("1") {
+        let fanout = logfanout::LogFanout::new();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
+        match journald::follow(&journald::JournalQuery::default(), tx) {
+            Ok(_child) => {
+                let hub = fanout.clone();
+                tokio::spawn(async move {
+                    while let Some(entry) = rx.recv().await {
+                        info!(unit = %entry.unit, priority = entry.priority, "journal entry");
+                        let _ = hub.broadcast(entry).await;
+                    }
+                });
+                info!("journald follow active");
+            }
+            Err(e) => warn!(error = %e, "journald follow unavailable"),
+        }
+    }
+
     // Real systemd backend on Linux; development hosts fall back to the mock
     // so the socket server stays testable off-target.
     let backend: Arc<AgentBackend> = if cfg!(target_os = "linux") {

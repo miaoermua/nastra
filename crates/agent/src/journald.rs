@@ -19,9 +19,6 @@ pub enum JournalError {
     /// `journalctl` exited non-zero.
     #[error("journalctl exited with {0}")]
     Exit(std::process::ExitStatus),
-    /// A line could not be parsed as a journal entry.
-    #[error("journal line parse error: {0}")]
-    Parse(String),
 }
 
 /// Filters accepted by [`query`] and [`follow`].
