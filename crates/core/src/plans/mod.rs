@@ -10,6 +10,9 @@ pub mod expiration;
 pub mod model;
 pub mod validation;
 
+#[cfg(test)]
+mod tests;
+
 pub use execution::{
     execute_plan, execute_plan_with, ActionOutcome, BoxFuture, ExecutionResult, PlanExecutionError,
     PlanRecordError, PlanRecorder, SystemError, SystemExecutor,
