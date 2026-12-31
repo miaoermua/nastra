@@ -58,6 +58,8 @@ install -m 0644 "$ROOT/packaging/deb/systemd/nastra-agent.service" "$STAGE/lib/s
 
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@ARCH@/$ARCH/g" \
   "$ROOT/packaging/deb/control.template" > "$STAGE/DEBIAN/control"
+# dpkg requires the control file to end with a newline.
+[ -z "$(tail -c 1 "$STAGE/DEBIAN/control")" ] || printf '\n' >> "$STAGE/DEBIAN/control"
 
 mkdir -p "$DIST"
 DEB="$DIST/nastra_${VERSION}_${ARCH}.deb"
@@ -82,8 +84,10 @@ else
   }
   ( cd "$CTRL" && printf '%s  postinst\n%s  prerm\n%s  postrm\n' \
       "$(file_md5 postinst)" "$(file_md5 prerm)" "$(file_md5 postrm)" > md5sums )
-  ( cd "$CTRL" && tar -cf - . | xz -9 > "$WORK/control.tar.xz" )
-  ( cd "$DATA" && tar -cf - . | xz -9 > "$WORK/data.tar.xz" )
+  # Portable tar flags: root ownership, no macOS xattrs/AppleDouble files.
+  TAR_OWN="--uid 0 --gid 0 --no-xattrs"
+  ( cd "$CTRL" && COPYFILE_DISABLE=1 tar $TAR_OWN -cf - . | xz -9 > "$WORK/control.tar.xz" )
+  ( cd "$DATA" && COPYFILE_DISABLE=1 tar $TAR_OWN -cf - . | xz -9 > "$WORK/data.tar.xz" )
   printf '2.0\n' > "$WORK/debian-binary"
   python3 "$ROOT/packaging/deb/gnuar.py" "$DEB" \
     "$WORK/debian-binary" "$WORK/control.tar.xz" "$WORK/data.tar.xz"
