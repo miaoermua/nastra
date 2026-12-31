@@ -1,12 +1,26 @@
 //! `nastra-web` entry point.
 
 use axum::Router;
+use nastra_core::db;
 use nastra_web::config::{self, DEFAULT_CONFIG_PATH};
 use nastra_web::router;
 use nastra_web::state::AppState;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::time::SystemTime;
 use tracing::{info, warn};
+
+/// Plug the database file into `NASTRA_DB_PATH` when set (development and
+/// tests); otherwise use `/var/lib/nastra/nastra.db` from `docs/config.md`.
+fn database_path() -> std::path::PathBuf {
+    std::env::var_os("NASTRA_DB_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(db::DEFAULT_DB_PATH))
+}
+
+fn to_io_error(e: impl std::fmt::Display) -> std::io::Error {
+    std::io::Error::other(e.to_string())
+}
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
@@ -17,10 +31,40 @@ async fn main() -> std::io::Result<()> {
         )
         .init();
 
-    let state = AppState::new();
+    // Open the database, backing up an existing file before migration
+    // (docs/dependencies.md).
+    let db_path = database_path();
+    let data_dir = db_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let now = SystemTime::now();
+    let (db, outcome) = db::open_and_migrate(&db_path, &data_dir, now)
+        .await
+        .map_err(to_io_error)?;
+    if let Some(backup) = &outcome.backup {
+        info!(path = %backup.display(), "pre-migration backup written");
+    }
+    info!(
+        path = %db_path.display(),
+        applied = ?outcome.applied,
+        "database ready"
+    );
+    match db::daily_backup(&db, &data_dir, now).await {
+        Ok(Some(path)) => info!(path = %path.display(), "daily backup written"),
+        Ok(None) => {}
+        Err(e) => warn!(error = %e, "daily backup failed"),
+    }
+
+    let state = AppState::open(db).await.map_err(to_io_error)?;
     // First-boot initialization code goes to the local log, never to a default
     // password (docs/security.md).
-    info!(init_code = %state.init_code, "first-boot initialization code");
+    let has_users = state.db.count_users().await.map(|n| n > 0).unwrap_or(false);
+    if has_users {
+        info!("accounts exist; first-boot initialization code not needed");
+    } else {
+        info!(init_code = %state.init_code, "first-boot initialization code");
+    }
 
     // Precedence per docs/config.md: NASTRA_WEB_ADDR env override, then
     // server.listen from /etc/nastra/nastra.toml, then 0.0.0.0:8443.

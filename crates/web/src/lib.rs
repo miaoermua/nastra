@@ -11,13 +11,14 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response, Sse};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
+use nastra_core::db::{DbError, NewUser, Role};
 use nastra_core::StoredPlan;
 use nastra_protocol::{
     ApiError, ErrorCode, Event, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState,
     ModuleSummary, Plan, PlanStep,
 };
 use serde::{Deserialize, Serialize};
-use state::{AppState, CSRF_COOKIE, SESSION_COOKIE};
+use state::{AppState, CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL};
 use std::time::SystemTime;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
@@ -43,19 +44,19 @@ fn err(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Respo
     (status, Json(ApiError::new(code, message))).into_response()
 }
 
-fn session_from_headers(headers: &HeaderMap, state: &AppState) -> Option<state::Session> {
+async fn session_from_headers(headers: &HeaderMap, state: &AppState) -> Option<state::Session> {
     let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
     for part in cookie.split(';') {
         let part = part.trim();
         if let Some(value) = part.strip_prefix(&format!("{SESSION_COOKIE}=")) {
-            return state.session(value);
+            return state.session(value).await.ok().flatten();
         }
     }
     None
 }
 
-fn require_auth(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
-    session_from_headers(headers, state).ok_or_else(|| {
+async fn require_auth(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
+    session_from_headers(headers, state).await.ok_or_else(|| {
         err(
             StatusCode::UNAUTHORIZED,
             ErrorCode::Unauthorized,
@@ -64,9 +65,18 @@ fn require_auth(headers: &HeaderMap, state: &AppState) -> Result<state::Session,
     })
 }
 
+fn db_error(error: DbError) -> Response {
+    tracing::error!(%error, "database error");
+    err(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::Internal,
+        "internal storage error",
+    )
+}
+
 /// Write operations verify the CSRF header against the session token.
-fn require_csrf(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
-    let session = require_auth(headers, state)?;
+async fn require_csrf(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
+    let session = require_auth(headers, state).await?;
     let supplied = headers
         .get("x-nastra-csrf")
         .and_then(|v| v.to_str().ok())
@@ -142,15 +152,29 @@ async fn login(
         );
     }
     // First-boot initialization flow: create the admin account once.
-    if state.users.user("admin").is_none() {
-        match &body.init_code {
+    match state.db.user_by_name("admin").await {
+        Err(e) => return db_error(e),
+        Ok(None) => match &body.init_code {
             Some(code) if code == &state.init_code && !body.password.is_empty() => {
-                if let Err(e) = state.users.add_user("admin", "nastra", &body.password) {
-                    return err(
-                        StatusCode::BAD_REQUEST,
-                        ErrorCode::InvalidRequest,
-                        e.to_string(),
-                    );
+                let password_hash = match nastra_core::hash_password(&body.password) {
+                    Ok(hash) => hash,
+                    Err(e) => {
+                        return err(
+                            StatusCode::BAD_REQUEST,
+                            ErrorCode::InvalidRequest,
+                            e.to_string(),
+                        );
+                    }
+                };
+                let new_user = NewUser {
+                    username: "admin".into(),
+                    password_hash,
+                    role: Role::Admin,
+                    linux_user: None,
+                    linux_uid: None,
+                };
+                if let Err(e) = state.db.create_user(&new_user).await {
+                    return db_error(e);
                 }
                 state.login_limiter.reset(&key);
             }
@@ -162,18 +186,35 @@ async fn login(
                     "invalid credentials",
                 );
             }
-        }
+        },
+        Ok(Some(_)) => {}
     }
-    match state.users.authenticate(&body.username, &body.password) {
-        Ok(user) => {
+    let user = match state.db.user_by_name(&body.username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            warn!(user = %body.username, client = %key, "audit: login failed (invalid credentials)");
+            return err(
+                StatusCode::UNAUTHORIZED,
+                ErrorCode::Unauthorized,
+                "invalid credentials",
+            );
+        }
+        Err(e) => return db_error(e),
+    };
+    match nastra_core::verify_password(&body.password, &user.password_hash) {
+        Ok(()) => {
             info!(user = %user.username, "audit: login succeeded");
             state.login_limiter.reset(&key);
-            let (session_id, session) = state.create_session(&user.username);
+            let (session_id, session) = match state.create_session(&user.username).await {
+                Ok(pair) => pair,
+                Err(e) => return db_error(e),
+            };
             let body = serde_json::json!({ "username": user.username });
             let mut response = Json(body).into_response();
+            let max_age = SESSION_TTL.as_secs() as i64;
             response.headers_mut().append(
                 header::SET_COOKIE,
-                cookie_pair(SESSION_COOKIE, &session_id, 86400)
+                cookie_pair(SESSION_COOKIE, &session_id, max_age)
                     .parse()
                     .unwrap(),
             );
@@ -198,7 +239,9 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
         for part in cookie.split(';') {
             if let Some(value) = part.trim().strip_prefix(&format!("{SESSION_COOKIE}=")) {
-                state.destroy_session(value);
+                if let Err(e) = state.destroy_session(value).await {
+                    tracing::warn!(%e, "failed to delete session");
+                }
             }
         }
     }
@@ -214,14 +257,14 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
 }
 
 async fn system(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
     Json(state.system_info()).into_response()
 }
 
 async fn modules(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
     let mut list: Vec<ModuleSummary> = state.modules.read().unwrap().values().cloned().collect();
@@ -235,12 +278,11 @@ async fn patch_module(
     Path(id): Path<String>,
     Json(body): Json<ModulePatch>,
 ) -> Response {
-    let session = match require_csrf(&headers, &state) {
+    let session = match require_csrf(&headers, &state).await {
         Ok(session) => session,
         Err(resp) => return resp,
     };
-    let mut modules = state.modules.write().unwrap();
-    let Some(module) = modules.get_mut(&id) else {
+    let Some(module) = state.modules.read().unwrap().get(&id).cloned() else {
         return err(
             StatusCode::NOT_FOUND,
             ErrorCode::ServiceNotFound,
@@ -260,15 +302,29 @@ async fn patch_module(
         }
         // A module whose conditions are not met stays unavailable; there is
         // nothing to disable.
-        return Json(module.clone()).into_response();
+        return Json(module).into_response();
     }
-    module.state = if body.enabled {
+    // Persist the user's intent before reflecting it in memory.
+    if let Err(e) = state.db.set_module_enabled(&id, body.enabled).await {
+        return db_error(e);
+    }
+    let new_state = if body.enabled {
         ModuleState::Active
     } else {
         ModuleState::Disabled
     };
-    let summary = module.clone();
-    drop(modules);
+    let summary = {
+        let mut modules = state.modules.write().unwrap();
+        let Some(module) = modules.get_mut(&id) else {
+            return err(
+                StatusCode::NOT_FOUND,
+                ErrorCode::ServiceNotFound,
+                format!("module {id} not found"),
+            );
+        };
+        module.state = new_state;
+        module.clone()
+    };
     info!(
         user = %session.username,
         module = %id,
@@ -306,7 +362,7 @@ async fn module_services(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
     if let Err(resp) = check_module_enabled(&state, &id) {
@@ -325,7 +381,7 @@ async fn module_units(
 }
 
 async fn service_units(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
     if let Err(resp) = check_module_enabled(&state, "services") {
@@ -339,7 +395,7 @@ async fn service_unit_detail(
     headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
     if let Err(resp) = check_module_enabled(&state, "services") {
@@ -364,7 +420,7 @@ async fn unit_action(
     headers: HeaderMap,
     Path((id, name, action)): Path<(String, String, String)>,
 ) -> Response {
-    if let Err(resp) = require_csrf(&headers, &state) {
+    if let Err(resp) = require_csrf(&headers, &state).await {
         return resp;
     }
     if let Err(resp) = check_module_enabled(&state, &id) {
@@ -392,7 +448,10 @@ async fn unit_action(
             format!("service {name} not found"),
         );
     }
-    let job = state.create_job(&action, &name);
+    let job = match state.create_job(&action, &name).await {
+        Ok(job) => job,
+        Err(e) => return db_error(e),
+    };
     state.emit_log(LogEntry {
         timestamp: job.created_at,
         unit: name.clone(),
@@ -402,7 +461,9 @@ async fn unit_action(
     });
     let body = serde_json::json!({ "job_id": job.id, "status": job.status });
     // v0.1 stub: no agent worker yet, so the job completes immediately.
-    state.finish_job(&job.id, JobStatus::Succeeded, None);
+    if let Err(e) = state.finish_job(&job.id, JobStatus::Succeeded, None).await {
+        return db_error(e);
+    }
     (StatusCode::ACCEPTED, Json(body)).into_response()
 }
 
@@ -411,7 +472,7 @@ async fn log_entries(
     headers: HeaderMap,
     Query(query): Query<LogQuery>,
 ) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
     if let Err(resp) = check_module_enabled(&state, "logs") {
@@ -424,7 +485,7 @@ async fn log_entries(
 }
 
 async fn log_stream(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
     if let Err(resp) = check_module_enabled(&state, "logs") {
@@ -448,21 +509,22 @@ async fn job_status(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
-    match state.jobs.lock().unwrap().get(&id).cloned() {
-        Some(job) => Json(job).into_response(),
-        None => err(
+    match state.job(&id).await {
+        Ok(Some(job)) => Json(job).into_response(),
+        Ok(None) => err(
             StatusCode::NOT_FOUND,
             ErrorCode::ServiceNotFound,
             format!("job {id} not found"),
         ),
+        Err(e) => db_error(e),
     }
 }
 
 async fn events_stream(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(resp) = require_auth(&headers, &state) {
+    if let Err(resp) = require_auth(&headers, &state).await {
         return resp;
     }
     let rx = state.events.subscribe();
@@ -482,7 +544,7 @@ async fn events_stream(State(state): State<AppState>, headers: HeaderMap) -> Res
 /// operations, so this always returns `PLAN_REQUIRED` / `PLAN_STALE` to keep
 /// the two-step contract testable.
 async fn apply_plan_direct(State(_state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(resp) = require_csrf(&headers, &_state) {
+    if let Err(resp) = require_csrf(&headers, &_state).await {
         return resp;
     }
     err(
@@ -497,16 +559,21 @@ async fn apply_plan(
     headers: HeaderMap,
     Path(plan_id): Path<String>,
 ) -> Response {
-    if let Err(resp) = require_csrf(&headers, &state) {
+    if let Err(resp) = require_csrf(&headers, &state).await {
         return resp;
     }
     let now = SystemTime::now();
     let result = state.plans.lock().unwrap().take(&plan_id, "current", now);
     match result {
         Ok(plan) => {
-            let job = state.create_job(plan.action, plan.target);
+            let job = match state.create_job(plan.action, plan.target).await {
+                Ok(job) => job,
+                Err(e) => return db_error(e),
+            };
             let body = serde_json::json!({ "job_id": job.id, "status": job.status });
-            state.finish_job(&job.id, JobStatus::Succeeded, None);
+            if let Err(e) = state.finish_job(&job.id, JobStatus::Succeeded, None).await {
+                return db_error(e);
+            }
             (StatusCode::ACCEPTED, Json(body)).into_response()
         }
         Err(nastra_core::PlanError::Stale) => err(
@@ -551,9 +618,25 @@ mod tests {
     use axum::http::Request;
     use tower::ServiceExt;
 
-    fn app() -> (Router, AppState) {
-        let state = AppState::new();
-        (router(state.clone()), state)
+    struct TestApp {
+        app: Router,
+        state: AppState,
+        _dir: tempfile::TempDir,
+    }
+
+    /// Build a web app on a fresh temporary database file.
+    async fn app() -> TestApp {
+        let dir = tempfile::tempdir().unwrap();
+        let db = nastra_core::db::Db::open(dir.path().join("nastra.db"))
+            .await
+            .unwrap();
+        db.migrate().await.unwrap();
+        let state = AppState::open(db).await.unwrap();
+        TestApp {
+            app: router(state.clone()),
+            state,
+            _dir: dir,
+        }
     }
 
     async fn send(app: &Router, req: Request<Body>) -> Response {
@@ -618,9 +701,9 @@ mod tests {
 
     #[tokio::test]
     async fn unauthenticated_request_returns_exact_error_shape() {
-        let (app, _) = app();
+        let t = app().await;
         let resp = send(
-            &app,
+            &t.app,
             Request::builder()
                 .uri("/api/v1/system")
                 .body(Body::empty())
@@ -640,14 +723,14 @@ mod tests {
 
     #[tokio::test]
     async fn login_flow_and_system_info_shape() {
-        let (app, state) = app();
-        let (session, csrf) = login(&app, &state).await;
+        let t = app().await;
+        let (session, csrf) = login(&t.app, &t.state).await;
 
         let mut req = Request::builder().uri("/api/v1/system");
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -662,21 +745,21 @@ mod tests {
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::OK);
-        assert!(state.session(&session).is_none());
+        assert!(t.state.session(&session).await.unwrap().is_none());
     }
 
     #[tokio::test]
     async fn module_list_and_patch_csrf() {
-        let (app, state) = app();
-        let (session, csrf) = login(&app, &state).await;
+        let t = app().await;
+        let (session, csrf) = login(&t.app, &t.state).await;
 
         let mut req = Request::builder().uri("/api/v1/modules");
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -690,7 +773,7 @@ mod tests {
         // Missing CSRF header is forbidden.
         let patch = serde_json::to_vec(&ModulePatch { enabled: false }).unwrap();
         let resp = send(
-            &app,
+            &t.app,
             Request::builder()
                 .method("PATCH")
                 .uri("/api/v1/modules/services")
@@ -710,14 +793,14 @@ mod tests {
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::from(patch)).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::from(patch)).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::OK);
 
         let mut req = Request::builder().uri("/api/v1/modules/services/units");
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -728,8 +811,8 @@ mod tests {
 
     #[tokio::test]
     async fn unit_action_returns_202_job_and_service_not_found() {
-        let (app, state) = app();
-        let (session, csrf) = login(&app, &state).await;
+        let t = app().await;
+        let (session, csrf) = login(&t.app, &t.state).await;
 
         let mut req = Request::builder()
             .method("POST")
@@ -737,7 +820,7 @@ mod tests {
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::ACCEPTED);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -750,7 +833,7 @@ mod tests {
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -764,7 +847,7 @@ mod tests {
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -775,14 +858,14 @@ mod tests {
 
     #[tokio::test]
     async fn plan_apply_contract() {
-        let (app, state) = app();
-        let (session, csrf) = login(&app, &state).await;
+        let t = app().await;
+        let (session, csrf) = login(&t.app, &t.state).await;
 
         let mut req = Request::builder().method("POST").uri("/api/v1/plans/apply");
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::CONFLICT);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -792,21 +875,21 @@ mod tests {
             "PLAN_REQUIRED"
         );
 
-        let plan = register_plan(&state, "format", "/dev/disk/by-id/test", "current");
+        let plan = register_plan(&t.state, "format", "/dev/disk/by-id/test", "current");
         let mut req = Request::builder()
             .method("POST")
             .uri(format!("/api/v1/plans/{}/apply", plan.id));
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::ACCEPTED);
     }
 
     #[tokio::test]
     async fn enabling_unavailable_module_returns_module_unavailable() {
-        let (app, state) = app();
-        let (session, csrf) = login(&app, &state).await;
+        let t = app().await;
+        let (session, csrf) = login(&t.app, &t.state).await;
 
         let patch = serde_json::to_vec(&ModulePatch { enabled: true }).unwrap();
         let mut req = Request::builder()
@@ -816,7 +899,7 @@ mod tests {
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::from(patch)).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::from(patch)).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::CONFLICT);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
@@ -824,7 +907,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["code"], "MODULE_UNAVAILABLE");
         assert_eq!(
-            state.modules.read().unwrap().get("files").unwrap().state,
+            t.state.modules.read().unwrap().get("files").unwrap().state,
             ModuleState::Unavailable
         );
 
@@ -837,11 +920,77 @@ mod tests {
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
-        let resp = send(&app, req.body(Body::from(patch)).unwrap()).await;
+        let resp = send(&t.app, req.body(Body::from(patch)).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
-            state.modules.read().unwrap().get("files").unwrap().state,
+            t.state.modules.read().unwrap().get("files").unwrap().state,
             ModuleState::Unavailable
         );
+    }
+
+    #[tokio::test]
+    async fn state_survives_restart_through_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nastra.db");
+
+        let (job_id, session, csrf) = {
+            let db = nastra_core::db::Db::open(&path).await.unwrap();
+            db.migrate().await.unwrap();
+            let state = AppState::open(db).await.unwrap();
+            let app = router(state.clone());
+            let (session, csrf) = login(&app, &state).await;
+
+            // A unit action records a job.
+            let mut req = Request::builder()
+                .method("POST")
+                .uri("/api/v1/modules/services/units/ssh.service/restart");
+            for (k, v) in auth_headers(&session, &csrf) {
+                req = req.header(k, v);
+            }
+            let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+            assert_eq!(resp.status(), StatusCode::ACCEPTED);
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let job_id = json["job_id"].as_str().unwrap().to_string();
+
+            // Disable the services module.
+            let patch = serde_json::to_vec(&ModulePatch { enabled: false }).unwrap();
+            let mut req = Request::builder()
+                .method("PATCH")
+                .uri("/api/v1/modules/services")
+                .header(header::CONTENT_TYPE, "application/json");
+            for (k, v) in auth_headers(&session, &csrf) {
+                req = req.header(k, v);
+            }
+            let resp = send(&app, req.body(Body::from(patch)).unwrap()).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            (job_id, session, csrf)
+        };
+
+        // "Restart": reopen the same database file with fresh state.
+        let db = nastra_core::db::Db::open(&path).await.unwrap();
+        let state = AppState::open(db).await.unwrap();
+        let app = router(state.clone());
+
+        // Module intent was persisted.
+        assert_eq!(
+            state.modules.read().unwrap().get("services").unwrap().state,
+            ModuleState::Disabled
+        );
+
+        // The session is still valid and the job history is still queryable.
+        let mut req = Request::builder().uri(format!("/api/v1/jobs/{job_id}"));
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let job: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(job["status"], "succeeded");
     }
 }
