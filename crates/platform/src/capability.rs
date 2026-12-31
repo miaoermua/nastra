@@ -168,6 +168,22 @@ pub fn command_probe_result(result: CommandResult) -> ProbeResult {
     }
 }
 
+/// Filesystem types recognized by `storage.fs.detect` output. LVM shows up
+/// as `LVM2_member` in `lsblk -f` FSTYPE columns.
+pub const KNOWN_FS_TYPES: [&str; 6] = ["ext4", "ntfs3", "btrfs", "zfs", "xfs", "LVM2_member"];
+
+/// Extract recognized filesystem types from `storage.fs.detect` probe detail
+/// (typically `lsblk -f` output). Preserves order of first appearance.
+pub fn detect_fs_types(detail: &str) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    for token in detail.split_whitespace() {
+        if KNOWN_FS_TYPES.contains(&token) && !seen.iter().any(|t| t == token) {
+            seen.push(token.to_string());
+        }
+    }
+    seen
+}
+
 /// Host probe evaluator. Non-Linux targets always report unavailable.
 #[derive(Debug, Default)]
 pub struct HostProbe;
@@ -372,6 +388,19 @@ debian = ["mdadm"]
 fedora = ["mdadm"]
 arch = ["mdadm"]
 opensuse = ["mdadm"]
+
+[[capabilities]]
+name = "storage.fs.detect"
+description = "Block device filesystem type detection (lsblk/blkid)"
+[capabilities.probe]
+type = "command"
+command = "lsblk"
+args = ["-f"]
+[capabilities.packages]
+debian = ["util-linux"]
+fedora = ["util-linux"]
+arch = ["util-linux"]
+opensuse = ["util-linux"]
 
 [[capabilities]]
 name = "storage.rsync"
@@ -710,6 +739,81 @@ mod tests {
     fn mdraid_probe_unavailable_on_non_linux() {
         let reg = CapabilityRegistry::builtin().unwrap();
         let out = reg.probe("storage.mdraid", "debian", &HostProbe);
+        assert!(!out.available);
+        assert_eq!(out.detail, None);
+    }
+
+    #[test]
+    fn fs_detect_capability_uses_lsblk_probe_with_util_linux_hint() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let cap = reg
+            .get("storage.fs.detect")
+            .expect("storage.fs.detect missing");
+        assert_eq!(
+            cap.probe,
+            ProbeKind::Command {
+                command: "lsblk".into(),
+                args: vec!["-f".into()],
+            }
+        );
+        for distro in ["debian", "ubuntu", "fedora", "arch", "opensuse"] {
+            assert_eq!(
+                cap.packages.for_distro(distro),
+                &["util-linux".to_string()],
+                "unexpected package hint for {distro}"
+            );
+        }
+    }
+
+    #[test]
+    fn fs_detect_probe_available_and_parses_filesystem_types() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let runner = MockRunner::new(&[(
+            "lsblk",
+            CommandResult::Succeeded(
+                b"NAME FSTYPE\nsda\n|-sda1 ext4\n`-sda2 swap\nsdb  btrfs\nsdc  xfs\n".to_vec(),
+            ),
+        )]);
+        let out = reg.probe(
+            "storage.fs.detect",
+            "debian",
+            &RunnerProbe { runner: &runner },
+        );
+        assert!(out.available);
+        let detail = out.detail.expect("detail should carry lsblk output");
+        assert_eq!(detect_fs_types(&detail), vec!["ext4", "btrfs", "xfs"]);
+    }
+
+    #[test]
+    fn fs_detect_types_recognize_common_filesystems() {
+        assert_eq!(
+            detect_fs_types("ext4 ntfs3 btrfs zfs xfs LVM2_member crypto_luks"),
+            vec!["ext4", "ntfs3", "btrfs", "zfs", "xfs", "LVM2_member"]
+        );
+        assert!(detect_fs_types("swap vfat").is_empty());
+    }
+
+    #[test]
+    fn fs_detect_probe_unavailable_on_failure_or_timeout() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        for result in [CommandResult::Failed, CommandResult::TimedOut] {
+            let runner = MockRunner::new(&[("lsblk", result.clone())]);
+            let out = reg.probe(
+                "storage.fs.detect",
+                "fedora",
+                &RunnerProbe { runner: &runner },
+            );
+            assert!(!out.available, "{result:?} should be unavailable");
+            assert_eq!(out.detail, None);
+            assert_eq!(out.suggested_packages, vec!["util-linux".to_string()]);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn fs_detect_probe_unavailable_on_non_linux() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let out = reg.probe("storage.fs.detect", "debian", &HostProbe);
         assert!(!out.available);
         assert_eq!(out.detail, None);
     }
