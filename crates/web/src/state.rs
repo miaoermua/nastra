@@ -15,6 +15,7 @@ use nastra_core::db::{Db, DbError, JobRecord, SessionRecord};
 use nastra_core::{LoginLimiter, PlanStore};
 use nastra_module_sdk::{Manifest, ManifestError};
 use nastra_platform::capability::{CapabilityRegistry, HostProbe, ProbeEvaluator};
+use nastra_platform::{MountHost, SystemMountHost};
 use nastra_protocol::{
     Event, Job, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState, ModuleSummary,
     ServiceUnit, SystemInfo,
@@ -203,6 +204,11 @@ pub struct AppState {
     /// Socket directory for out-of-process module backends; `None` uses
     /// [`crate::modules_proxy::MODULE_SOCK_DIR`].
     pub module_sock_dir: Option<std::path::PathBuf>,
+    /// Mount/unmount host (util-linux `mount`/`umount` on a real host, a mock
+    /// in tests). Nested like `probe` so tests can swap the host after the
+    /// state — and every clone of it, the router included — share the inner
+    /// Arc.
+    pub mounts: Arc<RwLock<Arc<dyn MountHost>>>,
 }
 
 fn now_seconds() -> u64 {
@@ -348,6 +354,7 @@ impl AppState {
             )),
             module_sock_dir: std::env::var_os(crate::modules_proxy::MODULE_SOCK_DIR_ENV)
                 .map(std::path::PathBuf::from),
+            mounts: Arc::new(RwLock::new(Arc::new(SystemMountHost) as Arc<dyn MountHost>)),
         };
         state.load_module_intent().await?;
         state.load_module_manifests();
@@ -468,6 +475,16 @@ impl AppState {
     /// the shares routes report managed backends).
     pub fn set_probe(&self, probe: Arc<dyn ProbeEvaluator + Send + Sync>) {
         *self.probe.write().unwrap() = probe;
+    }
+
+    /// Snapshot of the mount host (shared by every clone of this state).
+    pub fn mount_host(&self) -> Arc<dyn MountHost> {
+        self.mounts.read().unwrap().clone()
+    }
+
+    /// Swap the mount host (tests install a mock so no real `mount` runs).
+    pub fn set_mount_host(&self, host: Arc<dyn MountHost>) {
+        *self.mounts.write().unwrap() = host;
     }
 
     fn log(timestamp: u64, unit: &str, priority: u8, message: &str) -> LogEntry {
