@@ -264,6 +264,19 @@ arch = ["smartmontools"]
 opensuse = ["smartmontools"]
 
 [[capabilities]]
+name = "storage.rsync"
+description = "rsync file copy tool"
+[capabilities.probe]
+type = "command"
+command = "rsync"
+args = ["--version"]
+[capabilities.packages]
+debian = ["rsync"]
+fedora = ["rsync"]
+arch = ["rsync"]
+opensuse = ["rsync"]
+
+[[capabilities]]
 name = "sharing.samba"
 description = "Samba server"
 [capabilities.probe]
@@ -372,6 +385,27 @@ mod tests {
     }
 
     #[test]
+    fn rsync_capability_uses_command_probe_and_package_mappings() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let cap = reg.get("storage.rsync").expect("storage.rsync missing");
+        assert_eq!(
+            cap.probe,
+            ProbeKind::Command {
+                command: "rsync".into(),
+                args: vec!["--version".into()],
+            }
+        );
+        assert_eq!(cap.packages.for_distro("debian"), &["rsync".to_string()]);
+        assert_eq!(cap.packages.for_distro("fedora"), &["rsync".to_string()]);
+
+        let probe = FakeProbe::new(false);
+        let missing = reg.missing(&["storage.rsync".into()], "debian", &probe);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].suggested_packages, vec!["rsync".to_string()]);
+        assert_eq!(*probe.hits.borrow(), vec!["rsync".to_string()]);
+    }
+
+    #[test]
     fn probe_trait_allows_fake_implementation() {
         let reg = CapabilityRegistry::builtin().unwrap();
         let probe = FakeProbe::new(true);
@@ -400,5 +434,8 @@ mod tests {
         let reg = CapabilityRegistry::builtin().unwrap();
         let out = reg.probe("storage.btrfs", "debian", &HostProbe);
         assert!(!out.available);
+        let out = reg.probe("storage.rsync", "debian", &HostProbe);
+        assert!(!out.available);
+        assert_eq!(out.suggested_packages, vec!["rsync".to_string()]);
     }
 }
