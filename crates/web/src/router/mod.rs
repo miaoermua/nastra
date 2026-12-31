@@ -11,6 +11,9 @@ pub mod resources;
 pub mod services;
 pub mod storage;
 
+#[cfg(test)]
+mod tests;
+
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
