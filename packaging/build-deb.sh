@@ -60,7 +60,33 @@ sed -e "s/@VERSION@/$VERSION/g" -e "s/@ARCH@/$ARCH/g" \
 
 mkdir -p "$DIST"
 DEB="$DIST/nastra_${VERSION}_${ARCH}.deb"
-dpkg-deb --build --root-owner-group "$STAGE" "$DEB"
+
+if command -v dpkg-deb >/dev/null 2>&1; then
+  dpkg-deb --build --root-owner-group "$STAGE" "$DEB"
+else
+  # Fallback for hosts without dpkg-deb (e.g. macOS build machines):
+  # stage tarballs + GNU-format ar archive via the python writer.
+  CTRL="$WORK/control"; DATA="$WORK/data"
+  mkdir -p "$CTRL" "$DATA"
+  cp -R "$STAGE/DEBIAN/." "$CTRL/"
+  cp -R "$STAGE/usr" "$STAGE/lib" "$DATA/" 2>/dev/null || true
+  [ -d "$STAGE/etc" ] && cp -R "$STAGE/etc" "$DATA/" || true
+  [ -d "$STAGE/var" ] && cp -R "$STAGE/var" "$DATA/" || true
+  file_md5() {
+    if command -v md5sum >/dev/null 2>&1; then
+      md5sum "$1" | cut -d' ' -f1
+    else
+      md5 -q "$1"
+    fi
+  }
+  ( cd "$CTRL" && printf '%s  postinst\n%s  prerm\n%s  postrm\n' \
+      "$(file_md5 postinst)" "$(file_md5 prerm)" "$(file_md5 postrm)" > md5sums )
+  ( cd "$CTRL" && tar -cf - . | xz -9 > "$WORK/control.tar.xz" )
+  ( cd "$DATA" && tar -cf - . | xz -9 > "$WORK/data.tar.xz" )
+  printf '2.0\n' > "$WORK/debian-binary"
+  python3 "$ROOT/packaging/deb/gnuar.py" "$DEB" \
+    "$WORK/debian-binary" "$WORK/control.tar.xz" "$WORK/data.tar.xz"
+fi
 
 (cd "$DIST" && sha256sum "nastra_${VERSION}_${ARCH}.deb" > "SHA256SUMS.${ARCH}")
 echo "built: $DEB"
