@@ -7,6 +7,7 @@
 
 pub mod auth_tokens;
 pub mod files;
+pub mod mounts;
 pub mod notifications;
 pub mod resources;
 pub mod services;
@@ -54,6 +55,7 @@ pub fn routes() -> Router<AppState> {
         .merge(files::routes())
         .merge(storage::routes())
         .merge(shares::routes())
+        .merge(mounts::routes())
 }
 
 /// Map a database failure onto the shared error body.

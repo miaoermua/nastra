@@ -2044,3 +2044,1145 @@ async fn shares_write_requires_admin() {
     .await;
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
+
+// --- mounts ----------------------------------------------------------------
+
+/// Mock mount host: devices, mount points and directories live in memory so
+/// no real `mount` runs. Failure injection covers the command paths and the
+/// verify-after-mount path.
+struct MockMountHost {
+    devices: std::sync::Mutex<Vec<nastra_platform::MountDevice>>,
+    mounts: std::sync::Mutex<Vec<nastra_platform::FilesystemInfo>>,
+    dirs: std::sync::Mutex<std::collections::HashMap<String, nastra_platform::DirState>>,
+    privileged: bool,
+    /// When false a mount "succeeds" but never shows up in findmnt, so the
+    /// verification step fails.
+    record_mounts: bool,
+    fail_mount: std::sync::Mutex<Option<String>>,
+    fail_umount: std::sync::Mutex<Option<String>>,
+    mount_calls: std::sync::Mutex<Vec<String>>,
+    umount_calls: std::sync::Mutex<Vec<String>>,
+    created_dirs: std::sync::Mutex<Vec<String>>,
+    removed_dirs: std::sync::Mutex<Vec<String>>,
+}
+
+impl MockMountHost {
+    fn new(devices: Vec<nastra_platform::MountDevice>) -> Self {
+        Self {
+            devices: std::sync::Mutex::new(devices),
+            mounts: std::sync::Mutex::new(Vec::new()),
+            dirs: std::sync::Mutex::new(std::collections::HashMap::new()),
+            privileged: true,
+            record_mounts: true,
+            fail_mount: std::sync::Mutex::new(None),
+            fail_umount: std::sync::Mutex::new(None),
+            mount_calls: std::sync::Mutex::new(Vec::new()),
+            umount_calls: std::sync::Mutex::new(Vec::new()),
+            created_dirs: std::sync::Mutex::new(Vec::new()),
+            removed_dirs: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn privileged(mut self, value: bool) -> Self {
+        self.privileged = value;
+        self
+    }
+
+    fn without_mount_records(mut self) -> Self {
+        self.record_mounts = false;
+        self
+    }
+
+    fn with_dir(self, path: &str, state: nastra_platform::DirState) -> Self {
+        self.dirs.lock().unwrap().insert(path.to_string(), state);
+        self
+    }
+
+    fn with_mount(self, device: &str, mountpoint: &str, fstype: &str) -> Self {
+        self.mounts
+            .lock()
+            .unwrap()
+            .push(mount_entry(device, mountpoint, fstype));
+        self
+    }
+
+    fn failing_mount(self, message: &str) -> Self {
+        *self.fail_mount.lock().unwrap() = Some(message.to_string());
+        self
+    }
+
+    fn failing_umount(self, message: &str) -> Self {
+        *self.fail_umount.lock().unwrap() = Some(message.to_string());
+        self
+    }
+
+    fn mounts(&self) -> Vec<(String, String)> {
+        self.mounts
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|m| (m.device.clone(), m.mountpoint.clone()))
+            .collect()
+    }
+
+    fn mount_calls(&self) -> Vec<String> {
+        self.mount_calls.lock().unwrap().clone()
+    }
+
+    fn umount_calls(&self) -> Vec<String> {
+        self.umount_calls.lock().unwrap().clone()
+    }
+
+    fn removed_dirs(&self) -> Vec<String> {
+        self.removed_dirs.lock().unwrap().clone()
+    }
+}
+
+impl nastra_platform::MountHost for MockMountHost {
+    fn inspect_device(&self, device: &str) -> Result<Option<nastra_platform::MountDevice>, String> {
+        Ok(self
+            .devices
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.device == device)
+            .cloned())
+    }
+
+    fn mounted_at(
+        &self,
+        mountpoint: &str,
+    ) -> Result<Option<nastra_platform::FilesystemInfo>, String> {
+        Ok(self
+            .mounts
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.mountpoint == mountpoint)
+            .cloned())
+    }
+
+    fn privileged(&self) -> bool {
+        self.privileged
+    }
+
+    fn dir_state(&self, path: &str) -> nastra_platform::DirState {
+        self.dirs
+            .lock()
+            .unwrap()
+            .get(path)
+            .copied()
+            .unwrap_or(nastra_platform::DirState::Missing)
+    }
+
+    fn create_dir(&self, path: &str) -> Result<(), String> {
+        self.created_dirs.lock().unwrap().push(path.to_string());
+        self.dirs
+            .lock()
+            .unwrap()
+            .insert(path.to_string(), nastra_platform::DirState::EmptyDir);
+        Ok(())
+    }
+
+    fn remove_dir(&self, path: &str) -> Result<(), String> {
+        self.removed_dirs.lock().unwrap().push(path.to_string());
+        self.dirs.lock().unwrap().remove(path);
+        Ok(())
+    }
+
+    fn mount(
+        &self,
+        device: &str,
+        mountpoint: &str,
+        fstype: &str,
+        options: &[String],
+    ) -> Result<(), String> {
+        self.mount_calls.lock().unwrap().push(format!(
+            "{device} {mountpoint} {fstype} {}",
+            options.join(",")
+        ));
+        if let Some(message) = self.fail_mount.lock().unwrap().clone() {
+            return Err(message);
+        }
+        if self.record_mounts {
+            self.mounts
+                .lock()
+                .unwrap()
+                .push(mount_entry(device, mountpoint, fstype));
+        }
+        Ok(())
+    }
+
+    fn umount(&self, mountpoint: &str) -> Result<(), String> {
+        self.umount_calls
+            .lock()
+            .unwrap()
+            .push(mountpoint.to_string());
+        if let Some(message) = self.fail_umount.lock().unwrap().clone() {
+            return Err(message);
+        }
+        self.mounts
+            .lock()
+            .unwrap()
+            .retain(|entry| entry.mountpoint != mountpoint);
+        Ok(())
+    }
+}
+
+fn mount_entry(device: &str, mountpoint: &str, fstype: &str) -> nastra_platform::FilesystemInfo {
+    nastra_platform::FilesystemInfo {
+        device: device.to_string(),
+        mountpoint: mountpoint.to_string(),
+        fstype: fstype.to_string(),
+        size_bytes: 0,
+        used_bytes: 0,
+        mounted: true,
+    }
+}
+
+fn mount_device(
+    path: &str,
+    fstype: Option<&str>,
+    label: Option<&str>,
+    uuid: Option<&str>,
+) -> nastra_platform::MountDevice {
+    nastra_platform::MountDevice {
+        device: path.to_string(),
+        fstype: fstype.map(str::to_string),
+        label: label.map(str::to_string),
+        uuid: uuid.map(str::to_string),
+        mountpoint: None,
+    }
+}
+
+/// Install a mock mount host and a capability probe that reports `mount` as
+/// installed: the backend is `ready` unless the host is not privileged.
+fn install_mount_host(t: &TestApp, host: std::sync::Arc<MockMountHost>) {
+    t.state.set_probe(std::sync::Arc::new(FakeProbe {
+        available: vec!["mount"],
+    }));
+    t.state.set_mount_host(host);
+}
+
+#[tokio::test]
+async fn mount_status_requires_auth_and_is_unmanaged_on_a_dev_host() {
+    let t = app().await;
+    let anon = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/mount", "", None),
+    )
+    .await;
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // Development host: the probe is unavailable, so the backend is
+    // unmanaged — HTTP 200 with the package hint, never an error.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/mount", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["status"], "unmanaged");
+    assert_eq!(json["privileged"], false);
+    assert!(json["packages"].is_array(), "{json}");
+    assert!(json["reason"].as_str().unwrap().contains("mount command"));
+
+    // Plan on an unmanaged backend: deliberate 409, never a 500.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = read_json(resp).await;
+    assert_eq!(body["code"], "UNSUPPORTED");
+    // The refusal names the reason (development hosts have no distro package
+    // hints, real distributions append "install one of: util-linux").
+    assert!(body["message"].as_str().unwrap().contains("mount command"));
+}
+
+#[tokio::test]
+async fn mount_status_is_unmanaged_without_privileges() {
+    let t = app().await;
+    install_mount_host(
+        &t,
+        std::sync::Arc::new(MockMountHost::new(Vec::new()).privileged(false)),
+    );
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/mount", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["status"], "unmanaged");
+    assert_eq!(json["privileged"], false);
+    assert!(
+        json["reason"].as_str().unwrap().contains("privileges"),
+        "{json}"
+    );
+    assert!(json.get("packages").is_none(), "{json}");
+
+    // The commands exist but we may not use them: still a 409 refusal.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "UNSUPPORTED");
+}
+
+#[tokio::test]
+async fn mount_and_unmount_round_trip() {
+    let t = app().await;
+    let host = std::sync::Arc::new(MockMountHost::new(vec![mount_device(
+        "/dev/sdb1",
+        Some("ext4"),
+        Some("data"),
+        Some("1111-2222"),
+    )]));
+    install_mount_host(&t, host.clone());
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/mount", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let status = read_json(resp).await;
+    assert_eq!(status["status"], "ready");
+    assert_eq!(status["privileged"], true);
+
+    // Plan: the default mount point comes from the label.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan = read_json(resp).await;
+    assert_eq!(plan["action"], "storage.mount");
+    assert_eq!(plan["device"], "/dev/sdb1");
+    assert_eq!(plan["mountpoint"], "/mnt/data");
+    assert_eq!(plan["fstype"], "ext4");
+    assert_eq!(plan["options"], serde_json::json!(["rw"]));
+    assert!(plan["fingerprint"].as_str().unwrap().contains("/mnt/data"));
+    assert!(plan["expires_at"].as_u64().unwrap() > 0);
+    let steps = plan["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert_eq!(steps[0]["operation"], "mkdir");
+    assert_eq!(steps[1]["operation"], "mount");
+    let impact = plan["impact"].as_str().unwrap();
+    assert!(
+        impact.contains("fstab") && impact.contains("reboot"),
+        "{impact}"
+    );
+    let plan_id = plan["plan_id"].as_str().unwrap().to_string();
+
+    // Apply re-supplies the payload.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id, "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let applied = read_json(resp).await;
+    assert_eq!(applied["ok"], true);
+    assert_eq!(applied["mounted"], true);
+    assert_eq!(applied["mountpoint"], "/mnt/data");
+    assert_eq!(applied["fstype"], "ext4");
+    let job_id = applied["job_id"].as_str().unwrap().to_string();
+    let job = t.state.job(&job_id).await.unwrap().unwrap();
+    assert_eq!(job.status, nastra_protocol::JobStatus::Succeeded);
+    assert_eq!(job.action, "storage.mount");
+    assert_eq!(job.target, "/dev/sdb1");
+    assert_eq!(
+        host.mount_calls(),
+        vec!["/dev/sdb1 /mnt/data ext4 rw".to_string()]
+    );
+    assert_eq!(
+        host.mounts(),
+        vec![("/dev/sdb1".to_string(), "/mnt/data".to_string())]
+    );
+
+    // Reusing the consumed plan is a 404.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id, "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    // Unmount plan carries the device, filesystem type and fingerprint.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan = read_json(resp).await;
+    assert_eq!(plan["action"], "storage.unmount");
+    assert_eq!(plan["device"], "/dev/sdb1");
+    assert_eq!(plan["mountpoint"], "/mnt/data");
+    assert_eq!(plan["fstype"], "ext4");
+    assert!(plan["fingerprint"].as_str().unwrap().contains("/mnt/data"));
+    assert_eq!(plan["steps"][0]["operation"], "umount");
+    let unmount_id = plan["plan_id"].as_str().unwrap().to_string();
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": unmount_id, "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let applied = read_json(resp).await;
+    assert_eq!(applied["ok"], true);
+    assert_eq!(applied["mounted"], false);
+    assert_eq!(applied["device"], "/dev/sdb1");
+    let job = t
+        .state
+        .job(applied["job_id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.status, nastra_protocol::JobStatus::Succeeded);
+    assert_eq!(job.action, "storage.unmount");
+    assert_eq!(job.target, "/mnt/data");
+    assert!(host.mounts().is_empty(), "{:?}", host.mounts());
+}
+
+#[tokio::test]
+async fn mount_plan_accepts_custom_mountpoint_and_derives_defaults() {
+    let t = app().await;
+    let host = std::sync::Arc::new(MockMountHost::new(vec![
+        mount_device("/dev/sdb1", Some("ext4"), Some("data"), None),
+        // No label: the UUID is the fallback name.
+        mount_device("/dev/sdc1", Some("xfs"), None, Some("1234-abcd")),
+        // Neither label nor UUID: the device basename.
+        mount_device("/dev/sdd1", Some("btrfs"), None, None),
+    ]));
+    install_mount_host(&t, host);
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    for (device, mountpoint) in [
+        ("/dev/sdb1", "/mnt/data"),
+        ("/dev/sdc1", "/mnt/1234-abcd"),
+        ("/dev/sdd1", "/mnt/sdd1"),
+    ] {
+        let resp = send(
+            &t.app,
+            json_request(
+                Method::POST,
+                "/api/v1/storage/mount/plan",
+                &session,
+                &csrf,
+                &serde_json::json!({ "device": device }),
+            ),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK, "{device}");
+        assert_eq!(read_json(resp).await["mountpoint"], mountpoint);
+    }
+
+    // An explicit mount point inside /mnt is accepted, with options kept.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "mountpoint": "/mnt/vault",
+                "options": ["noatime"],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan = read_json(resp).await;
+    assert_eq!(plan["mountpoint"], "/mnt/vault");
+    assert_eq!(plan["options"], serde_json::json!(["noatime", "rw"]));
+}
+
+#[tokio::test]
+async fn mount_plan_rejects_invalid_and_occupied_targets() {
+    let t = app().await;
+    let mut mounted_device = mount_device("/dev/sde1", Some("ext4"), Some("already"), None);
+    mounted_device.mountpoint = Some("/srv".to_string());
+    let host = std::sync::Arc::new(
+        MockMountHost::new(vec![
+            mount_device("/dev/sdb1", Some("ext4"), Some("data"), None),
+            // A device with no filesystem at all.
+            mount_device("/dev/sdz1", None, Some("empty"), None),
+            mounted_device,
+            mount_device("/dev/sdf1", Some("ext4"), Some("busy"), None),
+            mount_device("/dev/sdg1", Some("ext4"), Some("full"), None),
+            mount_device("/dev/sdh1", Some("ext4"), Some("file"), None),
+        ])
+        .with_mount("/dev/sdx1", "/mnt/busy", "ext4")
+        .with_dir("/mnt/full", nastra_platform::DirState::NonEmptyDir)
+        .with_dir("/mnt/file", nastra_platform::DirState::NotADirectory),
+    );
+    install_mount_host(&t, host);
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let plan = |body: serde_json::Value| {
+        let app = t.app.clone();
+        let session = session.clone();
+        let csrf = csrf.clone();
+        async move {
+            send(
+                &app,
+                json_request(
+                    Method::POST,
+                    "/api/v1/storage/mount/plan",
+                    &session,
+                    &csrf,
+                    &body,
+                ),
+            )
+            .await
+        }
+    };
+
+    // Mount points outside /mnt, nested, or with traversal segments.
+    for mountpoint in [
+        "/srv/data",
+        "/mnt/data/sub",
+        "/mnt/..",
+        "/mnt/data/",
+        "/mnt",
+    ] {
+        let resp = plan(serde_json::json!({
+            "device": "/dev/sdb1",
+            "mountpoint": mountpoint,
+        }))
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{mountpoint}");
+        assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+    }
+
+    // Devices outside /dev.
+    for device in ["sdb1", "/dev/../etc/passwd", "/tmp/sdb1", "/dev/sdb1/"] {
+        let resp = plan(serde_json::json!({ "device": device })).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{device}");
+    }
+
+    // Unknown and contradictory mount options.
+    for options in [
+        serde_json::json!(["defaults"]),
+        serde_json::json!(["ro", "rw"]),
+    ] {
+        let resp = plan(serde_json::json!({
+            "device": "/dev/sdb1",
+            "options": options,
+        }))
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{options}");
+    }
+
+    // Unknown device.
+    let resp = plan(serde_json::json!({ "device": "/dev/sdq9" })).await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // Device without a filesystem.
+    let resp = plan(serde_json::json!({ "device": "/dev/sdz1" })).await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = read_json(resp).await;
+    assert_eq!(body["code"], "INVALID_REQUEST");
+    assert!(body["message"].as_str().unwrap().contains("filesystem"));
+
+    // Device that is already mounted somewhere.
+    let resp = plan(serde_json::json!({ "device": "/dev/sde1" })).await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body = read_json(resp).await;
+    assert!(body["message"].as_str().unwrap().contains("/srv"));
+
+    // Mount point already in use by another filesystem.
+    let resp = plan(serde_json::json!({ "device": "/dev/sdf1" })).await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert!(
+        read_json(resp).await["message"]
+            .as_str()
+            .unwrap()
+            .contains("in use")
+    );
+
+    // Mount point directory that is not empty, and one that is a file.
+    for device in ["/dev/sdg1", "/dev/sdh1"] {
+        let resp = plan(serde_json::json!({ "device": device })).await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT, "{device}");
+    }
+
+    // Missing body: 400 INVALID_REQUEST, not the default 422 text.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+}
+
+#[tokio::test]
+async fn unmount_plan_rejects_unmounted_and_invalid_paths() {
+    let t = app().await;
+    install_mount_host(
+        &t,
+        std::sync::Arc::new(MockMountHost::new(vec![mount_device(
+            "/dev/sdb1",
+            Some("ext4"),
+            Some("data"),
+            None,
+        )])),
+    );
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // Nothing mounted there.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // Mount points outside the /mnt policy.
+    for mountpoint in ["/", "/srv/data", "/mnt/a/b", "/mnt/.."] {
+        let resp = send(
+            &t.app,
+            json_request(
+                Method::POST,
+                "/api/v1/storage/unmount/plan",
+                &session,
+                &csrf,
+                &serde_json::json!({ "mountpoint": mountpoint }),
+            ),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{mountpoint}");
+    }
+
+    // Unknown plan.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": "no-such-plan", "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+}
+
+#[tokio::test]
+async fn mount_apply_rejects_mismatched_and_stale_plans() {
+    let t = app().await;
+    let host = std::sync::Arc::new(MockMountHost::new(vec![
+        mount_device("/dev/sdb1", Some("ext4"), Some("data"), None),
+        // Different device, same derived mount point.
+        mount_device("/dev/sdc1", Some("ext4"), Some("data"), None),
+    ]));
+    install_mount_host(&t, host.clone());
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    let plan_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Applying the plan with a different device is a payload mismatch: the
+    // plan targets the same mount point, so the fingerprint is what differs.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id, "device": "/dev/sdc1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "PLAN_STALE");
+
+    // A different mount point is not the plan's target at all: 400.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "plan_id": plan_id,
+                "device": "/dev/sdb1",
+                "mountpoint": "/mnt/other",
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // The refused applies left the plan untouched; now the state changes
+    // underneath it (the mount point becomes occupied) → PLAN_STALE.
+    host.mounts
+        .lock()
+        .unwrap()
+        .push(mount_entry("/dev/sdx1", "/mnt/data", "ext4"));
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id, "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "PLAN_STALE");
+
+    // An unmount plan whose mount point disappeared in between is stale too.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let unmount_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    host.mounts.lock().unwrap().clear();
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": unmount_id, "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "PLAN_STALE");
+}
+
+#[tokio::test]
+async fn mount_write_requires_admin() {
+    let t = app().await;
+    install_mount_host(
+        &t,
+        std::sync::Arc::new(MockMountHost::new(vec![mount_device(
+            "/dev/sdb1",
+            Some("ext4"),
+            Some("data"),
+            None,
+        )])),
+    );
+    let _admin = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "viewer".into(),
+            password_hash: nastra_core::hash_password("viewer-password").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    let (session, csrf) = login(&t.app, "viewer", "viewer-password", None).await;
+
+    // Ordinary users may read the status...
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/mount", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // ...but not plan or apply a mount...
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(read_json(resp).await["code"], "FORBIDDEN");
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": "whatever", "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // ...nor unmount.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn mount_command_failure_reports_502_and_cleans_up() {
+    let t = app().await;
+    let host = std::sync::Arc::new(
+        MockMountHost::new(vec![mount_device(
+            "/dev/sdb1",
+            Some("ext4"),
+            Some("data"),
+            None,
+        )])
+        .failing_mount("mount failed for /dev/sdb1 at /mnt/data"),
+    );
+    install_mount_host(&t, host.clone());
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    let plan_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id, "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(read_json(resp).await["code"], "INTERNAL");
+
+    // The directory created for the mount point is cleaned up again, and the
+    // job records why the mount failed.
+    assert_eq!(host.removed_dirs(), vec!["/mnt/data".to_string()]);
+    assert!(host.mounts().is_empty());
+    let jobs = t.state.db.recent_jobs(10).await.unwrap();
+    let job = jobs
+        .iter()
+        .find(|job| job.action == "storage.mount")
+        .expect("mount job recorded");
+    assert_eq!(job.status, nastra_protocol::JobStatus::Failed);
+    assert!(
+        job.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("mount failed"),
+        "{:?}",
+        job.error
+    );
+}
+
+#[tokio::test]
+async fn mount_verification_failure_compensates_with_umount() {
+    let t = app().await;
+    // The command "succeeds" but findmnt never shows the mount.
+    let host = std::sync::Arc::new(
+        MockMountHost::new(vec![mount_device(
+            "/dev/sdb1",
+            Some("ext4"),
+            Some("data"),
+            None,
+        )])
+        .without_mount_records(),
+    );
+    install_mount_host(&t, host.clone());
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    let plan_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/mount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id, "device": "/dev/sdb1" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    let body = read_json(resp).await;
+    assert_eq!(body["code"], "INTERNAL");
+    assert!(body["message"].as_str().unwrap().contains("verification"));
+
+    // Compensation: the unverifiable mount is undone and the directory we
+    // created is removed.
+    assert_eq!(host.umount_calls(), vec!["/mnt/data".to_string()]);
+    assert_eq!(host.removed_dirs(), vec!["/mnt/data".to_string()]);
+    let jobs = t.state.db.recent_jobs(10).await.unwrap();
+    let job = jobs
+        .iter()
+        .find(|job| job.action == "storage.mount")
+        .expect("mount job recorded");
+    assert_eq!(job.status, nastra_protocol::JobStatus::Failed);
+    assert!(
+        job.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("verification")
+    );
+}
+
+#[tokio::test]
+async fn unmount_command_failure_reports_502() {
+    let t = app().await;
+    let host = std::sync::Arc::new(
+        MockMountHost::new(Vec::new())
+            .with_mount("/dev/sdb1", "/mnt/data", "ext4")
+            .failing_umount("umount failed (the mount point may be busy)"),
+    );
+    install_mount_host(&t, host.clone());
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({ "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/unmount/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id, "mountpoint": "/mnt/data" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    let body = read_json(resp).await;
+    assert_eq!(body["code"], "INTERNAL");
+    assert!(body["message"].as_str().unwrap().contains("busy"));
+    // The mount is still there: a failed unmount changes nothing.
+    assert_eq!(
+        host.mounts(),
+        vec![("/dev/sdb1".to_string(), "/mnt/data".to_string())]
+    );
+    let jobs = t.state.db.recent_jobs(10).await.unwrap();
+    let job = jobs
+        .iter()
+        .find(|job| job.action == "storage.unmount")
+        .expect("unmount job recorded");
+    assert_eq!(job.status, nastra_protocol::JobStatus::Failed);
+}
