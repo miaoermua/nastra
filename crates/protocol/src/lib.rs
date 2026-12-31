@@ -15,6 +15,8 @@ use uuid::Uuid;
 pub enum ErrorCode {
     /// Module is disabled or unavailable.
     ModuleDisabled,
+    /// Module conditions are not met, so it cannot be enabled.
+    ModuleUnavailable,
     /// Operation requires a two-step plan.
     PlanRequired,
     /// Plan expired or the resource fingerprint changed.
@@ -39,6 +41,7 @@ impl ErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ModuleDisabled => "MODULE_DISABLED",
+            Self::ModuleUnavailable => "MODULE_UNAVAILABLE",
             Self::PlanRequired => "PLAN_REQUIRED",
             Self::PlanStale => "PLAN_STALE",
             Self::ServiceNotFound => "SERVICE_NOT_FOUND",
@@ -254,6 +257,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ErrorCode::ServiceNotFound).unwrap(),
             serde_json::json!("SERVICE_NOT_FOUND")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::ModuleUnavailable).unwrap(),
+            serde_json::json!("MODULE_UNAVAILABLE")
         );
     }
 

@@ -238,6 +238,21 @@ async fn patch_module(
             format!("module {id} not found"),
         );
     };
+    if module.state == ModuleState::Unavailable {
+        if body.enabled {
+            return err(
+                StatusCode::CONFLICT,
+                ErrorCode::ModuleUnavailable,
+                module
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| format!("module {id} is unavailable")),
+            );
+        }
+        // A module whose conditions are not met stays unavailable; there is
+        // nothing to disable.
+        return Json(module.clone()).into_response();
+    }
     module.state = if body.enabled {
         ModuleState::Active
     } else {
@@ -768,5 +783,47 @@ mod tests {
         }
         let resp = send(&app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    }
+
+    #[tokio::test]
+    async fn enabling_unavailable_module_returns_module_unavailable() {
+        let (app, state) = app();
+        let (session, csrf) = login(&app, &state).await;
+
+        let patch = serde_json::to_vec(&ModulePatch { enabled: true }).unwrap();
+        let mut req = Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/modules/files")
+            .header(header::CONTENT_TYPE, "application/json");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&app, req.body(Body::from(patch)).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["code"], "MODULE_UNAVAILABLE");
+        assert_eq!(
+            state.modules.read().unwrap().get("files").unwrap().state,
+            ModuleState::Unavailable
+        );
+
+        // Disabling an unavailable module leaves it unavailable.
+        let patch = serde_json::to_vec(&ModulePatch { enabled: false }).unwrap();
+        let mut req = Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/modules/files")
+            .header(header::CONTENT_TYPE, "application/json");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&app, req.body(Body::from(patch)).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            state.modules.read().unwrap().get("files").unwrap().state,
+            ModuleState::Unavailable
+        );
     }
 }
