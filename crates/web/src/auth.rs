@@ -50,7 +50,7 @@ pub fn peer_uid(stream: &tokio::net::UnixStream) -> io::Result<u32> {
 /// Pure UID mapping check: allow when any account carries this `linux_uid`.
 /// Keeping it free of libc and DB handles makes the mapping unit-testable.
 pub fn uid_allowed(uid: u32, mapped_uids: &[Option<u32>]) -> bool {
-    mapped_uids.iter().any(|mapped| *mapped == Some(uid))
+    mapped_uids.contains(&Some(uid))
 }
 
 /// Collect the `linux_uid` values of every account.

@@ -188,7 +188,7 @@ mod tests {
             DeliverResult::Downgraded
         );
         assert!(hub.downgrade_count() >= 1);
-        assert_eq!(fast_rx.try_recv().is_ok(), true);
+        assert!(fast_rx.try_recv().is_ok());
 
         // Downgrade happened and the slow queue is bounded, not growing
         // without limit. It remains readable without blocking the source.

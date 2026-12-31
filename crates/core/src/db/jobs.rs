@@ -104,6 +104,9 @@ impl Db {
 
     /// Update a job's state. `started_at` is set the first time the job enters
     /// `running`; `finished_at` is set when it reaches a terminal state.
+    // The update touches every mutable column; a params struct would just
+    // move the same eight fields around. Kept explicit for the SQL layer.
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_job(
         &self,
         id: &str,

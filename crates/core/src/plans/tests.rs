@@ -513,9 +513,8 @@ fn validation_rejects_unstable_device_names() {
         Err(PlanValidationError::UnstableTargetId("/dev/sda".into()))
     );
     assert!(
-        ResourceIdentity::new(ResourceKind::Disk, "/dev/disk/by-id/ata-TEST")
+        !ResourceIdentity::new(ResourceKind::Disk, "/dev/disk/by-id/ata-TEST")
             .is_kernel_device_name()
-            == false
     );
 }
 

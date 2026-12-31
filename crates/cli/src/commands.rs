@@ -261,7 +261,7 @@ fn render(
     table: impl FnOnce(&mut dyn Write, &Value),
 ) -> Result<ExitCode, ClientError> {
     if cli.json {
-        let _ = serde_json::to_writer_pretty(&mut *out, data)
+        serde_json::to_writer_pretty(&mut *out, data)
             .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
         let _ = writeln!(out);
     } else {

@@ -760,8 +760,8 @@ pub(crate) async fn apply_rule(
 /// Build the rsync argument list: never `--delete` unless explicitly asked,
 /// always `--protect-args` and `--` before the paths (`docs/security.md`).
 pub fn rsync_args(
-    source: &PathBuf,
-    target: &PathBuf,
+    source: &std::path::Path,
+    target: &std::path::Path,
     delete_extra: bool,
     dry_run: bool,
 ) -> Vec<String> {

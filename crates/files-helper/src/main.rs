@@ -228,7 +228,8 @@ fn rsync_copy(src: &Path, dst: &Path) -> Result<(), String> {
     let stderr = child.stderr.take().expect("stderr piped");
     use std::io::BufRead;
     let reader = std::io::BufReader::new(stderr);
-    for line in reader.lines().flatten() {
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
         if let Some(percent) = parse_progress_percent(&line) {
             emit_progress(percent);
         }
@@ -271,7 +272,7 @@ fn drop_to_uid(uid: u32) -> Result<(), String> {
 }
 
 /// Full operation: validate, privilege-drop, then copy or move.
-pub fn run(cli: &Cli) -> Result<(), String> {
+pub(crate) fn run(cli: &Cli) -> Result<(), String> {
     validate_no_traversal(&cli.src)?;
     validate_no_traversal(&cli.dst)?;
     let allowed = parse_allowed_dirs(&cli.allowed_dirs)?;
@@ -298,14 +299,13 @@ pub fn run(cli: &Cli) -> Result<(), String> {
         drop_to_uid(uid)?;
     }
 
-    match resolve_conflict(&cli.dst, &cli.conflict)? {
-        Some(bak) => std::fs::rename(&cli.dst, &bak)
-            .map_err(|e| format!("rename existing destination aside: {e}"))?,
-        None => {}
+    if let Some(bak) = resolve_conflict(&cli.dst, &cli.conflict)? {
+        std::fs::rename(&cli.dst, &bak)
+            .map_err(|e| format!("rename existing destination aside: {e}"))?
     }
 
     match cli.mode.as_str() {
-        "move" if same_device(&cli.src, &cli.dst.parent().unwrap_or(Path::new("/"))) => {
+        "move" if same_device(&cli.src, cli.dst.parent().unwrap_or(Path::new("/"))) => {
             std::fs::rename(&cli.src, &cli.dst).map_err(|e| format!("rename: {e}"))?;
             emit_progress(100.0);
         }
@@ -378,7 +378,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dst = dir.path().join("exists.txt");
         std::fs::write(&dst, b"x").unwrap();
-        assert!(matches!(resolve_conflict(&dst, "fail"), Err(_)));
+        assert!(resolve_conflict(&dst, "fail").is_err());
         assert_eq!(resolve_conflict(&dst, "overwrite").unwrap(), None);
         let bak = resolve_conflict(&dst, "rename").unwrap().unwrap();
         assert!(bak.to_string_lossy().contains(".nastra-bak"));

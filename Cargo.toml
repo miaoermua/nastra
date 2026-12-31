@@ -15,8 +15,6 @@ members = [
 version = "0.1.0-dev"
 edition = "2021"
 license = "GPL-3.0-only"
-authors = ["Nastra contributors"]
-repository = "https://github.com/miaoermua/nastra"
 
 [workspace.dependencies]
 argon2 = "0.6"

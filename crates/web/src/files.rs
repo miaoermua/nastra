@@ -256,6 +256,10 @@ async fn run_op(
 }
 
 /// Spawn the helper, stream progress, and finish the job.
+// Every argument is a distinct concern of the helper protocol (paths,
+// job plumbing, permission string); bundling them would obscure the call
+// sites more than the long signature does.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_helper(
     state: &AppState,
     helper: PathBuf,
@@ -328,12 +332,11 @@ pub(crate) async fn run_helper(
                         state.emit_event(Event::JobProgress { job });
                     }
                 }
-                Some(HelperLine::Result { status, message }) => {
-                    if status != "ok" {
-                        error_message =
-                            Some(message.unwrap_or_else(|| format!("helper reported {status}")));
-                    }
+                Some(HelperLine::Result { status, message }) if status != "ok" => {
+                    error_message =
+                        Some(message.unwrap_or_else(|| format!("helper reported {status}")));
                 }
+                Some(HelperLine::Result { .. }) => {}
                 None => {}
             }
         }

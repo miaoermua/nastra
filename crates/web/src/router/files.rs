@@ -109,7 +109,7 @@ pub struct RootEntry {
 }
 
 /// Derive a root id from a directory path when the config gives none.
-pub fn id_from_path(path: &PathBuf) -> String {
+pub fn id_from_path(path: &std::path::Path) -> String {
     let base = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -176,7 +176,7 @@ pub fn parse_root_line(line: &str) -> Option<RootEntry> {
     } else {
         id.to_string()
     };
-    let writable = !parts.iter().any(|p| *p == "ro");
+    let writable = !parts.contains(&"ro");
     Some(RootEntry {
         id: id.to_string(),
         path: path.to_string(),
@@ -558,6 +558,7 @@ pub struct DownloadQuery {
 
 /// Parsed `Range: bytes=start-end` header (`None` when the header is absent).
 /// `Err(())` marks a syntactically invalid or unsupported range.
+#[allow(clippy::result_unit_err)] // `()` sentinel: header malformed vs absent is not caller-actionable
 pub fn parse_range(header_value: &str, len: u64) -> Result<Option<(u64, u64)>, ()> {
     let Some(spec) = header_value.trim().strip_prefix("bytes=") else {
         return Err(());
@@ -1294,9 +1295,8 @@ mod tests {
 
         let missing = resolve_path_in(&roots, "data/new.txt").unwrap();
         assert!(!missing.exists);
-        assert!(missing
-            .absolute
-            .starts_with(&root_dir.canonicalize().unwrap()));
+        let root = root_dir.canonicalize().unwrap();
+        assert!(missing.absolute.starts_with(&root));
 
         let unknown = resolve_path_in(&roots, "other/file").unwrap_err();
         assert_eq!(unknown.code, ErrorCode::PathNotAllowed);

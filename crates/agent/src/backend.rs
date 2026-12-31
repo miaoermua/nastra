@@ -82,6 +82,10 @@ impl UnitOp {
 }
 
 /// Trait implemented by systemd (or a test double).
+// Auto-trait bounds are irrelevant here: every impl is an owned Arc behind
+// the shared backend handle, so the futures' Send-ness is decided by the
+// impls, not this declaration.
+#[allow(async_fn_in_trait)]
 pub trait SystemdBackend: Send + Sync {
     /// Apply one whitelisted unit operation.
     async fn apply(&self, op: UnitOp, name: &str) -> Result<(), BackendError>;
@@ -288,6 +292,9 @@ impl SystemdBackend for ZbusSystemdBackend {
 
     async fn list_units(&self) -> Result<Vec<ServiceUnit>, BackendError> {
         let message = self.call_manager("ListUnits", &()).await?;
+        // The D-Bus reply type from `ListUnits`: eight scalar columns per
+        // unit, straight from the systemd manager interface.
+        #[allow(clippy::type_complexity)]
         let rows: Vec<(
             String,
             zbus::zvariant::OwnedObjectPath,
