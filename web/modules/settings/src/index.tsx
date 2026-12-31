@@ -58,18 +58,20 @@ function isSettingsSection(value: string | undefined): value is SettingsSection 
 }
 
 /**
- * Settings module: five sections under /app/settings/<section>, each a lazy
+ * Settings module: six sections under /app/settings/<section>, each a lazy
  * page. The section lives in the URL so refresh and sharing keep the view
- * (docs/design.md "设置").
+ * (docs/design.md "设置"). `section` pins the section for a background
+ * window in the floating window manager; the active window reads the URL.
  */
-export function SettingsPage() {
+export function SettingsPage({ section: fixedSection }: { section?: string } = {}) {
   const { t } = useTranslation();
   const params = useParams<{ section?: string }>();
+  const requested = fixedSection ?? params.section;
 
-  if (!isSettingsSection(params.section)) {
+  if (!isSettingsSection(requested)) {
     return <Navigate to="/app/settings/overview" replace />;
   }
-  const section = params.section;
+  const section = requested;
   const Page = SECTION_PAGES[section];
 
   return (
