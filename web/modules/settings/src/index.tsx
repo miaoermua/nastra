@@ -8,8 +8,11 @@ export {
   DECOR_EFFECTS,
   DEFAULT_SETTINGS,
   DEFAULT_WALLPAPER,
+  PRESET_BACKGROUNDS,
+  PRESET_FALLBACK_COLOR,
   SETTINGS_STORAGE_KEY,
   WALLPAPER_FITS,
+  WALLPAPER_PRESETS,
   WALLPAPER_RESOLUTIONS,
   WIDGET_IDS,
   useResolvedTheme,
@@ -18,8 +21,10 @@ export {
   useWidgetsStore,
   type ClientSettings,
   type DecorEffectId,
+  type PresetWallpaperConfig,
   type WallpaperConfig,
   type WallpaperFit,
+  type WallpaperPresetId,
   type WallpaperSettings,
 } from "./store";
 

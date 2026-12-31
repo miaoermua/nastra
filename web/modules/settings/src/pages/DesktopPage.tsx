@@ -11,7 +11,10 @@ import { Badge, Button, Switch } from "@nastra/ui";
 import {
   DECOR_EFFECTS,
   DEFAULT_GRADIENT,
+  PRESET_BACKGROUNDS,
+  PRESET_FALLBACK_COLOR,
   WALLPAPER_FITS,
+  WALLPAPER_PRESETS,
   WALLPAPER_RESOLUTIONS,
   defaultWallpaperFor,
   useSettingsStore,
@@ -19,6 +22,7 @@ import {
   type ColorWallpaperConfig,
   type DecorWallpaperConfig,
   type ImageWallpaperConfig,
+  type PresetWallpaperConfig,
   type ThemeName,
   type VideoWallpaperConfig,
   type WallpaperConfig,
@@ -27,8 +31,8 @@ import {
 } from "../store";
 import { Loading, Section, Unavailable } from "../ui";
 
-/** The six choices in the source radio; 纯色 and 渐变 both store type "color". */
-const SOURCE_CHOICES = ["bing", "image", "video", "color", "gradient", "decor"] as const;
+/** The source radio; 纯色 and 渐变 both store type "color". */
+const SOURCE_CHOICES = ["bing", "image", "video", "preset", "color", "gradient", "decor"] as const;
 type SourceChoice = (typeof SOURCE_CHOICES)[number];
 
 const COLOR_SWATCHES = [
@@ -494,6 +498,62 @@ function ColorPanel({
   );
 }
 
+function PresetPanel({
+  config,
+  onChange,
+}: {
+  config: PresetWallpaperConfig;
+  onChange: (config: WallpaperConfig) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-2 text-xs">
+      <div className="grid grid-cols-3 gap-2">
+        {WALLPAPER_PRESETS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={config.preset === id}
+            onClick={() => onChange({ ...config, preset: id })}
+            style={{
+              backgroundImage: PRESET_BACKGROUNDS[id],
+              backgroundColor: PRESET_FALLBACK_COLOR[id],
+              backgroundSize: "cover",
+              backgroundPosition: "center",
+            }}
+            className={
+              "flex h-16 items-end justify-center rounded-lg border p-1 text-[10px] font-medium text-zinc-700 transition-shadow dark:text-zinc-100 " +
+              (config.preset === id
+                ? "border-zinc-500 ring-2 ring-primary"
+                : "border-zinc-200 dark:border-zinc-700")
+            }
+          >
+            <span className="rounded bg-white/70 px-1 py-0.5 dark:bg-black/50">
+              {t(`settings.desktop.presets.${id}`)}
+            </span>
+          </button>
+        ))}
+      </div>
+      <label className="flex items-center gap-2">
+        <Switch
+          checked={config.blur}
+          label={t("settings.desktop.blur")}
+          onChange={(blur) => onChange({ ...config, blur })}
+        />
+        <span>{t("settings.desktop.blur")}</span>
+      </label>
+      <label className="flex items-center gap-2">
+        <Switch
+          checked={config.vignette}
+          label={t("settings.desktop.vignette")}
+          onChange={(vignette) => onChange({ ...config, vignette })}
+        />
+        <span>{t("settings.desktop.vignette")}</span>
+      </label>
+    </div>
+  );
+}
+
 function DecorPanel({
   config,
   onChange,
@@ -662,6 +722,9 @@ function SlotEditor({ slot }: { slot: ThemeName }) {
             config={config}
             onChange={(next) => setWallpaper(slot, next)}
           />
+        )}
+        {config.type === "preset" && (
+          <PresetPanel config={config} onChange={(next) => setWallpaper(slot, next)} />
         )}
         {config.type === "color" && (
           <ColorPanel

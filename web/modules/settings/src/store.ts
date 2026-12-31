@@ -65,6 +65,36 @@ export interface ColorWallpaperConfig {
   value: string;
 }
 
+/** Built-in CSS wallpapers (docs/design.md v0.6 "壁纸系统"). */
+export const WALLPAPER_PRESETS = ["paper", "mist", "charcoal"] as const;
+export type WallpaperPresetId = (typeof WALLPAPER_PRESETS)[number];
+
+/** CSS background layers per preset; all are gradients, no image assets. */
+export const PRESET_BACKGROUNDS: Record<WallpaperPresetId, string> = {
+  // 暖灰纸纹: warm grey paper with faint horizontal/vertical fibres.
+  paper:
+    "repeating-linear-gradient(0deg, rgba(120,113,108,0.05) 0 1px, transparent 1px 5px), repeating-linear-gradient(90deg, rgba(120,113,108,0.06) 0 1px, transparent 1px 7px), radial-gradient(circle at 30% 20%, #f5f5f4 0%, #e7e5e4 55%, #d6d3d1 100%)",
+  // 浅雾渐变: soft pale mist gradient.
+  mist: "linear-gradient(160deg, #e2e8f0 0%, #f1f5f9 42%, #cbd5e1 100%)",
+  // 深炭极简: deep charcoal with a faint top glow.
+  charcoal: "radial-gradient(circle at 50% 0%, #27272a 0%, #09090b 70%)",
+};
+
+export const PRESET_FALLBACK_COLOR: Record<WallpaperPresetId, string> = {
+  paper: "#e7e5e4",
+  mist: "#e2e8f0",
+  charcoal: "#09090b",
+};
+
+export interface PresetWallpaperConfig {
+  type: "preset";
+  preset: WallpaperPresetId;
+  /** Blur the backdrop layer. */
+  blur: boolean;
+  /** Dark vignette overlay. */
+  vignette: boolean;
+}
+
 export interface DecorWallpaperConfig {
   type: "decor";
   effect: DecorEffectId;
@@ -84,6 +114,7 @@ export type WallpaperConfig =
   | ImageWallpaperConfig
   | VideoWallpaperConfig
   | ColorWallpaperConfig
+  | PresetWallpaperConfig
   | DecorWallpaperConfig;
 
 /** Per-theme wallpaper slots; the shell picks one from `prefers-color-scheme`. */
@@ -124,6 +155,8 @@ export function defaultWallpaperFor(source: WallpaperConfig["type"]): WallpaperC
       return { type: "video", url: "", fit: "cover", poster: null };
     case "color":
       return { type: "color", value: "#1e293b" };
+    case "preset":
+      return { type: "preset", preset: "paper", blur: false, vignette: false };
     case "decor":
       return defaultDecorConfig();
   }
