@@ -498,6 +498,15 @@ export function ResourceMonitor({ jobs = PLACEHOLDER_JOBS }: { jobs?: Job[] }) {
   // Drop samples when the panel unmounts so the next open starts a fresh line.
   useEffect(() => reset, [reset]);
 
+  // Esc closes the drawer, same as clicking the backdrop (docs/design.md).
+  useEffect(() => {
+    function onKey(event: KeyboardEvent): void {
+      if (event.key === "Escape") setResourceMonitorOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setResourceMonitorOpen]);
+
   const tabs: Array<{ id: "resources" | "tasks"; label: string }> = [
     { id: "resources", label: t("resourcemonitor.tabs.resources") },
     { id: "tasks", label: t("resourcemonitor.tabs.tasks") },
