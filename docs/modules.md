@@ -125,6 +125,15 @@ crate 名允许和 id 不同（例如 crate 叫 `nastra-file-browser`、id 是 `
 - 官方模块：React 页面，按需加载；后端没有该模块时不加载。
 - 第三方模块：沙箱 iframe，通过 `postMessage` 与外壳通信。
 
+## 共享
+
+官方模块，`id = "shares"`，设置页里的一节：SMB 与 NFS 两个协议开关。
+
+- **只切换单元**：启用/禁用协议就是 enable/start 或 stop/disable 发行版对应的服务单元（单元名登记在 `platform/` 的共享描述里，是唯一知道单元名的地方）。Nastra 不装包、不改 `smb.conf` 与 `/etc/exports`，共享目录本身由用户配置。
+- **未安装后端 = `unmanaged`（未处理）**：能力探针 `sharing.samba` / `sharing.nfs` 报不可用时，界面显示「未处理」徽标和发行版包提示，用户自行安装；这不是错误，状态接口照常返回 200。
+- **危险操作走两步**：切换协议必须 plan → apply（见 [API 约定](api.md)的「共享」），指纹取自实时单元状态。
+- 状态以系统为准：从 systemd 单元的 active 态推导，不落库。
+
 ## 模块状态
 
 | 状态 | 含义 |

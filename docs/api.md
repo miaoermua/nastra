@@ -246,13 +246,37 @@ v0.1 没有这类操作。流程：
 |---|---|---|
 | GET | `/api/v1/storage/disks` | `{ "disks": [{ "id", "path", "model", "serial"?, "size_bytes", "transport"?, "smart": { "health": "passed" \| "failed" \| "unknown", "temperature_c"?, "power_on_hours"? } }] }` |
 | GET | `/api/v1/storage/arrays` | `{ "arrays": [{ "id", "name", "kind", "level"?, "state", "members", "size_bytes" }] }`，`kind` 为 `mdadm`／`zfs`／`btrfs` |
-| GET | `/api/v1/storage/filesystems` | `{ "filesystems": [{ "device", "mountpoint", "fstype", "size_bytes", "used_bytes", "mounted" }] }` |
+| GET | `/api/v1/storage/filesystems` | `{ "filesystems": [{ "device", "mountpoint", "fstype", "size_bytes", "used_bytes", "mounted" }] }`；合并 `findmnt`（已挂载，含用量）与 `lsblk`（识别出文件系统但未挂载的分区/LVM/整盘，`mounted: false`、`used_bytes: 0`），伪文件系统（proc/tmpfs/overlay/squashfs 等）按 fstype 黑名单过滤 |
 | GET | `/api/v1/network/interfaces` | `{ "interfaces": [{ "name", "state", "mac"?, "addresses": ["192.168.1.10/24"], "vlans": [{ "id", "name" }] }] }` |
 | GET | `/api/v1/network/firewall` | `{ "backend", "rules": [{ "name", "port"?, "protocol"?, "allowed" }] }` |
 | GET | `/api/v1/network/certificates` | `{ "certificates": [{ "domain", "issuer", "expires_at", "auto_renew", "acme" }] }` |
 | GET | `/api/v1/network/proxy` | `{ "http_proxy"?, "https_proxy"?, "no_proxy": ["localhost", ".lan"] }` |
 
 没有 DDNS 端点：Nastra 不做 DDNS（见[设计规范](design.md)）。同步规则沿用上文「拷贝、移动与同步」里的 `/api/v1/modules/sync/rules`。
+
+## 共享
+
+SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debian/Ubuntu 为 `smbd.service`，Fedora/openSUSE/Arch 为 `smb.service`；NFS 为 `nfs-server.service`）。Nastra 不安装软件包，也不改写 `smb.conf` 或 `/etc/exports`。权限：`shares.read`（普通用户可读），`shares.write`（仅管理员）。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/shares` | `{ "protocols": [{ "protocol": "smb", "status": "enabled" \| "disabled" \| "unmanaged", "service"?, "packages"?, "reason"? }] }` |
+| POST | `/api/v1/shares/{protocol}/plan` | `{ "enabled": true \| false }` → `{ "plan_id", "expires_at", "steps": [{ "description", "operation" }], "impact" }` |
+| POST | `/api/v1/shares/{protocol}/apply` | `{ "plan_id" }` → `{ "ok": true, "job_id", "protocol": { …同 GET 中单条… } }` |
+
+状态词汇：
+
+- `enabled`：后端已安装且 systemd 单元处于 `active`，`service` 为解析出的单元名。
+- `disabled`：后端已安装但单元未激活。
+- `unmanaged`：**已记录的状态，不是错误**——能力探针（`sharing.samba` / `sharing.nfs`）报不可用，即后端未安装（Nastra 不会代装），或找不到候选单元。GET 始终返回 200，附发行版包提示（`packages`，如 `samba`）和英文 `reason`；未安装时没有 `service` 字段。
+
+切换必须走计划 → 确认两步（见「危险操作」，TTL 10 分钟）：
+
+- 请求计划时若协议处于 `unmanaged`，返回 `409` + `UNSUPPORTED`，message 写明缺少的包（如 `samba is not installed; install one of: samba`）——这是有意的拒绝，不是 500。
+- 请求计划时若协议已处于目标状态（对已启用请求启用、对已禁用请求禁用），返回 `409` + `INVALID_REQUEST`，确认对话框始终描述一次真实的变更。
+- 计划指纹取自实时协议状态（`{protocol}:{status}`），计划与 apply 之间状态被其他途径改动则返回 `PLAN_STALE`。
+- apply 前 `GET /api/v1/shares` 重算指纹；用错协议的 plan 返回 `400 INVALID_REQUEST`；未知或已消费的 plan 返回 `404 INVALID_REQUEST`。
+- enable 执行 `enable <unit>` 然后 `start <unit>`，disable 执行 `stop` 然后 `disable`；结果记入 Job（`shares.enable` / `shares.disable`），成功后广播 `unit.changed`。systemd 后端失败的错误映射与服务端点相同（`Failed` → 502、`Unsupported` → 503、单元不存在 → 404）。
 
 ## 错误
 
