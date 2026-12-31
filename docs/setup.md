@@ -28,9 +28,11 @@ curl -fsSL https://<发布地址>/install.sh | sh
 
 ```text
 /usr/bin/nastra                     CLI
-/usr/lib/nastra/web                 nastra-web
-/usr/lib/nastra/agent               nastra-agent
+/usr/bin/nastra-web                 主服务
+/usr/bin/nastra-agent               特权代理
+/usr/bin/nastra-files               文件辅助进程
 /usr/share/nastra/modules/<id>/     模块清单与静态文件（由各模块软件包提供）
+/usr/share/nastra/web/              Web 桌面静态文件
 /etc/nastra/                        配置，见[配置布局](config.md)
 /var/lib/nastra/                    数据目录
 /run/nastra/                        运行时目录
@@ -40,10 +42,10 @@ curl -fsSL https://<发布地址>/install.sh | sh
 
 | 单元 | 用户 | 说明 |
 |---|---|---|
-| `nastra-web.service` | `nastra` | 主服务，随系统启动 |
-| `nastra-agent.socket` | root | 只监听 `/run/nastra/agent.sock`，按需激活 |
+| `nastra-web.service` | root（v0.1） | 主服务，随系统启动；`nastra-files` 要落到目标 UID 操作文件，独立账号在文件模块拿到专用辅助协议后切回 |
+| `nastra-agent.service` | root | 特权操作，只听本机 socket，按 UID 白名单放行 |
 
-agent 只在收到请求时被拉起，不常驻。长任务用 `systemd-run` 启动瞬时 unit，重启 Nastra 不会中断它们。
+长任务用 `systemd-run` 启动瞬时 unit，重启 Nastra 不会中断它们。
 
 ## 首次启动
 
