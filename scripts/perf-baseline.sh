@@ -26,6 +26,13 @@ rss_kib() {
   awk '/^VmRSS:/ {print $2}' "/proc/$1/status"
 }
 
+cpu_ticks() {
+  # utime+stime of a pid in clock ticks (Linux only). Assumes the process
+  # name (field 2) contains no spaces, true for the nastra binaries.
+  [ -r "/proc/$1/stat" ] || return 1
+  awk '{print $14+$15}' "/proc/$1/stat"
+}
+
 TMPDIR="$(mktemp -d)"
 trap 'kill ${WEB_PID:-0} ${AGENT_PID:-0} 2>/dev/null || true; rm -rf "$TMPDIR"' EXIT
 
@@ -79,8 +86,11 @@ RESULTS+=("nastra-web idle RSS: ${WEB_RSS} KiB")
 bootstrap_admin || echo "admin bootstrap failed; log query may be unauthenticated" >&2
 
 # 2. Log throughput through the query endpoint (journalctl path when
-#    available; the buffered path otherwise).
+#    available; the buffered path otherwise). Also samples the web process's
+#    CPU time consumed by the query (docs/roadmap.md: RSS + CPU + throughput).
 if have journalctl && [ -d /run/systemd/journal -o -d /var/log/journal ]; then
+  TCK=$(getconf CLK_TCK 2>/dev/null || echo 100)
+  CPU_BEFORE=$(cpu_ticks "$WEB_PID" || echo 0)
   START=$(date +%s%N)
   # The endpoint returns a single-line JSON array, so `wc -l` would always
   # count 1; parse and count the entries instead. It also requires a session.
@@ -92,8 +102,10 @@ if have journalctl && [ -d /run/systemd/journal -o -d /var/log/journal ]; then
       | grep -o '"timestamp"' | wc -l | tr -d ' ')
   fi
   END=$(date +%s%N)
+  CPU_AFTER=$(cpu_ticks "$WEB_PID" || echo 0)
   MS=$(( (END - START) / 1000000 ))
-  RESULTS+=("log query: ${LINES} entries in ${MS} ms")
+  CPU_MS=$(( (CPU_AFTER - CPU_BEFORE) * 1000 / TCK ))
+  RESULTS+=("log query: ${LINES} entries in ${MS} ms (${CPU_MS} ms web CPU)")
 else
   RESULTS+=("log throughput: skipped (no journald on this host)")
 fi
