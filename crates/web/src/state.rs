@@ -217,7 +217,7 @@ impl AppState {
             hostname: std::env::var("HOSTNAME").unwrap_or_else(|_| "localhost".into()),
             distro: distro_name(),
             kernel: kernel_release(),
-            uptime_seconds: 0,
+            uptime_seconds: uptime_seconds(),
         }
     }
 
@@ -382,6 +382,25 @@ fn distro_name() -> String {
     #[cfg(not(target_os = "linux"))]
     {
         format!("{} (development host)", std::env::consts::OS)
+    }
+}
+
+fn uptime_seconds() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/uptime")
+            .ok()
+            .and_then(|s| {
+                s.split_whitespace()
+                    .next()
+                    .and_then(|v| v.split('.').next())
+                    .and_then(|v| v.parse::<u64>().ok())
+            })
+            .unwrap_or(0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
     }
 }
 
