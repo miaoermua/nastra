@@ -147,3 +147,19 @@ crate 名允许和 id 不同（例如 crate 叫 `nastra-file-browser`、id 是 `
 | 虚拟机 | libvirt 或 Incus 轻量管理 | PVE | v0.5 |
 
 模块接口在至少三个真实模块（其中一个为独立进程）使用之前不承诺稳定。
+
+## 文件拷贝与移动
+
+文件模块 v0.1 只做浏览、下载、普通上传。拷贝与移动的规则单独定下，实现在存储模块阶段跟进：
+
+- **拷贝用 rsync**，跨目录、跨盘都走它；**同盘移动用 rename(2)**，不经过拷贝。上传、下载、浏览仍由文件模块自己处理。
+- **执行位置**：不由 `nastra-web` 直接 fork 子进程，由文件模块的 `nastra-files` 辅助进程以目标 UID 运行，与现有文件访问边界一致（见[安全模型](security.md)）。受允许目录约束：源和目标都必须落在 allowed-dirs 条目内，路径参数以 `--` 分隔和 `-s` 防护，不默认带 `--delete`。
+- **长任务**：拷贝包装成 Job，进度事件走 `job.progress`，百分比从 `rsync --info=progress2` 的输出解析，见[任务与事件模型](tasks.md)。
+- **能力**：未装 rsync 时能力探针 `storage.rsync` 报不可用，提示用户自行安装，Nastra 不代装。注册表条目：
+
+```toml
+[capabilities."storage.rsync"]
+probe = { type = "command", name = "rsync" }
+packages.debian = ["rsync"]
+packages.fedora = ["rsync"]
+```
