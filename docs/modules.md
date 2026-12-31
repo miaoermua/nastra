@@ -134,6 +134,17 @@ crate 名允许和 id 不同（例如 crate 叫 `nastra-file-browser`、id 是 `
 - **危险操作走两步**：切换协议必须 plan → apply（见 [API 约定](api.md)的「共享」），指纹取自实时单元状态。
 - 状态以系统为准：从 systemd 单元的 active 态推导，不落库。
 
+## 挂载与卸载
+
+官方模块，设置页存储一节的一部分：把块设备临时挂到 `/mnt/<name>`，或把已挂载的文件系统卸下来。
+
+- **只调用现成命令**：挂载与卸载必然走 util-linux 的 `mount`/`umount`，结果用 `findmnt --json` 校验（实现在 `platform/mounts.rs`，命令通过注入的 `CommandRunner` 运行，便于单测）。Nastra 不自己调用 `mount(2)`。
+- **不持久化（已记录的决定）**：不写 `/etc/fstab`，挂载是临时的，卸载或重启后消失；要开机自动挂载由用户自己配置 fstab。
+- **挂载点策略**：默认 `/mnt/<label>`（标签清洗后为空则用 UUID，再退到设备名），也允许用户在 `/mnt/` 下指定单层名字；目录必须不存在或为空，否则拒绝。
+- **未处理 = `unmanaged`**：能力探针 `storage.mount` 报不可用（缺 util-linux），或进程不是 root 且没有 `CAP_SYS_ADMIN` 时，界面显示「未处理」并给出原因（缺命令时附发行版包提示）；这不是错误，状态接口照常返回 200。
+- **危险操作走两步**：挂载/卸载必须 plan → apply（见 [API 约定](api.md)的「挂载与卸载」），指纹取自 payload 与实时挂载状态。
+- 状态以系统为准：从 `lsblk` 与 `findmnt` 读取，不落库。
+
 ## 模块状态
 
 | 状态 | 含义 |

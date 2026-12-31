@@ -278,6 +278,41 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 - apply 前 `GET /api/v1/shares` 重算指纹；用错协议的 plan 返回 `400 INVALID_REQUEST`；未知或已消费的 plan 返回 `404 INVALID_REQUEST`。
 - enable 执行 `enable <unit>` 然后 `start <unit>`，disable 执行 `stop` 然后 `disable`；结果记入 Job（`shares.enable` / `shares.disable`），成功后广播 `unit.changed`。systemd 后端失败的错误映射与服务端点相同（`Failed` → 502、`Unsupported` → 503、单元不存在 → 404）。
 
+## 挂载与卸载
+
+块设备的挂载与卸载。挂载必然经过 util-linux 的 `mount`/`umount` 命令，结果用 `findmnt --json` 校验；Nastra 不自己调用 `mount(2)`，也**不写 `/etc/fstab`**。权限：`storage.disks.read`（普通用户可读），`storage.disks.write`（仅管理员）。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/storage/mount` | `{ "status": "ready" \| "unmanaged", "privileged": true \| false, "reason"?, "packages"? }` |
+| POST | `/api/v1/storage/mount/plan` | `{ "device": "/dev/sdb1", "mountpoint"?, "options"? }` → `{ "plan_id", "expires_at", "action": "storage.mount", "device", "mountpoint", "fstype", "options", "steps", "impact", "fingerprint" }` |
+| POST | `/api/v1/storage/mount/apply` | `{ "plan_id", "device", "mountpoint"?, "options"? }` → `{ "ok": true, "job_id", "device", "mountpoint", "fstype", "mounted": true }` |
+| POST | `/api/v1/storage/unmount/plan` | `{ "mountpoint": "/mnt/data" }` → `{ "plan_id", "expires_at", "action": "storage.unmount", "device", "mountpoint", "fstype", "steps", "impact", "fingerprint" }` |
+| POST | `/api/v1/storage/unmount/apply` | `{ "plan_id", "mountpoint" }` → `{ "ok": true, "job_id", "device", "mountpoint", "fstype", "mounted": false }` |
+
+状态词汇（与「共享」一致）：
+
+- `ready`：能力探针 `storage.mount` 可用，且 `nastra-web` 进程是 root 并持有 `CAP_SYS_ADMIN`（`/proc/self/status` 的 `Uid:` 有效 uid 为 0、`CapEff:` 第 21 位为 1）。
+- `unmanaged`：**已记录的状态，不是错误**。命令缺失时 `reason` 写明 `mount command is not available` 并附发行版包提示（`packages`，如 `util-linux`）；权限不足时 `reason` 写明 `insufficient privileges: nastra-web is not running as root`，没有 `packages`。GET 始终返回 200；plan/apply 返回 `409` + `UNSUPPORTED`，message 为 reason，有包提示时追加 `; install one of: …`。
+
+挂载策略：
+
+- 挂载点固定为 `/mnt/<name>`：单层路径，字符集 `[A-Za-z0-9._-]`，不接受 `.`/`..`，不接受结尾斜杠，长度不超过 64 字符；`/mnt` 之外的根和嵌套路径一律拒绝。
+- 不指定 `mountpoint` 时按设备推导：`/mnt/<label>`，标签清洗后为空（例如中文标签）则用 `/mnt/<uuid>`，两者都没有则用设备名（如 `/mnt/sdb1`）。清洗规则：非 `[A-Za-z0-9._-]` 字符替换为 `-`，折叠连续 `-`，去掉首尾的 `-` 与 `.`。
+- 设备必须是 `/dev/` 下的路径（允许 `/dev/sdb1`、`/dev/mapper/vg-lv`、`/dev/disk/by-uuid/…`），不含 `..`，不以 `/` 结尾。
+- 挂载选项只接受白名单：`ro rw noatime nodiratime noexec nosuid nodev sync async relatime lazytime`。空列表按 `["rw"]`；既没给 `ro` 也没给 `rw` 时追加 `rw`；`ro` 与 `rw` 同时出现返回 `400`。
+- 挂载点目录必须不存在或为空目录：非空目录或不是目录返回 `409 INVALID_REQUEST`（挂载会遮住原有文件）。目录不存在时 apply 先建目录（plan 里是 `mkdir` 步骤），命令失败或校验不通过时再删掉。
+- 设备必须识别出文件系统（`fstype` 为空返回 `409`）；设备已挂载、或挂载点已被占用，返回 `409 INVALID_REQUEST`。
+
+计划 → 确认（见「危险操作」，TTL 10 分钟）：
+
+- plan 把 `device`、`mountpoint`、`fstype`、归一化后的 `options` 与实时状态一起放进指纹（`mount:<device>:<fstype>:<mountpoint>:<options>:unmounted|mounted`、`unmount:<mountpoint>:<device>:<fstype>:mounted`），响应原样带出 `device`/`mountpoint`/`fstype`/`fingerprint`。
+- apply 重新提交同一份 payload 并重新校验（plan 只在指纹里，没有侧表）：设备、挂载点、选项或实时状态任一变化都会让指纹不同，返回 `409` + `PLAN_STALE`；未知或已消费的 plan 返回 `404 INVALID_REQUEST`；action 或 target 与 plan 不符返回 `400 INVALID_REQUEST`。
+- 挂载执行 `mount -t <fstype> -o <options> -- <device> <mountpoint>`，卸载执行 `umount -- <mountpoint>`；结果记入 Job（`storage.mount` 的目标是设备，`storage.unmount` 的目标是挂载点）。
+- 校验以 `findmnt` 为准：挂载后必须能在该挂载点查到同一设备（btrfs 子卷 `/dev/sda1[/sub]` 视为 `/dev/sda1`）。命令报成功但查不到时**主动补偿**：先 `umount`（必要时删掉新建的目录），Job 记失败并返回 `502` + `INTERNAL`（`mount verification failed`）；卸载后挂载点仍在，同样返回 `502` + `INTERNAL`（`unmount verification failed`）。
+- 错误映射：`mount`/`umount` 非零退出或超时 → `502` + `INTERNAL`（卸载的 message 提示挂载点可能正被占用），Job 记失败并带上原因；`lsblk`/`findmnt` 不可用或输出不可解析 → `503` + `UNSUPPORTED`；请求体非法 → `400` + `INVALID_REQUEST`。
+- **已记录的决定：只做临时挂载。** 不写 `/etc/fstab`，不持久化，卸载或重启后挂载消失；需要开机自动挂载时由用户自行配置 fstab。
+
 ## 错误
 
 ```json

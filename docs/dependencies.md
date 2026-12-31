@@ -17,6 +17,7 @@ Linux 上已有成熟实现的，直接用。只自己写 Nastra 独有的部分
 | 日志 | `journalctl -o json` | 自建日志存储和索引 |
 | 长任务 | `systemd-run` | 自己写守护进程管理 |
 | 磁盘信息 | `lsblk --json`、`findmnt --json`、`smartctl --json` | 自己解析 SMART |
+| 挂载与卸载 | util-linux `mount`/`umount`，`findmnt` 校验 | 自己调用 mount(2) 系统调用 |
 | 文件系统 | `btrfs`、`zfs`、`zpool` 命令 | 直接调用 ioctl |
 | 定时快照与保留策略 | snapper（Btrfs）、sanoid（ZFS） | 自己写调度和清理 |
 | 共享 | Samba、内核 NFS | 自己实现协议 |
