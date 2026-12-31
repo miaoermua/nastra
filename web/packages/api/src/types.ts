@@ -19,6 +19,7 @@ export const ERROR_CODES = [
   "INTERNAL",
   "UNSUPPORTED",
   "RATE_LIMITED",
+  "TWO_FACTOR_REQUIRED",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number] | (string & {});
@@ -58,6 +59,8 @@ export interface SystemInfo {
   distro: string;
   kernel: string;
   uptime_seconds: number;
+  /** nastra-web version, when the server reports it (additive field). */
+  nastra_version?: string;
 }
 
 /** GET /api/v1/modules — mirrors protocol `ModuleSummary`. */
@@ -149,4 +152,138 @@ export interface Plan {
   resource_fingerprint: string;
   created_at: number;
   expires_at: number;
+}
+
+/** CPU usage of one sampling tick, 0-100 per entry. */
+export interface CpuUsage {
+  total_percent: number;
+  per_core: number[];
+}
+
+/** Memory usage in bytes. `available_bytes` is what the kernel reports as
+ * reclaimable, not `total - used`. */
+export interface MemoryUsage {
+  total_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  swap_total_bytes: number;
+  swap_used_bytes: number;
+}
+
+/** One process row in the resource snapshot (ps/cgroup sample). */
+export interface ResourceProcess {
+  pid: number;
+  ppid: number;
+  name: string;
+  user: string;
+  cpu_percent: number;
+  /** Resident set size in bytes. */
+  memory_bytes: number;
+  /** Single-letter state (R, S, D, Z, ...). */
+  state: string;
+}
+
+/** GET /api/v1/system/resources — one snapshot of host resource usage. The
+ * resource monitor polls this every 2s (docs/design.md). */
+export interface SystemResources {
+  /** Unix epoch seconds. */
+  timestamp: number;
+  cpu: CpuUsage;
+  memory: MemoryUsage;
+  /** 1, 5 and 15 minute load average. */
+  load_average: [number, number, number];
+  process_count: number;
+  processes: ResourceProcess[];
+}
+
+/** Request body for POST /api/v1/auth/login. `code` is the TOTP or backup
+ * code, sent on the second attempt after `two_factor_required`. */
+export interface LoginRequest {
+  username: string;
+  password: string;
+  code?: string;
+}
+
+/** POST /api/v1/auth/login and the passkey authenticate/finish response. */
+export interface LoginResponse {
+  status: "ok" | "two_factor_required";
+}
+
+/** One registered WebAuthn credential (docs/api.md, "Passkey"). */
+export interface Passkey {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at?: number;
+}
+
+export interface PasskeyList {
+  passkeys: Passkey[];
+}
+
+/** GET /api/v1/auth/2fa */
+export interface TwoFactorStatus {
+  enabled: boolean;
+  backup_codes_left?: number;
+}
+
+/** POST /api/v1/auth/2fa without a code starts enrollment and returns these
+ * once; POST with `code` confirms it. */
+export interface TwoFactorEnrollment {
+  secret: string;
+  otpauth_uri: string;
+  backup_codes: string[];
+}
+
+/** One signed-in browser session. */
+export interface Session {
+  id: string;
+  created_at: number;
+  last_seen_at?: number;
+  user_agent?: string;
+  /** True for the session making this request; it cannot revoke itself here. */
+  current: boolean;
+}
+
+export interface SessionList {
+  sessions: Session[];
+}
+
+/** One device token (CLI or other client); the secret is shown once. */
+export interface DeviceToken {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at?: number;
+}
+
+export interface DeviceTokenList {
+  tokens: DeviceToken[];
+}
+
+export interface DeviceTokenIssued {
+  token: DeviceToken;
+  /** Shown once on creation; never returned by GET again. */
+  secret: string;
+}
+
+export type NotificationLevel = "info" | "warning" | "error";
+
+/** GET /api/v1/notifications — one station notification. */
+export interface NotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  /** Unix epoch seconds. */
+  created_at: number;
+  read: boolean;
+  level?: NotificationLevel;
+  /** In-app link to open when the notification is activated. */
+  link?: string;
+}
+
+export interface NotificationList {
+  items: NotificationItem[];
+  unread_count: number;
+  next_cursor?: string;
 }
