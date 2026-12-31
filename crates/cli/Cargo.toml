@@ -9,7 +9,9 @@ name = "nastra"
 path = "src/main.rs"
 
 [dependencies]
+nastra-core = { path = "../core" }
 clap.workspace = true
 serde_json.workspace = true
 rpassword.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
 thiserror.workspace = true

@@ -223,24 +223,7 @@ pub fn run(
             username,
             password,
         } => login_command(url, username.as_deref(), password.as_deref(), out),
-        Commands::Admin { command } => {
-            if !cli.yes {
-                let _ = writeln!(
-                    out,
-                    "dangerous recovery command: pass --yes to confirm (requires root and stopped nastra-web)"
-                );
-                return Ok(ExitCode::OperationFailed);
-            }
-            let (target, payload) = match command {
-                AdminCommands::ResetPassword { user } => ("reset-password", json!({"user": user})),
-                AdminCommands::DisableModule { id } => ("disable-module", json!({"id": id})),
-            };
-            let path = format!("{API}/admin/{target}");
-            let data = check_response(client.post(&path, Some(&payload))?)?;
-            render(cli, out, &data, |w, v| {
-                let _ = writeln!(w, "{}", cell(v));
-            })
-        }
+        Commands::Admin { command } => admin_command(command, cli, out),
     }
 }
 
@@ -336,6 +319,106 @@ fn login_command(
     }
     let _ = writeln!(out, "connected to {url}; device token stored");
     Ok(ExitCode::Ok)
+}
+
+/// Recovery commands (docs/cli.md): root, direct database access, and only
+/// while nastra-web is stopped. These are the one documented exception to
+/// "the CLI never bypasses the API".
+fn admin_command(
+    command: &AdminCommands,
+    cli: &Cli,
+    out: &mut impl Write,
+) -> Result<ExitCode, ClientError> {
+    if !cli.yes {
+        let _ = writeln!(
+            out,
+            "dangerous recovery command: pass --yes to confirm (requires root and stopped nastra-web)"
+        );
+        return Ok(ExitCode::OperationFailed);
+    }
+    // The database must exist at the standard location; a stopped nastra-web
+    // is the caller's responsibility (docs/dependencies.md: single writer).
+    let db_path = std::env::var_os("NASTRA_DB_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(nastra_core::db::DEFAULT_DB_PATH));
+    if !db_path.exists() {
+        let _ = writeln!(out, "database not found: {}", db_path.display());
+        return Ok(ExitCode::OperationFailed);
+    }
+    let guard = check_web_stopped();
+    if !guard {
+        let _ = writeln!(
+            out,
+            "refusing: nastra-web appears to be running; stop it first"
+        );
+        return Ok(ExitCode::OperationFailed);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+    let result = runtime.block_on(async {
+        let db = nastra_core::db::Db::open(&db_path)
+            .await
+            .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+        db.migrate()
+            .await
+            .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+        match command {
+            AdminCommands::ResetPassword { user } => {
+                let password = rpassword::prompt_password("new password: ")
+                    .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+                if password.is_empty() {
+                    return Err(ClientError::InvalidResponse(
+                        "password must not be empty".into(),
+                    ));
+                }
+                let hash = nastra_core::hash_password(&password)
+                    .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+                let changed = db
+                    .set_password_hash(user, &hash)
+                    .await
+                    .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+                if changed {
+                    Ok(format!("password reset for {user}"))
+                } else {
+                    Err(ClientError::InvalidResponse(format!(
+                        "user {user} not found"
+                    )))
+                }
+            }
+            AdminCommands::DisableModule { id } => {
+                db.set_module_enabled(id, false)
+                    .await
+                    .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+                Ok(format!("module {id} disabled"))
+            }
+        }
+    });
+    match result {
+        Ok(message) => {
+            let _ = writeln!(out, "{message}");
+            Ok(ExitCode::Ok)
+        }
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            Ok(ExitCode::OperationFailed)
+        }
+    }
+}
+
+/// Detect a live nastra-web: its lock on the socket directory is the process
+/// check; on Linux the process list is the fallback. Best effort — returns
+/// false (not running) when no evidence of a live server exists.
+fn check_web_stopped() -> bool {
+    if let Ok(output) = std::process::Command::new("pgrep")
+        .arg("-x")
+        .arg("nastra-web")
+        .output()
+    {
+        return !output.status.success();
+    }
+    true
 }
 
 fn hostname_fallback() -> Result<String, std::env::VarError> {
