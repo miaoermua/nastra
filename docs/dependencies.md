@@ -36,7 +36,9 @@ Linux 上已有成熟实现的，直接用。只自己写 Nastra 独有的部分
 
 ## 主要 crate
 
-axum、tokio、tower-http、turso、zbus、serde、utoipa、clap、tracing、thiserror、argon2、rustls、rust-embed、bollard（v0.4）。
+v0.1 实际使用：axum、tokio、tower、tower-http、turso（锁 0.8.4）、zbus、serde、serde_json、clap、tracing、thiserror、argon2、sha2、uuid、toml、sysinfo、rpassword、cargo-zigbuild（交叉构建）。
+
+utoipa（OpenAPI 生成）、rustls、rust-embed、bollard 随对应能力引入，见上面各节。
 
 密码哈希、TLS、会话令牌的随机数一律使用现成库，不自己实现。
 
