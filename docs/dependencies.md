@@ -1,0 +1,68 @@
+# 依赖策略
+
+Linux 上已有成熟实现的，直接用。只自己写 Nastra 独有的部分。
+
+## 选择顺序
+
+1. **系统自带的接口**：systemd D-Bus、journald、内核接口。
+2. **发行版仓库里的成熟工具**，且有机器可读的输出（JSON 或固定格式）。
+3. **维护活跃的 Rust crate 或 npm 包。**
+4. **自己写。** 前三项都不合适时才考虑，并在 PR 中说明原因。
+
+## 用现成的
+
+| 能力 | 使用 | 不做 |
+|---|---|---|
+| 服务管理 | systemd D-Bus（zbus） | 解析 `systemctl` 的文本输出 |
+| 日志 | `journalctl -o json` | 自建日志存储和索引 |
+| 长任务 | `systemd-run` | 自己写守护进程管理 |
+| 磁盘信息 | `lsblk --json`、`findmnt --json`、`smartctl --json` | 自己解析 SMART |
+| 文件系统 | `btrfs`、`zfs`、`zpool` 命令 | 直接调用 ioctl |
+| 定时快照与保留策略 | snapper（Btrfs）、sanoid（ZFS） | 自己写调度和清理 |
+| 共享 | Samba、内核 NFS | 自己实现协议 |
+| 系统更新 | apt；其他发行版由社区适配 | 自己解析软件源 |
+| 备份 | restic | 自定义备份格式 |
+| 容器 | Docker API（bollard）、`docker compose` | 自己解析 Compose |
+| 虚拟机 | libvirt 或 Incus | 直接管理 QEMU |
+| 证书 | 反向代理或 Tailscale；内置只支持导入证书和自签 | 自己实现 ACME |
+| 远程访问 | Tailscale、WireGuard | 自建中继 |
+
+## 自己写
+
+- 桌面外壳与窗口体验
+- 模块与 Provider 机制
+- `nastra-web` 与 `nastra-agent` 的权限边界
+- 统一的 API 和 CLI
+
+## 主要 crate
+
+axum、tokio、tower-http、turso、zbus、serde、utoipa、clap、tracing、thiserror、argon2、rustls、rust-embed、bollard（v0.4）。
+
+密码哈希、TLS、会话令牌的随机数一律使用现成库，不自己实现。
+
+## 系统依赖怎么装
+
+deb 包只硬依赖 systemd，其余为推荐或建议安装：
+
+| 级别 | 包 |
+|---|---|
+| Depends | systemd |
+| Recommends | smartmontools |
+| Suggests | btrfs-progs、zfsutils-linux、samba、nfs-kernel-server、snapper、sanoid、restic、docker |
+
+缺少依赖时，对应模块显示为 `unavailable`，并告诉用户缺哪个包。Nastra 不会自动安装。
+
+## 数据库：Turso
+
+使用 [Turso Database](https://github.com/tursodatabase/turso)：纯 Rust、兼容 SQLite 文件格式，免去 C 工具链。它还没到 1.0（2026-12-31 稳定版为 0.8.4，另有 0.9.0 预发布版），官方建议保留独立备份。因此：
+
+1. 锁定精确版本，只用稳定版，升级单独提 PR。
+2. 不使用实验性功能和 Turso 专有语法，保证随时能换回 SQLite。
+3. SQL 只写在数据访问层，其他代码不直接接触数据库。
+4. 同一时间只有一个进程打开数据库：平时是 `nastra-web`，停止后才能用 `nastra admin`。运行时不要用 `sqlite3` 命令打开它，Turso 不支持两者同时访问。
+5. 每次迁移前和每天各备份一次，并验证备份能打开。
+6. 库里只存 Nastra 自己的配置和任务记录。数据库损坏不影响系统和用户文件。
+
+## 待定
+
+- **登录用系统账号（PAM）还是独立账号。** PAM 不用自己管理密码，但会让系统密码出现在网络登录入口。v0.1 动手前决定。

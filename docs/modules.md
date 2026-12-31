@@ -1,0 +1,117 @@
+# 模块与 Provider
+
+## 核心规则
+
+**核心不包含任何 NAS 功能。** 卸掉所有模块后，Nastra 仍能启动、登录、打开空桌面和设置。
+
+- 核心只负责：登录、权限、任务、事件、模块管理、桌面外壳。
+- “服务”“日志”“文件”也是普通模块，用的接口和第三方模块相同，没有特权。
+- 模块之间不直接依赖。需要协作时通过核心的事件或能力查询，对方不存在时必须能正常降级。
+- 核心代码中不出现具体模块的名字。CI 检查 crate 依赖方向，违反则失败。
+
+## 两个概念
+
+- **模块**：用户看到的一项功能，例如“容器”。可以安装、卸载、启用、禁用。
+- **Provider**：模块背后的实现，用户选一个。例如“容器”可以选 `docker`（内置）或 `external`（指向 1Panel、DPanel）。
+
+## 一个模块由什么组成
+
+| 部分 | 内容 |
+|---|---|
+| 清单 | `manifest.toml`：ID、版本、权限、运行条件、窗口、Provider |
+| 后端 | 一个 HTTP 路由，挂载在 `/api/v1/modules/<id>/` |
+| 前端 | 一个页面，由桌面外壳放进窗口 |
+
+```toml
+id = "containers"
+version = "0.1.0"
+api_version = 1
+name = { zh = "容器", en = "Containers" }
+permissions = ["containers.read", "containers.write"]
+providers = ["docker", "external"]
+
+[[conditions]]
+path_exists = "/run/docker.sock"
+package = "docker-ce | docker.io"
+
+[window]
+width = 960
+height = 640
+```
+
+条件不满足时模块显示为 `unavailable`，并提示缺少的软件包。
+
+## 两种运行方式，一套接口
+
+模块后端就是一个 HTTP 路由，因此可以有两种挂载方式：
+
+| 方式 | 用于 | 特点 |
+|---|---|---|
+| 进程内 | 官方基础模块 | 没有进程间开销，省内存 |
+| 独立进程 | 大型模块、第三方模块 | HTTP over Unix Socket，由 systemd 按需启动；崩溃不影响核心，可用任何语言编写 |
+
+核心对两者一视同仁，模块可以从前者改成后者而不改 API。v0.1 必须包含一个独立进程的示例模块，用来证明接口可行。
+
+不做动态库插件：Rust 没有稳定 ABI。
+
+## 安装
+
+```text
+/usr/share/nastra/modules/<id>/     清单与静态文件（由软件包提供）
+/etc/nastra/modules.d/<id>.toml     启用状态与 Provider 选择
+/run/nastra/modules/<id>.sock       独立进程模块的 Socket
+```
+
+| 软件包 | 内容 |
+|---|---|
+| `nastra` | 核心，以及设置、服务、日志模块 |
+| `nastra-files`、`nastra-storage`、`nastra-containers` …… | 各功能模块，单独安装和卸载 |
+| `nastra-full` | 元包，安装全部官方模块 |
+
+## 特权操作
+
+- 官方模块的特权操作定义在各自的协议模块中，由 `nastra-agent` 执行，规则见[安全模型](security.md)。
+- 第三方模块不能扩展 `nastra-agent`。需要特权时自带 systemd 服务，由用户安装时自行决定是否信任。
+
+## 前端
+
+- 官方模块：React 页面，按需加载；后端没有该模块时不加载。
+- 第三方模块：沙箱 iframe，通过 `postMessage` 与外壳通信。
+
+## 模块状态
+
+| 状态 | 含义 |
+|---|---|
+| `unavailable` | 条件不满足，附原因 |
+| `disabled` | 用户关闭：不启动任务、不建立连接、桌面不显示 |
+| `active` | 由内置 Provider 提供 |
+| `external` | 由外部服务提供 |
+| `degraded` | 部分可用，附原因 |
+
+## 外部服务的三个接入级别
+
+1. **链接**：保存地址，在新标签页打开。默认级别。
+2. **内嵌**：在桌面窗口中显示。目标服务的响应头允许时才可用。
+3. **适配**：通过对方 API 读取状态。需要专门写适配器。
+
+每个外部服务可以分别填写内网地址和外网地址。
+
+## 官方模块
+
+| 模块 | 内置实现 | 可替换为 | 阶段 |
+|---|---|---|---|
+| 设置 | 用户、证书、模块管理、外部地址 | 属于核心 | v0.1 |
+| 服务 | systemd | 可禁用 | v0.1 |
+| 日志 | journald（系统与内核） | 外部服务 | v0.1 |
+| 文件 | 浏览、下载、普通上传 | File Browser、Nextcloud 等 | v0.1 |
+| 终端 | 映射用户的 shell，默认禁用 | 外部服务 | v0.2 |
+| 存储 | 磁盘、SMART、Btrfs/ZFS 状态 | 外部服务 | v0.2 |
+| 快照 | Btrfs、ZFS | 外部服务 | v0.2 |
+| 共享 | SMB、NFS | 外部服务 | v0.2 |
+| 系统更新 | apt | 可禁用 | v0.3 |
+| 备份 | restic | 外部服务 | v0.3 |
+| 容器 | Docker 轻量管理 | 1Panel、DPanel、Portainer | v0.4 |
+| 应用商店 | Compose 模板，Git 仓库作源 | 外部服务 | v0.4 |
+| 虚拟机 | libvirt 或 Incus 轻量管理 | PVE | v0.5 |
+
+模块接口在至少三个真实模块（其中一个为独立进程）使用之前不承诺稳定。
