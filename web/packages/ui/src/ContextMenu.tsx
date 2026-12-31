@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "./cn";
 
 export type ContextMenuItem =
@@ -38,7 +39,10 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const left = Math.min(x, window.innerWidth - MENU_WIDTH - 8);
   const top = Math.min(y, Math.max(8, window.innerHeight - items.length * 32 - 16));
 
-  return (
+  // Portalled to <body>: `fixed` coordinates are viewport-relative, and
+  // ancestors with backdrop-filter (taskbar, top bar) would otherwise become
+  // the containing block and shift the menu.
+  return createPortal(
     <div
       ref={ref}
       role="menu"
@@ -71,6 +75,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
           </button>
         ),
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
