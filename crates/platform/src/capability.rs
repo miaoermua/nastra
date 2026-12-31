@@ -361,6 +361,19 @@ arch = ["smartmontools"]
 opensuse = ["smartmontools"]
 
 [[capabilities]]
+name = "storage.mdraid"
+description = "Linux md RAID arrays (mdadm detail scan)"
+[capabilities.probe]
+type = "command"
+command = "mdadm"
+args = ["--detail", "--scan"]
+[capabilities.packages]
+debian = ["mdadm"]
+fedora = ["mdadm"]
+arch = ["mdadm"]
+opensuse = ["mdadm"]
+
+[[capabilities]]
 name = "storage.rsync"
 description = "rsync file copy tool"
 [capabilities.probe]
@@ -643,6 +656,62 @@ mod tests {
         assert!(!out.available);
         assert_eq!(out.detail, None);
         assert_eq!(out.suggested_packages, vec!["smartmontools".to_string()]);
+    }
+
+    #[test]
+    fn mdraid_capability_uses_mdadm_detail_scan_probe() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let cap = reg.get("storage.mdraid").expect("storage.mdraid missing");
+        assert_eq!(
+            cap.probe,
+            ProbeKind::Command {
+                command: "mdadm".into(),
+                args: vec!["--detail".into(), "--scan".into()],
+            }
+        );
+        for distro in ["debian", "ubuntu", "fedora", "arch", "opensuse"] {
+            assert_eq!(
+                cap.packages.for_distro(distro),
+                &["mdadm".to_string()],
+                "unexpected package hint for {distro}"
+            );
+        }
+    }
+
+    #[test]
+    fn mdraid_probe_available_when_arrays_are_listed() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let runner = MockRunner::new(&[(
+            "mdadm",
+            CommandResult::Succeeded(b"ARRAY /dev/md0 metadata=1.2 num-devices=2\n".to_vec()),
+        )]);
+        let out = reg.probe("storage.mdraid", "debian", &RunnerProbe { runner: &runner });
+        assert!(out.available);
+        assert_eq!(
+            out.detail.as_deref(),
+            Some("ARRAY /dev/md0 metadata=1.2 num-devices=2")
+        );
+    }
+
+    #[test]
+    fn mdraid_probe_unavailable_on_failure_or_timeout() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        for result in [CommandResult::Failed, CommandResult::TimedOut] {
+            let runner = MockRunner::new(&[("mdadm", result.clone())]);
+            let out = reg.probe("storage.mdraid", "arch", &RunnerProbe { runner: &runner });
+            assert!(!out.available, "{result:?} should be unavailable");
+            assert_eq!(out.detail, None);
+            assert_eq!(out.suggested_packages, vec!["mdadm".to_string()]);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn mdraid_probe_unavailable_on_non_linux() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let out = reg.probe("storage.mdraid", "debian", &HostProbe);
+        assert!(!out.available);
+        assert_eq!(out.detail, None);
     }
 
     #[test]
