@@ -17,6 +17,7 @@ Web、CLI 和独立的客户端都只使用这套 API，没有私有接口。
 | POST | `/api/v1/auth/login` | 登录 |
 | POST | `/api/v1/auth/logout` | 退出 |
 | GET | `/api/v1/system` | 主机名、发行版、内核、运行时间 |
+| GET | `/api/v1/system/resources` | 主机资源快照：CPU、内存、负载、进程列表（资源监视器每 2 秒轮询） |
 | GET | `/api/v1/modules` | 模块及状态 |
 | PATCH | `/api/v1/modules/{id}` | 启用、禁用、切换 Provider |
 | * | `/api/v1/modules/{id}/...` | 转发给对应模块；未启用时返回 `MODULE_DISABLED` |
@@ -213,6 +214,43 @@ v0.1 没有这类操作。流程：
 ```
 
 `level` 取 `info` / `warning` / `error`，`link` 可选，指向站内页面。客户端在收到 `notification.new` 后把条目插入列表顶部并更新未读数；未读计数以服务端 `unread_count` 为准。
+
+## 资源快照
+
+`GET /api/v1/system/resources` 返回采样时刻的资源快照，供资源监视器轮询：
+
+```json
+{
+  "timestamp": 1798700000,
+  "cpu": { "total_percent": 12.5, "per_core": [10.0, 15.0] },
+  "memory": { "total_bytes": 16777216000, "used_bytes": 4194304000, "available_bytes": 12000000000, "swap_total_bytes": 0, "swap_used_bytes": 0 },
+  "load_average": [0.42, 0.31, 0.25],
+  "process_count": 184,
+  "processes": [
+    { "pid": 1, "ppid": 0, "name": "systemd", "user": "root", "cpu_percent": 0.0, "memory_bytes": 12582912, "state": "S" }
+  ]
+}
+```
+
+- `processes` 是平铺列表，客户端按 `ppid` 建树；父进程不在列表里的作为根。
+- 数据来源是 `ps`（或等价的 `/proc`、cgroup 统计），是快照而不是精确的瞬间利用率。
+- 端点只读，不要求计划流程。
+
+## 设置页端点（v0.2 预留）
+
+设置各节读取的主机状态端点，v0.2 实现；v0.1 调用返回 `501` + `NOT_IMPLEMENTED`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/storage/disks` | `{ "disks": [{ "id", "path", "model", "serial"?, "size_bytes", "transport"?, "smart": { "health": "passed" \| "failed" \| "unknown", "temperature_c"?, "power_on_hours"? } }] }` |
+| GET | `/api/v1/storage/arrays` | `{ "arrays": [{ "id", "name", "kind", "level"?, "state", "members", "size_bytes" }] }`，`kind` 为 `mdadm`／`zfs`／`btrfs` |
+| GET | `/api/v1/storage/filesystems` | `{ "filesystems": [{ "device", "mountpoint", "fstype", "size_bytes", "used_bytes", "mounted" }] }` |
+| GET | `/api/v1/network/interfaces` | `{ "interfaces": [{ "name", "state", "mac"?, "addresses": ["192.168.1.10/24"], "vlans": [{ "id", "name" }] }] }` |
+| GET | `/api/v1/network/firewall` | `{ "backend", "rules": [{ "name", "port"?, "protocol"?, "allowed" }] }` |
+| GET | `/api/v1/network/certificates` | `{ "certificates": [{ "domain", "issuer", "expires_at", "auto_renew", "acme" }] }` |
+| GET | `/api/v1/network/proxy` | `{ "http_proxy"?, "https_proxy"?, "no_proxy": ["localhost", ".lan"] }` |
+
+没有 DDNS 端点：Nastra 不做 DDNS（见[设计规范](design.md)）。同步规则沿用上文「拷贝、移动与同步」里的 `/api/v1/modules/sync/rules`。
 
 ## 错误
 
