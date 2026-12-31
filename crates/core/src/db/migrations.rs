@@ -1,0 +1,89 @@
+//! Schema migrations. Each entry is applied once, in version order, and
+//! recorded in `schema_migrations`.
+
+/// One schema migration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Migration {
+    pub version: u32,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+/// Ordered migration list. Never edit an entry that has shipped; append a new
+/// one instead.
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial_schema",
+        sql: r#"
+CREATE TABLE users (
+    username TEXT PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+    linux_user TEXT,
+    linux_uid INTEGER,
+    totp_secret TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE sessions (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    csrf_token TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_sessions_username ON sessions(username);
+CREATE INDEX idx_sessions_expires ON sessions(expires_at);
+
+CREATE TABLE device_tokens (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX idx_device_tokens_username ON device_tokens(username);
+
+CREATE TABLE jobs (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    progress INTEGER,
+    result TEXT,
+    error_code TEXT,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER
+);
+
+CREATE INDEX idx_jobs_status ON jobs(status);
+CREATE INDEX idx_jobs_created ON jobs(created_at);
+
+CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#,
+    },
+    Migration {
+        version: 2,
+        name: "sync_rules",
+        sql: r#"
+CREATE TABLE sync_rules (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT 'one-way' CHECK (direction IN ('one-way')),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    last_success_at INTEGER,
+    last_result TEXT,
+    created_at INTEGER NOT NULL
+);
+"#,
+    },
+];

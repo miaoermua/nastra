@@ -2,6 +2,7 @@
 //! and accounts. No distribution or package-manager names belong in this crate.
 
 pub mod auth;
+pub mod db;
 pub mod jobs;
 pub mod manifest;
 pub mod plan;
