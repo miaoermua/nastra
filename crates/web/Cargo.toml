@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 axum.workspace = true
 base64.workspace = true
+libc.workspace = true
 nastra-core = { path = "../core" }
 nastra-protocol = { path = "../protocol" }
 serde.workspace = true
