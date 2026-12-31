@@ -12,8 +12,8 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use nastra_core::StoredPlan;
 use nastra_protocol::{
-    ApiError, ErrorCode, Event, LocalizedName, LogEntry, LogQuery, ModuleState, ModuleSummary,
-    Plan, PlanStep,
+    ApiError, ErrorCode, Event, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState,
+    ModuleSummary, Plan, PlanStep,
 };
 use serde::{Deserialize, Serialize};
 use state::{AppState, CSRF_COOKIE, SESSION_COOKIE};
@@ -385,11 +385,10 @@ async fn unit_action(
         message: format!("queued {action} via nastra-web"),
         cursor: format!("job={}", job.id),
     });
-    (
-        StatusCode::ACCEPTED,
-        Json(serde_json::json!({ "job_id": job.id })),
-    )
-        .into_response()
+    let body = serde_json::json!({ "job_id": job.id, "status": job.status });
+    // v0.1 stub: no agent worker yet, so the job completes immediately.
+    state.finish_job(&job.id, JobStatus::Succeeded, None);
+    (StatusCode::ACCEPTED, Json(body)).into_response()
 }
 
 async fn log_entries(
@@ -491,11 +490,9 @@ async fn apply_plan(
     match result {
         Ok(plan) => {
             let job = state.create_job(plan.action, plan.target);
-            (
-                StatusCode::ACCEPTED,
-                Json(serde_json::json!({ "job_id": job.id })),
-            )
-                .into_response()
+            let body = serde_json::json!({ "job_id": job.id, "status": job.status });
+            state.finish_job(&job.id, JobStatus::Succeeded, None);
+            (StatusCode::ACCEPTED, Json(body)).into_response()
         }
         Err(nastra_core::PlanError::Stale) => err(
             StatusCode::CONFLICT,
@@ -732,6 +729,7 @@ mod tests {
             .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let job_id = json["job_id"].as_str().unwrap();
+        assert_eq!(json["status"], "queued");
 
         let mut req = Request::builder().uri(format!("/api/v1/jobs/{job_id}"));
         for (k, v) in auth_headers(&session, &csrf) {
@@ -739,6 +737,11 @@ mod tests {
         }
         let resp = send(&app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let job: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(job["status"], "succeeded");
 
         let mut req = Request::builder()
             .method("POST")

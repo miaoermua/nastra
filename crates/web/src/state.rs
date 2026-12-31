@@ -246,6 +246,21 @@ impl AppState {
         self.emit_event(Event::JobProgress { job: job.clone() });
         job
     }
+
+    /// Move a job to a terminal state and emit `job.finished`.
+    pub fn finish_job(&self, id: &str, status: JobStatus, error: Option<String>) -> Option<Job> {
+        let mut jobs = self.jobs.lock().unwrap();
+        let job = jobs.get_mut(id)?;
+        job.status = status;
+        job.error = error;
+        job.finished_at = Some(now_seconds());
+        let finished = job.clone();
+        drop(jobs);
+        self.emit_event(Event::JobFinished {
+            job: finished.clone(),
+        });
+        Some(finished)
+    }
 }
 
 impl Default for AppState {
