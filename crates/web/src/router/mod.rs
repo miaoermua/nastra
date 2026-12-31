@@ -6,6 +6,7 @@
 //! state-changing calls.
 
 pub mod notifications;
+pub mod services;
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -30,7 +31,9 @@ pub const PERM_FILES_WRITE: &str = "files.write";
 
 /// All v0.2 routes, to be merged into the main router.
 pub fn routes() -> Router<AppState> {
-    Router::new().merge(notifications::routes())
+    Router::new()
+        .merge(services::routes())
+        .merge(notifications::routes())
 }
 
 /// Map a database failure onto the shared error body.
