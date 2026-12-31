@@ -5,18 +5,18 @@
 ## v0.1 打通链路
 
 - [x] 决定登录方式：独立账号，不用 PAM（见[权限与角色](access.md)）
-- [ ] Cargo workspace，`nastra-web`、`nastra-agent`、`nastra`
-- [ ] Turso 数据访问层：迁移、备份、恢复测试
-- [ ] 登录与初始化码
-- [ ] 服务：列表、详情、启停
-- [ ] 日志：查询、实时跟踪、内核日志
-- [ ] 模块接口：清单、条件检测、进程内与独立进程两种挂载
-- [ ] 一个独立进程的示例模块
-- [ ] CI 检查模块依赖方向
-- [ ] 模块开关与外部服务链接
-- [ ] Web 桌面外壳：窗口、任务栏、启动器
-- [ ] 文件：浏览、下载、普通上传（拷贝/移动用 rsync + rename 的方案已定，见[模块与 Provider](modules.md)，实现随存储阶段）
-- [ ] `platform/` 适配层：系统探测、能力注册表（探针 + 各系统包名）
+- [x] Cargo workspace，`nastra-web`、`nastra-agent`、`nastra`
+- [x] Turso 数据访问层：迁移、备份、恢复测试
+- [x] 登录与初始化码
+- [x] 服务：列表、详情、启停
+- [x] 日志：查询、实时跟踪、内核日志
+- [x] 模块接口：清单、条件检测、进程内与独立进程两种挂载（module-sdk + Unix Socket 代理）
+- [x] 一个独立进程的示例模块（nastra-module-hello）
+- [x] CI 检查模块依赖方向（scripts/check-dep-direction.py）
+- [x] 模块开关与外部服务链接（settings/external-urls）
+- [x] Web 桌面外壳：窗口、任务栏、启动器
+- [x] 文件：浏览、下载、普通上传（拷贝/移动用 rsync + rename 的方案已定，见[模块与 Provider](modules.md)，实现随存储阶段）
+- [x] `platform/` 适配层：系统探测、能力注册表（探针 + 各系统包名）
 - [ ] deb 包（amd64、arm64）与通用安装脚本
 - [ ] 官方二进制在 glibc 2.35 基线上构建，CI 检查符号版本
 - [ ] CI 覆盖正式支持系统，尽力支持系统只做构建检查

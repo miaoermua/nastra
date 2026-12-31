@@ -36,6 +36,18 @@ pub struct JournalQuery {
     pub until: Option<u64>,
 }
 
+/// Complete a bare unit name with `.service`, the way `journalctl -u` does.
+/// Raw `_SYSTEMD_UNIT=` field matching does *not* complete names, so any
+/// filter built from user input must normalize first — `?unit=nastra-web`
+/// silently matched nothing on the Debian 13 target until this existed.
+pub fn normalize_unit(unit: &str) -> String {
+    if unit.contains('.') {
+        unit.to_string()
+    } else {
+        format!("{unit}.service")
+    }
+}
+
 impl JournalQuery {
     /// Build the `journalctl` argument list. Values are passed as separate
     /// argv entries, so no shell quoting or injection is possible.
@@ -63,8 +75,10 @@ impl JournalQuery {
         }
         if let Some(unit) = &self.unit {
             // Unit names are validated before they get here; still refuse
-            // anything that is not a plain unit name.
-            args.push(format!("_SYSTEMD_UNIT={unit}"));
+            // anything that is not a plain unit name. Bare names are
+            // completed with `.service` because raw field matching does
+            // not do it for us.
+            args.push(format!("_SYSTEMD_UNIT={}", normalize_unit(unit)));
         }
         args
     }
@@ -233,6 +247,13 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn normalize_unit_completes_bare_names() {
+        assert_eq!(normalize_unit("nastra-web"), "nastra-web.service");
+        assert_eq!(normalize_unit("ssh.service"), "ssh.service");
+        assert_eq!(normalize_unit("dbus.socket"), "dbus.socket");
+    }
+
     fn kernel_flag_maps_to_dash_k() {
         let q = JournalQuery {
             kernel: true,
