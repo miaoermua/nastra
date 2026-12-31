@@ -350,7 +350,13 @@ mod tests {
         drop(db);
 
         let (db, outcome) = open_and_migrate(&path, dir.path(), now).await.unwrap();
-        assert_eq!(outcome.applied, vec![MIGRATIONS[1].version]);
+        assert_eq!(
+            outcome.applied,
+            MIGRATIONS[1..]
+                .iter()
+                .map(|m| m.version)
+                .collect::<Vec<_>>()
+        );
         let backup = outcome.backup.expect("pre-migration backup expected");
         assert!(backup.starts_with(dir.path().join("backups")));
         assert!(backup.exists());
@@ -364,8 +370,11 @@ mod tests {
         assert!(backup_db.user_by_name("admin").await.unwrap().is_some());
         drop(backup_db);
 
-        // The live database got the new migration and kept the user.
-        assert_eq!(db.schema_version().await.unwrap(), MIGRATIONS[1].version);
+        // The live database got the new migrations and kept the user.
+        assert_eq!(
+            db.schema_version().await.unwrap(),
+            MIGRATIONS.last().unwrap().version
+        );
         assert!(db.user_by_name("admin").await.unwrap().is_some());
     }
 }

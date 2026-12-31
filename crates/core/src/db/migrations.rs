@@ -86,4 +86,32 @@ CREATE TABLE sync_rules (
 );
 "#,
     },
+    Migration {
+        version: 3,
+        name: "plans",
+        sql: r#"
+CREATE TABLE plans (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN (
+        'draft', 'ready', 'expired', 'invalidated',
+        'confirmed', 'executing', 'completed', 'failed'
+    )),
+    target_kind TEXT NOT NULL CHECK (target_kind IN (
+        'disk', 'partition', 'raid_array', 'service', 'container'
+    )),
+    target_id TEXT NOT NULL,
+    resource_fingerprint TEXT NOT NULL,
+    preconditions_json TEXT NOT NULL,
+    actions_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    result_json TEXT
+);
+
+CREATE INDEX idx_plans_status ON plans(status);
+CREATE INDEX idx_plans_expires ON plans(expires_at);
+"#,
+    },
 ];
