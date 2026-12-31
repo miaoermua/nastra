@@ -6,6 +6,7 @@ pub mod db;
 pub mod jobs;
 pub mod manifest;
 pub mod plan;
+pub mod plans;
 
 pub use auth::{hash_password, verify_password, AuthError, LoginLimiter, User, UserStore};
 pub use jobs::JobQueue;
