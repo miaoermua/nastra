@@ -78,7 +78,10 @@ fn db_error(error: DbError) -> Response {
 }
 
 /// Write operations verify the CSRF header against the session token.
-pub async fn require_csrf(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
+pub async fn require_csrf(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<state::Session, Response> {
     let session = require_auth(headers, state).await?;
     let supplied = headers
         .get("x-nastra-csrf")
@@ -374,7 +377,7 @@ async fn module_services(
     if let Err(resp) = check_module_enabled(&state, &id) {
         return resp;
     }
-    let units = state.units.read().unwrap().clone();
+    let units = state.systemd.list_units(&state.units).await;
     Json(units).into_response()
 }
 
@@ -393,7 +396,8 @@ async fn service_units(State(state): State<AppState>, headers: HeaderMap) -> Res
     if let Err(resp) = check_module_enabled(&state, "services") {
         return resp;
     }
-    Json(state.units.read().unwrap().clone()).into_response()
+    let units = state.systemd.list_units(&state.units).await;
+    Json(units).into_response()
 }
 
 async fn service_unit_detail(
@@ -407,9 +411,9 @@ async fn service_unit_detail(
     if let Err(resp) = check_module_enabled(&state, "services") {
         return resp;
     }
-    match state.units.read().unwrap().iter().find(|u| u.name == name) {
-        Some(unit) => Json(unit).into_response(),
-        None => err(
+    match state.systemd.get_unit(&state.units, &name).await {
+        Ok(unit) => Json(unit).into_response(),
+        Err(_) => err(
             StatusCode::NOT_FOUND,
             ErrorCode::ServiceNotFound,
             format!("service {name} not found"),
@@ -446,14 +450,25 @@ async fn unit_action(
             format!("invalid unit action: {action}"),
         );
     }
-    let exists = state.units.read().unwrap().iter().any(|u| u.name == name);
-    if !exists {
-        return err(
-            StatusCode::NOT_FOUND,
-            ErrorCode::ServiceNotFound,
-            format!("service {name} not found"),
-        );
+    // Refuse unknown units up front so the caller gets a 404 instead of a
+    // job that can only fail.
+    match state.systemd.get_unit(&state.units, &name).await {
+        Ok(_) => {}
+        Err(_) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                ErrorCode::ServiceNotFound,
+                format!("service {name} not found"),
+            )
+        }
     }
+    let Some(op) = router::services::parse_action(&action) else {
+        return err(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            format!("invalid unit action: {action}"),
+        );
+    };
     let job = match state.create_job(&action, &name).await {
         Ok(job) => job,
         Err(e) => return db_error(e),
@@ -466,9 +481,34 @@ async fn unit_action(
         cursor: format!("job={}", job.id),
     });
     let body = serde_json::json!({ "job_id": job.id, "status": job.status });
-    // v0.1 stub: no agent worker yet, so the job completes immediately.
-    if let Err(e) = state.finish_job(&job.id, JobStatus::Succeeded, None).await {
-        return db_error(e);
+    let outcome = state.systemd.apply(&state.units, op, &name).await;
+    match outcome {
+        Ok(()) => {
+            if let Err(e) = state.finish_job(&job.id, JobStatus::Succeeded, None).await {
+                return db_error(e);
+            }
+            let changed = match state.systemd.get_unit(&state.units, &name).await {
+                Ok(refreshed) => Event::UnitChanged {
+                    name: name.clone(),
+                    active_state: refreshed.active_state,
+                    sub_state: refreshed.sub_state,
+                },
+                Err(_) => Event::UnitChanged {
+                    name: name.clone(),
+                    active_state: "active".into(),
+                    sub_state: "running".into(),
+                },
+            };
+            state.emit_event(changed);
+        }
+        Err(e) => {
+            if let Err(db) = state
+                .finish_job(&job.id, JobStatus::Failed, Some(e.to_string()))
+                .await
+            {
+                return db_error(db);
+            }
+        }
     }
     (StatusCode::ACCEPTED, Json(body)).into_response()
 }
@@ -484,7 +524,7 @@ async fn log_entries(
     if let Err(resp) = check_module_enabled(&state, "logs") {
         return resp;
     }
-    let entries = state.query_logs(&query);
+    let entries = state.query_logs(&query).await;
     // Only emit the last 5000 lines to the browser (docs/web.md).
     let start = entries.len().saturating_sub(5000);
     Json(entries[start..].to_vec()).into_response()

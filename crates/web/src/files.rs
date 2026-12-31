@@ -86,7 +86,9 @@ pub fn helper_path() -> PathBuf {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum HelperLine {
-    Progress { percent: f64 },
+    Progress {
+        percent: f64,
+    },
     Result {
         status: String,
         #[serde(default)]
@@ -126,7 +128,10 @@ pub fn validate_request(
     let source = Path::new(&req.source)
         .canonicalize()
         .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, "source path not found"))?;
-    if !canonical_allowed.iter().any(|root| source.starts_with(root)) {
+    if !canonical_allowed
+        .iter()
+        .any(|root| source.starts_with(root))
+    {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
             "source path outside allowed directories",
@@ -137,17 +142,23 @@ pub fn validate_request(
         .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "target path invalid"))?
         .canonicalize()
         .map_err(|_| ApiError::new(ErrorCode::InvalidRequest, "target directory not found"))?;
-    if !canonical_allowed.iter().any(|root| target_parent.starts_with(root)) {
+    if !canonical_allowed
+        .iter()
+        .any(|root| target_parent.starts_with(root))
+    {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
             "target path outside allowed directories",
         ));
     }
-    Ok((source, target_parent.join(
-        Path::new(&req.target)
-            .file_name()
-            .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "target path invalid"))?,
-    )))
+    Ok((
+        source,
+        target_parent.join(
+            Path::new(&req.target)
+                .file_name()
+                .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest, "target path invalid"))?,
+        ),
+    ))
 }
 
 /// Shared handler for copy and move.
@@ -221,7 +232,18 @@ async fn run_op(
         .join(",");
     let helper = helper_path();
     tokio::spawn(async move {
-        if let Err(e) = run_helper(&spawn_state, helper, &job_id, mode, &source, &target, &req.conflict, &allowed_joined).await {
+        if let Err(e) = run_helper(
+            &spawn_state,
+            helper,
+            &job_id,
+            mode,
+            &source,
+            &target,
+            &req.conflict,
+            &allowed_joined,
+        )
+        .await
+        {
             tracing::warn!(error = %e, job = %job_id, "files helper failed to spawn");
             let _ = spawn_state
                 .finish_job(&job_id, JobStatus::Failed, Some(e.to_string()))
@@ -245,18 +267,31 @@ pub(crate) async fn run_helper(
     allowed_joined: &str,
 ) -> Result<(), std::io::Error> {
     let mut child = tokio::process::Command::new(&helper)
-        .arg("--src").arg(source)
-        .arg("--dst").arg(target)
-        .arg("--mode").arg(mode)
-        .arg("--allowed-dirs").arg(allowed_joined)
-        .arg("--conflict").arg(conflict)
+        .arg("--src")
+        .arg(source)
+        .arg("--dst")
+        .arg(target)
+        .arg("--mode")
+        .arg(mode)
+        .arg("--allowed-dirs")
+        .arg(allowed_joined)
+        .arg("--conflict")
+        .arg(conflict)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()?;
 
     let _ = state
         .db
-        .update_job(job_id, JobStatus::Running, None, None, None, None, now_seconds())
+        .update_job(
+            job_id,
+            JobStatus::Running,
+            None,
+            None,
+            None,
+            None,
+            now_seconds(),
+        )
         .await;
 
     // Drain stderr concurrently so a chatty helper can never block on a
@@ -279,7 +314,15 @@ pub(crate) async fn run_helper(
                     let clamped = percent.clamp(0.0, 100.0) as u8;
                     let _ = state
                         .db
-                        .update_job(job_id, JobStatus::Running, Some(clamped), None, None, None, now_seconds())
+                        .update_job(
+                            job_id,
+                            JobStatus::Running,
+                            Some(clamped),
+                            None,
+                            None,
+                            None,
+                            now_seconds(),
+                        )
                         .await;
                     if let Some(job) = state.job(job_id).await.ok().flatten() {
                         state.emit_event(Event::JobProgress { job });
@@ -287,7 +330,8 @@ pub(crate) async fn run_helper(
                 }
                 Some(HelperLine::Result { status, message }) => {
                     if status != "ok" {
-                        error_message = Some(message.unwrap_or_else(|| format!("helper reported {status}")));
+                        error_message =
+                            Some(message.unwrap_or_else(|| format!("helper reported {status}")));
                     }
                 }
                 None => {}
@@ -306,7 +350,9 @@ pub(crate) async fn run_helper(
         let _ = state.finish_job(job_id, JobStatus::Succeeded, None).await;
     } else {
         let message = error_message.unwrap_or_else(|| format!("helper exited with {status}"));
-        let _ = state.finish_job(job_id, JobStatus::Failed, Some(message)).await;
+        let _ = state
+            .finish_job(job_id, JobStatus::Failed, Some(message))
+            .await;
     }
     Ok(())
 }
@@ -343,7 +389,10 @@ mod tests {
     #[test]
     fn parses_env_allowed_dirs() {
         let dirs = parse_allowed_dirs_env("/srv/data, /srv/media ,");
-        assert_eq!(dirs, vec![PathBuf::from("/srv/data"), PathBuf::from("/srv/media")]);
+        assert_eq!(
+            dirs,
+            vec![PathBuf::from("/srv/data"), PathBuf::from("/srv/media")]
+        );
         assert!(parse_allowed_dirs_env("").is_empty());
     }
 

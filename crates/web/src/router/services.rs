@@ -16,8 +16,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use nastra_agent::backend::{is_valid_unit_name, BackendError, UnitOp};
-#[cfg(target_os = "linux")]
-use nastra_agent::backend::{SystemdBackend, ZbusSystemdBackend};
 use nastra_protocol::{ErrorCode, Event, LogEntry, ServiceUnit};
 
 use crate::err;
@@ -69,49 +67,21 @@ fn backend_error(error: BackendError) -> Response {
     }
 }
 
-/// Read the unit list from systemd on Linux; development hosts use the
-/// seeded list kept in [`AppState`].
-#[cfg(target_os = "linux")]
-async fn read_units(_state: &AppState) -> Result<Vec<ServiceUnit>, BackendError> {
-    let backend = ZbusSystemdBackend::connect().await?;
-    backend.list_units().await
+/// Read the unit list through the shared systemd backend. On Linux this hits
+/// the real systemd manager over the long-lived D-Bus connection and
+/// refreshes the seeded fallback list; development hosts serve that list.
+async fn read_units(state: &AppState) -> Vec<ServiceUnit> {
+    state.systemd.list_units(&state.units).await
 }
 
-#[cfg(not(target_os = "linux"))]
-async fn read_units(state: &AppState) -> Result<Vec<ServiceUnit>, BackendError> {
-    Ok(state.units.read().unwrap().clone())
-}
-
-#[cfg(target_os = "linux")]
-async fn read_unit(_state: &AppState, name: &str) -> Result<ServiceUnit, BackendError> {
-    let backend = ZbusSystemdBackend::connect().await?;
-    backend.get_unit_status(name).await
-}
-
-#[cfg(not(target_os = "linux"))]
+/// Read one unit through the shared systemd backend.
 async fn read_unit(state: &AppState, name: &str) -> Result<ServiceUnit, BackendError> {
-    state
-        .units
-        .read()
-        .unwrap()
-        .iter()
-        .find(|unit| unit.name == name)
-        .cloned()
-        .ok_or_else(|| BackendError::ServiceNotFound(name.to_string()))
+    state.systemd.get_unit(&state.units, name).await
 }
 
-/// Apply one whitelisted unit operation. On Linux this goes through the
-/// `zbus` systemd manager; development hosts have no systemd, so the
-/// operation succeeds against the seeded unit list.
-#[cfg(target_os = "linux")]
-async fn apply_op(_state: &AppState, op: UnitOp, name: &str) -> Result<(), BackendError> {
-    let backend = ZbusSystemdBackend::connect().await?;
-    backend.apply(op, name).await
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn apply_op(_state: &AppState, _op: UnitOp, _name: &str) -> Result<(), BackendError> {
-    Ok(())
+/// Apply one whitelisted unit operation through the shared backend.
+async fn apply_op(state: &AppState, op: UnitOp, name: &str) -> Result<(), BackendError> {
+    state.systemd.apply(&state.units, op, name).await
 }
 
 /// `GET /api/v1/services`
@@ -122,10 +92,7 @@ pub(crate) async fn list_units(State(state): State<AppState>, headers: HeaderMap
     if let Err(resp) = require_module(&state, "services") {
         return resp;
     }
-    match read_units(&state).await {
-        Ok(units) => Json(units).into_response(),
-        Err(e) => backend_error(e),
-    }
+    Json(read_units(&state).await).into_response()
 }
 
 /// `GET /api/v1/services/{name}`
@@ -237,11 +204,19 @@ pub(crate) async fn unit_action(
             {
                 return db_error(e);
             }
-            state.emit_event(Event::UnitChanged {
-                name: unit.clone(),
-                active_state: "active".into(),
-                sub_state: "running".into(),
-            });
+            let changed = match read_unit(&state, &unit).await {
+                Ok(refreshed) => Event::UnitChanged {
+                    name: unit.clone(),
+                    active_state: refreshed.active_state,
+                    sub_state: refreshed.sub_state,
+                },
+                Err(_) => Event::UnitChanged {
+                    name: unit.clone(),
+                    active_state: "active".into(),
+                    sub_state: "running".into(),
+                },
+            };
+            state.emit_event(changed);
             let level = NotificationLevel::Info;
             let _ = notify(
                 &state,

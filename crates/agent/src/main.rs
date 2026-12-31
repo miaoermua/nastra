@@ -123,7 +123,10 @@ async fn handle_connection<B: SystemdBackend>(
     match peer_uid(&stream) {
         Ok(uid) if authorized_peer(uid, expected_uid) => {}
         Ok(uid) => {
-            warn!(uid, expected_uid, "agent audit: rejected peer with wrong UID");
+            warn!(
+                uid,
+                expected_uid, "agent audit: rejected peer with wrong UID"
+            );
             return;
         }
         Err(e) => {
@@ -189,7 +192,10 @@ impl SystemdBackend for AgentBackend {
         }
     }
 
-    async fn get_unit_status(&self, name: &str) -> Result<nastra_protocol::ServiceUnit, BackendError> {
+    async fn get_unit_status(
+        &self,
+        name: &str,
+    ) -> Result<nastra_protocol::ServiceUnit, BackendError> {
         match self {
             Self::Real(inner) => inner.get_unit_status(name).await,
             Self::Mock(inner) => inner.get_unit_status(name).await,

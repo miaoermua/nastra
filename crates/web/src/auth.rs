@@ -62,9 +62,7 @@ pub fn mapped_uids(users: &[StoredUser]) -> Vec<Option<u32>> {
 /// account when one carries exactly this `linux_uid`.
 pub async fn authorize_local_uid(db: &Db, uid: u32) -> Result<Option<StoredUser>, DbError> {
     let users = db.list_users().await?;
-    Ok(users
-        .into_iter()
-        .find(|u| u.linux_uid == Some(uid)))
+    Ok(users.into_iter().find(|u| u.linux_uid == Some(uid)))
 }
 
 #[cfg(test)]

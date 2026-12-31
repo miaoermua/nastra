@@ -88,6 +88,36 @@ struct RawEntry {
     cursor: Option<String>,
 }
 
+/// Whether this host can serve journald queries at all: `journalctl` must
+/// exist and (on Linux) a journal must be present. Development hosts without
+/// systemd return false so callers can fall back to their local buffer.
+pub fn journald_available() -> bool {
+    if which_journalctl().is_none() {
+        return false;
+    }
+    if cfg!(target_os = "linux") {
+        // A machine booted with systemd always has /run/systemd/journal or a
+        // persistent /var/log/journal; without either, journalctl has nothing
+        // to read and would just hang or fail.
+        std::path::Path::new("/run/systemd/journal").exists()
+            || std::path::Path::new("/var/log/journal").exists()
+    } else {
+        false
+    }
+}
+
+/// Locate the `journalctl` binary on `PATH`.
+fn which_journalctl() -> Option<std::path::PathBuf> {
+    if std::path::Path::new("/usr/bin/journalctl").exists() {
+        return Some("/usr/bin/journalctl".into());
+    }
+    std::env::var_os("PATH").map(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join("journalctl"))
+            .find(|p| p.exists())
+    })?
+}
+
 /// Parse one `journalctl -o json` line into a [`LogEntry`].
 pub fn parse_entry(line: &str) -> Option<LogEntry> {
     let raw: RawEntry = serde_json::from_str(line.trim()).ok()?;
@@ -139,7 +169,10 @@ pub async fn query(query: &JournalQuery) -> Result<Vec<LogEntry>, JournalError> 
 /// Spawn `journalctl -f -o json` and push parsed entries into `tx` until the
 /// process exits or the sender is dropped. Returns the child so callers can
 /// kill it; the reading task is detached.
-pub fn follow(query: &JournalQuery, tx: mpsc::Sender<LogEntry>) -> Result<tokio::process::Child, JournalError> {
+pub fn follow(
+    query: &JournalQuery,
+    tx: mpsc::Sender<LogEntry>,
+) -> Result<tokio::process::Child, JournalError> {
     let mut cmd = tokio::process::Command::new("journalctl");
     cmd.args(query.args(true));
     cmd.stdout(std::process::Stdio::piped());
@@ -192,7 +225,9 @@ mod tests {
         assert!(args.contains(&"--since".to_string()) && args.contains(&"@1700000000".to_string()));
         assert!(args.contains(&"--until".to_string()) && args.contains(&"@1700003600".to_string()));
         // No shell metacharacters can appear: each filter is one argv entry.
-        assert!(!args.iter().any(|a| a.contains('&') || a.contains('|') || a.contains(';')));
+        assert!(!args
+            .iter()
+            .any(|a| a.contains('&') || a.contains('|') || a.contains(';')));
     }
 
     #[test]

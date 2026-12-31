@@ -1,12 +1,16 @@
 //! Application state for `nastra-web`.
 //!
 //! Accounts, sessions, device tokens, jobs and module enable/disable intent
-//! live in the Turso database through `nastra_core::db`. Only the system-facing
-//! stubs of the v0.1 skeleton (seed module list, units, in-memory log buffer,
-//! capability-free plan store) stay in memory.
+//! live in the Turso database through `nastra_core::db`. Units and logs come
+//! from the real system backends (systemd D-Bus, journald); the seeded unit
+//! list only remains as a fallback when no systemd bus is reachable
+//! (development hosts and tests).
 
 use crate::router::notifications::NotificationItem;
 use base64::Engine;
+#[cfg(target_os = "linux")]
+use nastra_agent::backend::ZbusSystemdBackend;
+use nastra_agent::backend::{MockBackend, SystemdBackend};
 use nastra_core::db::{Db, DbError, JobRecord, SessionRecord};
 use nastra_core::{LoginLimiter, PlanStore};
 use nastra_protocol::{
@@ -29,6 +33,118 @@ pub const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 /// Session lifetime (`docs/access.md`: default 7 days).
 pub const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// Shared systemd backend handle.
+///
+/// Linux production talks to the real systemd manager over one long-lived
+/// D-Bus connection (reused by every request instead of reconnecting).
+/// Development hosts and tests have no system bus, so they run against the
+/// in-memory [`MockBackend`]; the seeded unit list mirrors its contents.
+#[derive(Clone)]
+pub enum SystemdHandle {
+    /// Real systemd over the D-Bus system bus.
+    #[cfg(target_os = "linux")]
+    Real(Arc<ZbusSystemdBackend>),
+    /// In-memory mock for development hosts and tests.
+    Dev(Arc<MockBackend>),
+}
+
+impl SystemdHandle {
+    /// Connect to the systemd bus on Linux; fall back to the mock backend
+    /// everywhere else (and when the bus is unreachable at startup).
+    pub async fn connect() -> Self {
+        #[cfg(target_os = "linux")]
+        match ZbusSystemdBackend::connect().await {
+            Ok(backend) => return Self::Real(Arc::new(backend)),
+            Err(e) => {
+                tracing::warn!(error = %e, "system bus unavailable; using mock backend");
+            }
+        }
+        Self::Dev(Arc::new(MockBackend::with_units([
+            "nastra-agent.service",
+            "ssh.service",
+            "nginx.service",
+        ])))
+    }
+
+    /// List all units, refreshing the seeded fallback list on success.
+    pub async fn list_units(&self, fallback: &RwLock<Vec<ServiceUnit>>) -> Vec<ServiceUnit> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Real(backend) => match backend.list_units().await {
+                Ok(units) => {
+                    *fallback.write().unwrap() = units.clone();
+                    units
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "systemd ListUnits failed; serving seeded list");
+                    fallback.read().unwrap().clone()
+                }
+            },
+            Self::Dev(_) => fallback.read().unwrap().clone(),
+        }
+    }
+
+    /// Read one unit, falling back to the seeded list off-Linux.
+    pub async fn get_unit(
+        &self,
+        fallback: &RwLock<Vec<ServiceUnit>>,
+        name: &str,
+    ) -> Result<ServiceUnit, nastra_agent::backend::BackendError> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Real(backend) => backend.get_unit_status(name).await,
+            Self::Dev(_) => fallback
+                .read()
+                .unwrap()
+                .iter()
+                .find(|unit| unit.name == name)
+                .cloned()
+                .ok_or_else(|| {
+                    nastra_agent::backend::BackendError::ServiceNotFound(name.to_string())
+                }),
+        }
+    }
+
+    /// Apply one whitelisted unit operation and refresh the fallback entry.
+    pub async fn apply(
+        &self,
+        fallback: &RwLock<Vec<ServiceUnit>>,
+        op: nastra_agent::backend::UnitOp,
+        name: &str,
+    ) -> Result<(), nastra_agent::backend::BackendError> {
+        match self {
+            #[cfg(target_os = "linux")]
+            Self::Real(backend) => backend.apply(op, name).await,
+            Self::Dev(mock) => {
+                let result = SystemdBackend::apply(mock.as_ref(), op, name).await;
+                if result.is_ok() {
+                    if let Some(unit) = fallback
+                        .write()
+                        .unwrap()
+                        .iter_mut()
+                        .find(|u| u.name == name)
+                    {
+                        match op {
+                            nastra_agent::backend::UnitOp::Start
+                            | nastra_agent::backend::UnitOp::Restart => {
+                                unit.active_state = "active".into();
+                                unit.sub_state = "running".into();
+                            }
+                            nastra_agent::backend::UnitOp::Stop => {
+                                unit.active_state = "inactive".into();
+                                unit.sub_state = "dead".into();
+                            }
+                            nastra_agent::backend::UnitOp::Enable => unit.enabled = true,
+                            nastra_agent::backend::UnitOp::Disable => unit.enabled = false,
+                        }
+                    }
+                }
+                result
+            }
+        }
+    }
+}
+
 /// A live web session (never contains the raw session id).
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -46,6 +162,8 @@ pub struct AppState {
     pub modules: Arc<RwLock<HashMap<String, ModuleSummary>>>,
     pub units: Arc<RwLock<Vec<ServiceUnit>>>,
     pub logs: Arc<RwLock<Vec<LogEntry>>>,
+    /// Shared systemd backend (real D-Bus on Linux, mock off-target).
+    pub systemd: SystemdHandle,
     pub events: broadcast::Sender<Event>,
     pub log_events: broadcast::Sender<Event>,
     /// Per-user notification fan-out for `GET /api/v1/notifications/stream`.
@@ -168,6 +286,7 @@ impl AppState {
         ];
         let state = Self {
             db,
+            systemd: SystemdHandle::connect().await,
             login_limiter: LoginLimiter::new(LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW),
             plans: Arc::new(Mutex::new(PlanStore::new())),
             modules: Arc::new(RwLock::new(modules)),
@@ -288,9 +407,46 @@ impl AppState {
         let _ = self.log_events.send(Event::LogEntry { entry });
     }
 
-    pub fn query_logs(&self, query: &LogQuery) -> Vec<LogEntry> {
-        let logs = self.logs.read().unwrap();
-        logs.iter()
+    /// Query logs from journald (`journalctl -o json`). The in-memory buffer
+    /// only holds entries this process produced (audit lines) and is merged
+    /// into the result; when `journalctl` is unavailable (development hosts),
+    /// the buffer alone is served so the endpoint stays usable.
+    pub async fn query_logs(&self, query: &LogQuery) -> Vec<LogEntry> {
+        let mut entries = Vec::new();
+        if nastra_agent::journald_available() {
+            let jq = nastra_agent::journald::JournalQuery {
+                unit: query.unit.clone(),
+                kernel: query.kernel,
+                priority: query.priority,
+                since: query.since,
+                until: None,
+            };
+            match nastra_agent::journald::query(&jq).await {
+                Ok(list) => entries = list,
+                Err(e) => {
+                    tracing::warn!(error = %e, "journald query failed; serving buffer");
+                }
+            }
+        }
+        if entries.is_empty() {
+            entries = self.buffered_logs(query);
+        } else if query.unit.is_none() && !query.kernel {
+            // Merge the audit lines this process emitted into the journal
+            // stream, newest last.
+            let buffered = self.buffered_logs(query);
+            let mut merged: Vec<LogEntry> = buffered.into_iter().chain(entries).collect();
+            merged.sort_by_key(|e| e.timestamp);
+            entries = merged;
+        }
+        entries
+    }
+
+    /// Filter the in-memory buffer the way `LogQuery` describes.
+    fn buffered_logs(&self, query: &LogQuery) -> Vec<LogEntry> {
+        self.logs
+            .read()
+            .unwrap()
+            .iter()
             .filter(|e| {
                 if let Some(unit) = &query.unit {
                     if &e.unit != unit {

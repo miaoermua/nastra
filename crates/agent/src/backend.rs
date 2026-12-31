@@ -186,7 +186,10 @@ impl ZbusSystemdBackend {
         let message = tokio::time::timeout(DBUS_TIMEOUT, fut)
             .await
             .map_err(|_| {
-                BackendError::Failed(format!("{method} timed out after {}s", DBUS_TIMEOUT.as_secs()))
+                BackendError::Failed(format!(
+                    "{method} timed out after {}s",
+                    DBUS_TIMEOUT.as_secs()
+                ))
             })?
             .map_err(|e| map_zbus_error(method, &e))?;
         Ok(message)
@@ -209,15 +212,16 @@ impl ZbusSystemdBackend {
         );
         let message = tokio::time::timeout(DBUS_TIMEOUT, fut)
             .await
-            .map_err(|_| {
-                BackendError::Failed(format!("Properties({property}) timed out"))
-            })?
+            .map_err(|_| BackendError::Failed(format!("Properties({property}) timed out")))?
             .map_err(|e| map_zbus_error("Properties", &e))?;
         let value: zbus::zvariant::OwnedValue = message
             .body()
             .deserialize()
             .map_err(|e| BackendError::Failed(format!("Properties({property}) reply: {e}")))?;
-        Ok(value.downcast_ref::<&str>().map(|s| s.to_string()).unwrap_or_default())
+        Ok(value
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .unwrap_or_default())
     }
 
     /// Wait until the queued job object disappears (job finished) or the
@@ -273,7 +277,10 @@ impl SystemdBackend for ZbusSystemdBackend {
             .await?;
         // Job methods reply with (object path, job id); wait for the job to
         // finish so callers see failures instead of fire-and-forget success.
-        if let Ok((job_path, _job_id)) = message.body().deserialize::<(zbus::zvariant::OwnedObjectPath, u32)>() {
+        if let Ok((job_path, _job_id)) = message
+            .body()
+            .deserialize::<(zbus::zvariant::OwnedObjectPath, u32)>()
+        {
             self.wait_job(job_path.as_str()).await?;
         }
         Ok(())
@@ -296,16 +303,18 @@ impl SystemdBackend for ZbusSystemdBackend {
             .map_err(|e| BackendError::Failed(format!("ListUnits reply: {e}")))?;
         Ok(rows
             .into_iter()
-            .map(|(name, _path, description, load, active, sub, _job_id, _job_path)| ServiceUnit {
-                name,
-                description,
-                active_state: active,
-                sub_state: sub,
-                load_state: load,
-                // ListUnits does not carry unit-file state; a status read
-                // fills `enabled` precisely.
-                enabled: false,
-            })
+            .map(
+                |(name, _path, description, load, active, sub, _job_id, _job_path)| ServiceUnit {
+                    name,
+                    description,
+                    active_state: active,
+                    sub_state: sub,
+                    load_state: load,
+                    // ListUnits does not carry unit-file state; a status read
+                    // fills `enabled` precisely.
+                    enabled: false,
+                },
+            )
             .collect())
     }
 
@@ -320,23 +329,43 @@ impl SystemdBackend for ZbusSystemdBackend {
             .map_err(|e| BackendError::Failed(format!("GetUnit reply: {e}")))?;
 
         let description = self
-            .get_string_property(unit_path.as_str(), "org.freedesktop.systemd1.Unit", "Description")
+            .get_string_property(
+                unit_path.as_str(),
+                "org.freedesktop.systemd1.Unit",
+                "Description",
+            )
             .await
             .unwrap_or_default();
         let active_state = self
-            .get_string_property(unit_path.as_str(), "org.freedesktop.systemd1.Unit", "ActiveState")
+            .get_string_property(
+                unit_path.as_str(),
+                "org.freedesktop.systemd1.Unit",
+                "ActiveState",
+            )
             .await
             .unwrap_or_else(|_| "unknown".into());
         let sub_state = self
-            .get_string_property(unit_path.as_str(), "org.freedesktop.systemd1.Unit", "SubState")
+            .get_string_property(
+                unit_path.as_str(),
+                "org.freedesktop.systemd1.Unit",
+                "SubState",
+            )
             .await
             .unwrap_or_else(|_| "unknown".into());
         let load_state = self
-            .get_string_property(unit_path.as_str(), "org.freedesktop.systemd1.Unit", "LoadState")
+            .get_string_property(
+                unit_path.as_str(),
+                "org.freedesktop.systemd1.Unit",
+                "LoadState",
+            )
             .await
             .unwrap_or_else(|_| "unknown".into());
         let unit_file_state = self
-            .get_string_property(unit_path.as_str(), "org.freedesktop.systemd1.Unit", "UnitFileState")
+            .get_string_property(
+                unit_path.as_str(),
+                "org.freedesktop.systemd1.Unit",
+                "UnitFileState",
+            )
             .await
             .unwrap_or_default();
         Ok(ServiceUnit {
@@ -411,7 +440,10 @@ mod tests {
     #[test]
     fn maps_no_such_unit_to_service_not_found() {
         assert_eq!(
-            classify_error("StartUnit", "org.freedesktop.systemd1.NoSuchUnit no such unit"),
+            classify_error(
+                "StartUnit",
+                "org.freedesktop.systemd1.NoSuchUnit no such unit"
+            ),
             BackendError::ServiceNotFound("StartUnit".into())
         );
         assert_eq!(
