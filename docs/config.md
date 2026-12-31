@@ -53,7 +53,10 @@ level = "info"
 
 ## 模块配置 modules.d
 
-每个模块一个文件，只存用户的意图，不存系统状态：
+模块的启用状态存两处，含义不同：
+
+- 数据库 `settings` 表（`nastra-web` 在运行时读写）：用户的启用/禁用意图，设置界面改的就是它，立即生效。
+- `/etc/nastra/modules.d/<id>.toml`（可选）：管理员预置的启用状态与 Provider 选择，供部署脚本和 `nastra admin` 在 `nastra-web` 停止时使用：
 
 ```toml
 enabled = true
@@ -64,14 +67,18 @@ provider = "docker"
 
 ## 文件模块允许目录
 
-`/etc/nastra/files/allowed-dirs`，每行一条：
+`/etc/nastra/files/allowed-dirs`，每行一条，两种写法：
 
 ```text
-/home/alma/Documents  文档  rw
-/mnt/data             数据  r
+id | 文档 | rw | /home/alma/Documents
+id2 | 数据 | ro | /mnt/data
+/mnt/quick
 ```
 
-格式：绝对路径、显示名、`r` 或 `rw`。规则与[安全模型](security.md)一致：默认没有条目（文件模块 `unavailable`），不允许 `/`，条目之间不允许互相包含。管理员在“设置”里增删时同步写这个文件，两边以文件为准。
+- 完整格式：`id | 显示名 | rw 或 ro | 绝对路径`，字段用 `|` 分隔。
+- 简写：只写绝对路径，`id` 与显示名取目录名，默认可写。
+
+规则与[安全模型](security.md)一致：默认没有条目（文件模块 `unavailable`），不允许 `/`，条目之间不允许互相包含。管理员在“设置”里增删时同步写这个文件，两边以文件为准。
 
 ## 修改后如何生效
 
