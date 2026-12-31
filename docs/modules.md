@@ -39,6 +39,21 @@ width = 960
 height = 640
 ```
 
+外部服务模块在清单里声明默认地址，用户可以在设置里覆盖（见 API 的 `settings/external-urls`）：
+
+```toml
+id = "1panel"
+version = "0.1.0"
+api_version = 1
+name = { zh = "1Panel", en = "1Panel" }
+permissions = []
+providers = ["external"]
+
+[external.urls]
+internal = "http://192.168.1.10:8080"
+external = "https://panel.example.com"
+```
+
 条件不满足时模块显示为 `unavailable`，并提示缺少的软件包。
 
 `requires` 写的是**能力名**，不是发行版包名。能力名带命名空间、发行版无关：`container.docker-api`、`storage.btrfs`、`virtualization.libvirt`、`logging.journald`。

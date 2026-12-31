@@ -28,6 +28,8 @@ Web、CLI 和独立的客户端都只使用这套 API，没有私有接口。
 | GET | `/api/v1/modules/logs/stream` | 实时日志（SSE） |
 | GET | `/api/v1/jobs/{id}` | 任务状态 |
 | GET | `/api/v1/events` | 全局事件（SSE） |
+| GET | `/api/v1/settings/external-urls/{module_id}` | 外部服务已保存的地址 |
+| PUT | `/api/v1/settings/external-urls/{module_id}` | 保存外部服务的内网/外网地址（仅 `external` Provider 的模块，管理员） |
 | GET | `/api/v1/modules/files/roots` | 允许的根目录列表 |
 | GET | `/api/v1/modules/files/entries` | 列目录（分页） |
 | GET | `/api/v1/modules/files/download` | 下载文件（流式） |
@@ -288,7 +290,9 @@ v0.1 没有这类操作。流程：
 
 ### 登录与 2FA
 
-`POST /api/v1/auth/login`，请求体 `{ "username", "password", "code"? }`：
+`POST /api/v1/auth/login`，请求体 `{ "username", "password", "code"?, "init_code"? }`：
+
+- 账号数据库为空（首次启动）时走初始化流程：携带正确的 `init_code`（见[安装](setup.md)首次启动）和密码，创建管理员账号 `admin` 并立即登录；初始化码一次性使用，成功后作废。`init_code` 错误或缺失返回 `401`。
 
 - 账号未启用 2FA：成功返回 `200` + `{ "status": "ok" }`，同时下发会话 Cookie。
 - 账号启用 2FA 且请求没带 `code`：返回 `200` + `{ "status": "two_factor_required" }`，**不建立会话**；客户端显示验证码输入框后带上 `code`（TOTP 6 位码或备用码）重试。
@@ -322,9 +326,11 @@ v0.1 没有这类操作。流程：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/auth/device-tokens` | 当前用户的设备令牌 `{ "tokens": [{ "id", "name", "created_at", "last_used_at"? }] }` |
-| POST | `/api/v1/auth/device-tokens` | `{ "name" }` → `{ "token", "secret" }`，`secret` 只返回这一次 |
+| GET | `/api/v1/auth/device-tokens` | 当前用户的设备令牌 `{ "tokens": [{ "id", "created_at" }] }`，令牌值不出现在列表里 |
+| POST | `/api/v1/auth/device-tokens` | `{ "name" }` → `{ "token", "id", "name" }`，`token` 只返回这一次 |
 | DELETE | `/api/v1/auth/device-tokens/{id}` | 吊销，立即生效 |
+
+设备令牌通过 `Authorization: Bearer <token>` 认证所有端点，与浏览器 Cookie 并列；令牌以 SHA-256 摘要落库。`nastra login` 会自动创建并保存本机令牌。
 | GET | `/api/v1/auth/sessions` | 当前用户的浏览器会话 `{ "sessions": [{ "id", "created_at", "last_seen_at"?, "user_agent"?, "current" }] }` |
 | DELETE | `/api/v1/auth/sessions/{id}` | 终止会话；当前会话不能通过它终止（返回 `INVALID_REQUEST`） |
 | GET | `/api/v1/auth/users` | 账号列表 `{ "users": [{ "id", "username", "role", "two_factor_enabled", "created_at" }] }`，仅管理员 |
