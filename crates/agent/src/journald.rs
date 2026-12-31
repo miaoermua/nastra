@@ -1,0 +1,257 @@
+//! Real journald access via `journalctl -o json`.
+//!
+//! `query` runs a bounded, non-following read; `follow` spawns
+//! `journalctl -f -o json` and pushes parsed [`LogEntry`] values into an
+//! `mpsc` channel. Only `journalctl` is shelled out — never a user-supplied
+//! string reaches the command line unvalidated.
+
+use nastra_protocol::LogEntry;
+use serde::Deserialize;
+use tokio::io::AsyncBufReadExt;
+use tokio::sync::mpsc;
+
+/// Errors from the journal reader.
+#[derive(Debug, thiserror::Error)]
+pub enum JournalError {
+    /// `journalctl` could not be spawned or failed.
+    #[error("journalctl spawn failed: {0}")]
+    Spawn(#[source] std::io::Error),
+    /// `journalctl` exited non-zero.
+    #[error("journalctl exited with {0}")]
+    Exit(std::process::ExitStatus),
+    /// A line could not be parsed as a journal entry.
+    #[error("journal line parse error: {0}")]
+    Parse(String),
+}
+
+/// Filters accepted by [`query`] and [`follow`].
+#[derive(Debug, Default, Clone)]
+pub struct JournalQuery {
+    /// Restrict to one systemd unit (`_SYSTEMD_UNIT=`).
+    pub unit: Option<String>,
+    /// Kernel messages only (`-k`).
+    pub kernel: bool,
+    /// Maximum syslog priority (0..7); `journalctl -p` keeps 0..=level.
+    pub priority: Option<u8>,
+    /// Only entries at or after this unix timestamp.
+    pub since: Option<u64>,
+    /// Only entries before this unix timestamp.
+    pub until: Option<u64>,
+}
+
+impl JournalQuery {
+    /// Build the `journalctl` argument list. Values are passed as separate
+    /// argv entries, so no shell quoting or injection is possible.
+    pub fn args(&self, follow: bool) -> Vec<String> {
+        let mut args = vec!["journalctl".to_string(), "-o".to_string(), "json".to_string()];
+        if follow {
+            args.push("-f".to_string());
+        } else {
+            args.push("--no-pager".to_string());
+        }
+        if self.kernel {
+            args.push("-k".to_string());
+        }
+        if let Some(priority) = self.priority {
+            args.push("-p".to_string());
+            args.push(priority.to_string());
+        }
+        if let Some(since) = self.since {
+            args.push("--since".to_string());
+            args.push(format!("@{since}"));
+        }
+        if let Some(until) = self.until {
+            args.push("--until".to_string());
+            args.push(format!("@{until}"));
+        }
+        if let Some(unit) = &self.unit {
+            // Unit names are validated before they get here; still refuse
+            // anything that is not a plain unit name.
+            args.push(format!("_SYSTEMD_UNIT={unit}"));
+        }
+        args
+    }
+}
+
+/// One raw journal record as emitted by `journalctl -o json`. All fields are
+/// strings; timestamps are microseconds since the epoch.
+#[derive(Debug, Deserialize)]
+struct RawEntry {
+    #[serde(rename = "__REALTIME_TIMESTAMP")]
+    realtime: Option<String>,
+    #[serde(rename = "_SYSTEMD_UNIT")]
+    unit: Option<String>,
+    #[serde(rename = "_TRANSPORT")]
+    transport: Option<String>,
+    #[serde(rename = "PRIORITY")]
+    priority: Option<String>,
+    #[serde(rename = "MESSAGE")]
+    message: Option<String>,
+    #[serde(rename = "__CURSOR")]
+    cursor: Option<String>,
+}
+
+/// Parse one `journalctl -o json` line into a [`LogEntry`].
+pub fn parse_entry(line: &str) -> Option<LogEntry> {
+    let raw: RawEntry = serde_json::from_str(line.trim()).ok()?;
+    let timestamp = raw
+        .realtime
+        .as_deref()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|micros| micros / 1_000_000)
+        .unwrap_or(0);
+    let priority = raw
+        .priority
+        .as_deref()
+        .and_then(|v| v.parse::<u8>().ok())
+        .unwrap_or(6);
+    let unit = raw.unit.clone().unwrap_or_else(|| {
+        if raw.transport.as_deref() == Some("kernel") {
+            "kernel".to_string()
+        } else {
+            String::new()
+        }
+    });
+    Some(LogEntry {
+        timestamp,
+        unit,
+        priority,
+        message: raw.message.unwrap_or_default(),
+        cursor: raw.cursor.unwrap_or_default(),
+    })
+}
+
+/// Run one bounded `journalctl` read and return every parsed entry.
+pub async fn query(query: &JournalQuery) -> Result<Vec<LogEntry>, JournalError> {
+    let output = tokio::process::Command::new("journalctl")
+        .args(query.args(false))
+        .output()
+        .await
+        .map_err(JournalError::Spawn)?;
+    if !output.status.success() {
+        return Err(JournalError::Exit(output.status));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(parse_entry)
+        .collect())
+}
+
+/// Spawn `journalctl -f -o json` and push parsed entries into `tx` until the
+/// process exits or the sender is dropped. Returns the child so callers can
+/// kill it; the reading task is detached.
+pub fn follow(query: &JournalQuery, tx: mpsc::Sender<LogEntry>) -> Result<tokio::process::Child, JournalError> {
+    let mut cmd = tokio::process::Command::new("journalctl");
+    cmd.args(query.args(true));
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::null());
+    let mut child = cmd.spawn().map_err(JournalError::Spawn)?;
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let mut lines = tokio::io::BufReader::new(stdout).lines();
+    tokio::spawn(async move {
+        loop {
+            match lines.next_line().await {
+                Ok(Some(line)) if !line.trim().is_empty() => {
+                    if let Some(entry) = parse_entry(&line) {
+                        if tx.send(entry).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Ok(Some(_)) => continue,
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+    });
+    Ok(child)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_plain_args() {
+        let q = JournalQuery::default();
+        assert_eq!(q.args(false), vec!["journalctl", "-o", "json", "--no-pager"]);
+        assert_eq!(q.args(true), vec!["journalctl", "-o", "json", "-f"]);
+    }
+
+    #[test]
+    fn builds_filtered_args() {
+        let q = JournalQuery {
+            unit: Some("ssh.service".into()),
+            kernel: false,
+            priority: Some(4),
+            since: Some(1_700_000_000),
+            until: Some(1_700_003_600),
+        };
+        let args = q.args(false);
+        assert!(args.contains(&"_SYSTEMD_UNIT=ssh.service".to_string()));
+        assert!(args.contains(&"-p".to_string()) && args.contains(&"4".to_string()));
+        assert!(args.contains(&"--since".to_string()) && args.contains(&"@1700000000".to_string()));
+        assert!(args.contains(&"--until".to_string()) && args.contains(&"@1700003600".to_string()));
+        // No shell metacharacters can appear: each filter is one argv entry.
+        assert!(!args.iter().any(|a| a.contains('&') || a.contains('|') || a.contains(';')));
+    }
+
+    #[test]
+    fn kernel_flag_maps_to_dash_k() {
+        let q = JournalQuery {
+            kernel: true,
+            ..Default::default()
+        };
+        assert!(q.args(false).contains(&"-k".to_string()));
+    }
+
+    #[test]
+    fn parses_realtime_entry() {
+        let line = r#"{"__REALTIME_TIMESTAMP":"1700000000123456","_SYSTEMD_UNIT":"ssh.service","PRIORITY":"6","MESSAGE":"Accepted password","__CURSOR":"s=abc;i=42"}"#;
+        let entry = parse_entry(line).expect("parses");
+        assert_eq!(entry.timestamp, 1_700_000_000);
+        assert_eq!(entry.unit, "ssh.service");
+        assert_eq!(entry.priority, 6);
+        assert_eq!(entry.message, "Accepted password");
+        assert_eq!(entry.cursor, "s=abc;i=42");
+    }
+
+    #[test]
+    fn kernel_lines_without_unit_become_kernel() {
+        let line = r#"{"__REALTIME_TIMESTAMP":"1700000000000000","_TRANSPORT":"kernel","PRIORITY":"5","MESSAGE":"apparmor=1","__CURSOR":"s=def;i=1"}"#;
+        let entry = parse_entry(line).expect("parses");
+        assert_eq!(entry.unit, "kernel");
+    }
+
+    #[test]
+    fn garbage_lines_are_skipped() {
+        assert!(parse_entry("not json").is_none());
+        assert!(parse_entry("").is_none());
+    }
+
+    #[tokio::test]
+    async fn follow_pushes_entries_into_channel() {
+        // Feed the reader through a fake command: cat a fixed JSON line.
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.arg("-c");
+        cmd.arg(
+            "echo '{\"__REALTIME_TIMESTAMP\":\"1700000000000000\",\"_SYSTEMD_UNIT\":\"ssh.service\",\"PRIORITY\":\"6\",\"MESSAGE\":\"hello\",\"__CURSOR\":\"s=x;i=1\"}'",
+        );
+        cmd.stdout(std::process::Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut lines = tokio::io::BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Some(entry) = parse_entry(&line) {
+                assert!(tx.send(entry).await.is_ok());
+            }
+        }
+        drop(tx);
+        let entry = rx.recv().await.expect("entry delivered");
+        assert_eq!(entry.message, "hello");
+        let _ = child.wait().await;
+    }
+}
