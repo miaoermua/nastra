@@ -84,8 +84,10 @@ impl JournalQuery {
     }
 }
 
-/// One raw journal record as emitted by `journalctl -o json`. All fields are
-/// strings; timestamps are microseconds since the epoch.
+/// One raw journal record as emitted by `journalctl -o json`. Timestamps are
+/// microseconds since the epoch. `MESSAGE` is usually a string, but journalctl
+/// emits a byte array when the message contains control characters (ANSI color
+/// codes from tracing), so accept both shapes.
 #[derive(Debug, Deserialize)]
 struct RawEntry {
     #[serde(rename = "__REALTIME_TIMESTAMP")]
@@ -97,9 +99,28 @@ struct RawEntry {
     #[serde(rename = "PRIORITY")]
     priority: Option<String>,
     #[serde(rename = "MESSAGE")]
-    message: Option<String>,
+    message: Option<JournalMessage>,
     #[serde(rename = "__CURSOR")]
     cursor: Option<String>,
+}
+
+/// The `MESSAGE` field, which `journalctl -o json` emits either as a string or
+/// as a byte array (when the message carries control characters such as ANSI
+/// color codes).
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum JournalMessage {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+impl JournalMessage {
+    fn as_text(&self) -> String {
+        match self {
+            Self::Text(s) => s.clone(),
+            Self::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        }
+    }
 }
 
 /// Whether this host can serve journald queries at all: `journalctl` must
@@ -157,7 +178,7 @@ pub fn parse_entry(line: &str) -> Option<LogEntry> {
         timestamp,
         unit,
         priority,
-        message: raw.message.unwrap_or_default(),
+        message: raw.message.map(|m| m.as_text()).unwrap_or_default(),
         cursor: raw.cursor.unwrap_or_default(),
     })
 }
@@ -293,6 +314,19 @@ mod tests {
         let line = r#"{"__REALTIME_TIMESTAMP":"1700000000000000","_TRANSPORT":"kernel","PRIORITY":"5","MESSAGE":"apparmor=1","__CURSOR":"s=def;i=1"}"#;
         let entry = parse_entry(line).expect("parses");
         assert_eq!(entry.unit, "kernel");
+    }
+
+    #[test]
+    fn parses_byte_array_message() {
+        // Regression: journalctl emits MESSAGE as a byte array when the
+        // message carries ANSI color codes (tracing output). On the Debian 13
+        // target every nastra-web entry was silently dropped because the
+        // parser expected a string, so ?unit=nastra-web returned empty.
+        let line = r#"{"__REALTIME_TIMESTAMP":"1798735966881710","_SYSTEMD_UNIT":"nastra-web.service","PRIORITY":"6","MESSAGE":[27,91,49,109,104,101,108,108,111,27,91,48,109],"__CURSOR":"s=abc;i=42"}"#;
+        let entry = parse_entry(line).expect("parses byte-array message");
+        assert_eq!(entry.unit, "nastra-web.service");
+        // The bytes are ANSI-wrapped "hello"; the raw control chars stay.
+        assert!(entry.message.contains("hello"));
     }
 
     #[test]
