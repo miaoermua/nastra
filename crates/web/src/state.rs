@@ -5,6 +5,8 @@
 //! stubs of the v0.1 skeleton (seed module list, units, in-memory log buffer,
 //! capability-free plan store) stay in memory.
 
+use crate::wallpaper;
+use crate::wallpaper::WallpaperService;
 use base64::Engine;
 use nastra_core::db::{Db, DbError, JobRecord, SessionRecord};
 use nastra_core::{LoginLimiter, PlanStore};
@@ -47,6 +49,8 @@ pub struct AppState {
     pub logs: Arc<RwLock<Vec<LogEntry>>>,
     pub events: broadcast::Sender<Event>,
     pub log_events: broadcast::Sender<Event>,
+    /// Desktop wallpaper cache and uploads (Bing daily image, user files).
+    pub wallpaper: WallpaperService,
     pub init_code: String,
 }
 
@@ -160,6 +164,7 @@ impl AppState {
             logs: Arc::new(RwLock::new(logs)),
             events,
             log_events,
+            wallpaper: WallpaperService::new(wallpaper::default_dir()),
             init_code: uuid::Uuid::new_v4().simple().to_string(),
         };
         state.load_module_intent().await?;
