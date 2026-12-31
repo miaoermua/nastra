@@ -27,6 +27,12 @@ Web、CLI 和独立的客户端都只使用这套 API，没有私有接口。
 | GET | `/api/v1/modules/logs/stream` | 实时日志（SSE） |
 | GET | `/api/v1/jobs/{id}` | 任务状态 |
 | GET | `/api/v1/events` | 全局事件（SSE） |
+| GET | `/api/v1/modules/files/roots` | 允许的根目录列表 |
+| GET | `/api/v1/modules/files/entries` | 列目录（分页） |
+| GET | `/api/v1/modules/files/download` | 下载文件（流式） |
+| POST | `/api/v1/modules/files/upload` | 上传文件 |
+
+文件端点属于 v0.1，细节见「文件模块」；拷贝、移动与同步端点是 v0.2 预留，见各小节标注。
 
 ## 长任务
 
@@ -63,6 +69,133 @@ v0.1 没有这类操作。流程：
 - 条件不满足（`unavailable`）的模块拒绝启用，返回 `MODULE_UNAVAILABLE`。
 - CLI 的 `nastra module enable/disable <id>` 就是这个接口，见 [CLI](cli.md)。
 
+## 文件模块（v0.1）
+
+文件模块的所有路径都以根目录条目为起点：`path` 参数是 `<root-id>/<相对路径>`，相对路径不允许以 `/` 开头、不允许 `..`。服务端按[安全模型](security.md)的规则解析（allowed-dirs 条目为根，`openat2` + `RESOLVE_BENEATH`），越界一律返回 `PATH_NOT_ALLOWED`。
+
+文件模块 `unavailable`（典型原因是 allowed-dirs 为空）时，所有文件端点返回 `503` + `MODULE_UNAVAILABLE`，附原因；这与「模块已启用但主机条件不满足」是同一条路径。已启用但被用户禁用的模块返回 `MODULE_DISABLED`（转发规则，见上表）。
+
+### 根目录列表
+
+`GET /api/v1/modules/files/roots`
+
+```json
+{
+  "roots": [
+    { "id": "docs", "path": "/home/alma/Documents", "display_name": "文档", "writable": true },
+    { "id": "data", "path": "/mnt/data", "display_name": "数据", "writable": false }
+  ]
+}
+```
+
+`id` 是条目在 `/etc/nastra/files/allowed-dirs` 中的标识，客户端只拿 `id` 和相对路径拼 `path` 参数，真实绝对路径不暴露给普通用户。
+
+### 列目录
+
+`GET /api/v1/modules/files/entries?path=<root-id/相对路径>&cursor=&limit=&sort=`
+
+| 参数 | 说明 |
+|---|---|
+| `path` | 根为空时列根目录内容；省略根路径部分即列根 |
+| `cursor` | 上一页返回的游标，首页省略 |
+| `limit` | 默认 200，上限 1000 |
+| `sort` | `name`（默认）、`mtime`、`size`；升序 |
+
+```json
+{
+  "entries": [
+    { "name": "notes", "kind": "dir", "size": 4096, "mtime": "2026-12-30T08:00:00Z" },
+    { "name": "report.pdf", "kind": "file", "size": 102400, "mtime": "2026-12-29T12:00:00Z" }
+  ],
+  "next_cursor": "..."
+}
+```
+
+`next_cursor` 为空表示没有更多。目录按名称排序时游标即「最后一个名称」，翻页期间目录被改动时以新状态为准，不做快照。
+
+### 下载
+
+`GET /api/v1/modules/files/download?path=<root-id/相对路径>`
+
+流式返回文件内容，带 `Content-Disposition: attachment; filename="..."`。
+
+- 支持 `Range` 请求（`206 Partial Content`），大文件和断点续传都靠它。
+- 目标是目录时返回 `INVALID_REQUEST`。
+- 下载不改变文件；权限不足（用户未映射或映射用户无读权限）返回 `FORBIDDEN`。
+
+### 上传
+
+`POST /api/v1/modules/files/upload`
+
+用 `multipart/form-data`，不做原始流上传——单请求单文件，简化错误处理和大小限制。
+
+| 部分 | 说明 |
+|---|---|
+| `path` | 目标目录 `<root-id/相对路径>`，目录必须已存在 |
+| `conflict` | `rename`（默认，自动加序号）或 `fail`（同名报 `TARGET_EXISTS`） |
+| `file` | 文件内容 |
+
+- 大小上限 4 GiB（单文件），超限中断并返回 `UPLOAD_TOO_LARGE`；上限由配置控制，v0.1 不开放修改。
+- 服务端先写同目录下的临时文件（`.nastra-upload-<随机后缀>`），写完 `fsync` 再改名，客户端永远看不到半截文件。改名失败清理临时文件并返回 `INTERNAL`。
+- 成功返回 `201` 和最终文件名（`rename` 策略下可能带序号）：
+
+```json
+{ "name": "report (1).pdf", "size": 102400, "mtime": "2026-12-31T10:00:00Z" }
+```
+
+- 目标目录不可写返回 `FORBIDDEN`；越界返回 `PATH_NOT_ALLOWED`。
+- 上传是同步操作，不包成 Job；超大文件走分片上传是后续版本的事，v0.1 不做。
+
+## 拷贝、移动与同步（v0.2 预留）
+
+以下端点在 v0.2 实现，v0.1 调用返回 `501`。方案见[模块与 Provider](modules.md)的「文件拷贝与移动」「同步」。
+
+### 拷贝与移动
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/modules/files/copy` | 拷贝到目标目录，`202` + `{ "job_id": "...", "status": "queued" }` |
+| POST | `/api/v1/modules/files/move` | 同盘 rename，跨盘转拷贝，同上 |
+
+请求体：`{ "source": "<root-id/相对路径>", "target": "<root-id/相对路径>", "conflict": "rename|fail|overwrite" }`。源和目标都必须在 allowed-dirs 内，跨模块根拷贝按两条根分别校验。拷贝执行 rsync、移动执行 rename，进度走 `job.progress`。
+
+### 同步规则
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/modules/sync/rules` | 规则列表（含上次成功时间与结果） |
+| POST | `/api/v1/modules/sync/rules` | 新建规则 |
+| PATCH | `/api/v1/modules/sync/rules/{id}` | 修改规则 |
+| DELETE | `/api/v1/modules/sync/rules/{id}` | 删除规则 |
+| POST | `/api/v1/modules/sync/rules/{id}/plan` | 生成同步计划（`--dry-run --itemize-changes`） |
+
+规则的字段：
+
+```json
+{
+  "id": "backup-docs",
+  "name": "文档备份",
+  "source": "docs/",
+  "target": { "kind": "local", "path": "data/docs" },
+  "delete_extra": false
+}
+```
+
+- `target.kind` 为 `local`（allowed-dirs 内目录）或 `remote`（`{ "host": "...", "path": "...", "key_id": "..." }`，ssh 密钥由管理员管理，API 不接收、不返回密钥内容）。
+- `delete_extra: true` 才允许删除 target 端多余文件，默认 `false`。
+- plan 返回 `plan_id`、过期时间（10 分钟）和 itemize 摘要：
+
+```json
+{
+  "plan_id": "...",
+  "expires_at": "...",
+  "itemize": { "add": 12, "update": 3, "delete": 0, "sample": [">f+++++++++ notes/a.txt", ".f+++++++++ notes/b.txt"] }
+}
+```
+
+- apply 走通用的 `POST /api/v1/plans/{plan_id}/apply`，返回 `202` + Job，见「危险操作」。计划过期或指纹变化返回 `PLAN_STALE`。
+- v0.2 只有手动触发，没有定时端点；调度模型定稿后另加。
+
 ## 错误
 
 ```json
@@ -82,7 +215,13 @@ v0.1 没有这类操作。流程：
 | `INVALID_REQUEST` | 请求体或参数非法 |
 | `UNSUPPORTED` | 该主机不具备此能力 |
 | `RATE_LIMITED` | 认证尝试过于频繁 |
-| `INTERNAL` | 服务端内部错误 |
+| `NOT_IMPLEMENTED` | 端点属于后续版本（v0.1 调用 v0.2 端点），HTTP `501` |
+| `PATH_NOT_ALLOWED` | 路径越出 allowed-dirs 条目、含 `..` 或指向不存在的路径，HTTP `403` |
+| `FILE_NOT_FOUND` | 请求的文件或目录不存在，HTTP `404` |
+| `UPLOAD_TOO_LARGE` | 上传超过单文件大小上限，HTTP `413` |
+| `TARGET_EXISTS` | 上传时 `conflict: "fail"` 且目标同名文件已存在，HTTP `409` |
+
+`PATH_NOT_ALLOWED` 覆盖「路径不合法」和「路径越权」两种情况，客户端不需要区分；服务端对两者都写审计。文件端点的认证与其他端点相同：Web Cookie + CSRF、设备令牌，见「认证」。
 
 ## 认证
 
