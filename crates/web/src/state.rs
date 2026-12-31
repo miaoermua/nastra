@@ -184,6 +184,10 @@ pub struct AppState {
     journal_follow: Arc<tokio::sync::OnceCell<()>>,
     /// Capability registry used to evaluate module manifest conditions.
     pub capabilities: CapabilityRegistry,
+    /// Capability probe evaluator (real host probes in production, fake in
+    /// tests). Shared so the shares routes and module manifests see the same
+    /// view of installed backends.
+    pub probe: Arc<dyn ProbeEvaluator + Send + Sync>,
     /// Socket directory for out-of-process module backends; `None` uses
     /// [`crate::modules_proxy::MODULE_SOCK_DIR`].
     pub module_sock_dir: Option<std::path::PathBuf>,
@@ -327,6 +331,7 @@ impl AppState {
             journal_follow: Arc::new(tokio::sync::OnceCell::new()),
             capabilities: CapabilityRegistry::builtin()
                 .expect("built-in capability registry is malformed"),
+            probe: Arc::new(HostProbe),
             module_sock_dir: std::env::var_os(crate::modules_proxy::MODULE_SOCK_DIR_ENV)
                 .map(std::path::PathBuf::from),
         };
@@ -366,7 +371,6 @@ impl AppState {
             }
         };
         let distro = distro_key();
-        let evaluator = HostProbe;
         let mut modules = self.modules.write().unwrap();
         for manifest in manifests {
             if modules.contains_key(&manifest.id) {
@@ -374,13 +378,14 @@ impl AppState {
                 // their seeded state; the manifest only confirms presence.
                 continue;
             }
-            let state = module_manifest_state(&manifest, &self.capabilities, &distro, &evaluator);
+            let state =
+                module_manifest_state(&manifest, &self.capabilities, &distro, self.probe.as_ref());
             let reason = if state == ModuleState::Unavailable {
                 Some(module_unavailable_reason(
                     &manifest,
                     &self.capabilities,
                     &distro,
-                    &evaluator,
+                    self.probe.as_ref(),
                 ))
             } else {
                 None
@@ -692,7 +697,7 @@ fn module_manifest_state(
     manifest: &Manifest,
     registry: &CapabilityRegistry,
     distro: &str,
-    evaluator: &impl ProbeEvaluator,
+    evaluator: &(impl ProbeEvaluator + ?Sized),
 ) -> ModuleState {
     for condition in &manifest.conditions {
         if let Some(path) = &condition.path_exists
@@ -741,7 +746,7 @@ fn module_unavailable_reason(
     manifest: &Manifest,
     registry: &CapabilityRegistry,
     distro: &str,
-    evaluator: &impl ProbeEvaluator,
+    evaluator: &(impl ProbeEvaluator + ?Sized),
 ) -> String {
     for condition in &manifest.conditions {
         if let Some(path) = &condition.path_exists

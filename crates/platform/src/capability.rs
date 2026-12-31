@@ -247,7 +247,12 @@ impl CapabilityRegistry {
 
     /// Evaluate one capability. Unknown capabilities report unavailable with
     /// no package hints (per `docs/modules.md`, patches are welcome).
-    pub fn probe(&self, name: &str, distro: &str, evaluator: &impl ProbeEvaluator) -> ProbeOutcome {
+    pub fn probe(
+        &self,
+        name: &str,
+        distro: &str,
+        evaluator: &(impl ProbeEvaluator + ?Sized),
+    ) -> ProbeOutcome {
         match self.get(name) {
             Some(cap) => {
                 let result = evaluator.evaluate(&cap.probe);
@@ -272,7 +277,7 @@ impl CapabilityRegistry {
         &self,
         required: &[String],
         distro: &str,
-        evaluator: &impl ProbeEvaluator,
+        evaluator: &(impl ProbeEvaluator + ?Sized),
     ) -> Vec<ProbeOutcome> {
         required
             .iter()
