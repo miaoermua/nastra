@@ -76,12 +76,14 @@ fn is_permission_name(s: &str) -> bool {
     }
 }
 
-/// Validate a namespaced capability name: `<namespace>.<name>`, lowercase ASCII
-/// segments separated by a single dot, e.g. `container.docker-api`.
+/// Validate a namespaced capability name: `<namespace>.<name>` or
+/// `<namespace>.<group>.<name>`, lowercase ASCII segments separated by single
+/// dots, e.g. `container.docker-api` or `storage.fs.detect`.
 pub fn is_capability_name(s: &str) -> bool {
-    let mut parts = s.split('.');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(ns), Some(name), None) => is_kebab_id(ns) && is_kebab_id(name),
+    let parts: Vec<&str> = s.split('.').collect();
+    match parts.as_slice() {
+        [ns, name] => is_kebab_id(ns) && is_kebab_id(name),
+        [ns, group, name] => is_kebab_id(ns) && is_kebab_id(group) && is_kebab_id(name),
         _ => false,
     }
 }
@@ -243,7 +245,8 @@ height = 640
             "Container.Docker-Api",
             "container.",
             ".docker",
-            "a.b.c",
+            "a.b.c.d",
+            "storage.",
         ] {
             assert!(!is_capability_name(bad), "should reject {bad}");
         }
@@ -251,6 +254,9 @@ height = 640
         assert!(is_capability_name("storage.btrfs"));
         assert!(is_capability_name("virtualization.libvirt"));
         assert!(is_capability_name("logging.journald"));
+        // Three-segment names are allowed for grouped capabilities.
+        assert!(is_capability_name("storage.fs.detect"));
+        assert!(is_capability_name("a.b.c"));
     }
 
     #[test]
