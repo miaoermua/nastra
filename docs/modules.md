@@ -32,7 +32,7 @@ providers = ["docker", "external"]
 
 [[conditions]]
 path_exists = "/run/docker.sock"
-package = "docker-ce | docker.io"
+requires = ["container.docker-api"]
 
 [window]
 width = 960
@@ -40,6 +40,25 @@ height = 640
 ```
 
 条件不满足时模块显示为 `unavailable`，并提示缺少的软件包。
+
+`requires` 写的是**能力名**，不是发行版包名。能力名带命名空间、发行版无关：`container.docker-api`、`storage.btrfs`、`virtualization.libvirt`、`logging.journald`。
+
+能力怎么检测、各系统装哪些包，全部登记在 `platform/` 的能力注册表里：
+
+```toml
+[capabilities."container.docker-api"]
+probe = { type = "unix-socket", path = "/run/docker.sock" }
+packages.debian = ["docker.io"]
+packages.fedora = ["docker-ce", "docker-ce-cli", "containerd.io"]
+```
+
+三条规则：
+
+- 检测优先用运行时探针（socket、API、命令输出），包是否安装只作参考——装了 `docker.io` 不等于服务在跑、API 能用。
+- 一个能力可以由多个包共同提供，所以映射是列表，不是“任选其一”。
+- 用户已经装了 Docker、libvirt 或 SMB，直接用。Nastra 不为了启动模块去装软件、起服务或改系统配置。
+
+`platform/` 认不出的能力按“条件不满足”处理，并在提示里说明该发行版还没有映射，接受补丁。
 
 ## 两种运行方式，一套接口
 
@@ -108,7 +127,7 @@ height = 640
 | 存储 | 磁盘、SMART、Btrfs/ZFS 状态 | 外部服务 | v0.2 |
 | 快照 | Btrfs、ZFS | 外部服务 | v0.2 |
 | 共享 | SMB、NFS | 外部服务 | v0.2 |
-| 系统更新 | apt | 可禁用 | v0.3 |
+| 系统更新 | 各系统自带包管理器 | 可禁用 | v0.3 |
 | 备份 | restic | 外部服务 | v0.3 |
 | 容器 | Docker 轻量管理 | 1Panel、DPanel、Portainer | v0.4 |
 | 应用商店 | Compose 模板，Git 仓库作源 | 外部服务 | v0.4 |

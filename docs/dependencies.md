@@ -20,7 +20,7 @@ Linux 上已有成熟实现的，直接用。只自己写 Nastra 独有的部分
 | 文件系统 | `btrfs`、`zfs`、`zpool` 命令 | 直接调用 ioctl |
 | 定时快照与保留策略 | snapper（Btrfs）、sanoid（ZFS） | 自己写调度和清理 |
 | 共享 | Samba、内核 NFS | 自己实现协议 |
-| 系统更新 | apt；其他发行版由社区适配 | 自己解析软件源 |
+| 系统更新 | 各系统自带的包管理器（apt、dnf、pacman、zypper），由 `platform/` 统一 | 自己解析软件源 |
 | 备份 | restic | 自定义备份格式 |
 | 容器 | Docker API（bollard）、`docker compose` | 自己解析 Compose |
 | 虚拟机 | libvirt 或 Incus | 直接管理 QEMU |
@@ -40,17 +40,34 @@ axum、tokio、tower-http、turso、zbus、serde、utoipa、clap、tracing、thi
 
 密码哈希、TLS、会话令牌的随机数一律使用现成库，不自己实现。
 
+## 打包
+
+一个二进制，多种打包格式。发行版差异只体现在元数据里。
+
+| 格式 | 覆盖 | 阶段 |
+|---|---|---|
+| deb | Debian、Ubuntu 及衍生版 | v0.1 |
+| 通用安装脚本 | 其他发行版：检测系统与架构、下载官方二进制、校验签名、装到约定目录、写 systemd unit | v0.1 |
+| rpm | Fedora、openSUSE、AlmaLinux / Rocky | v0.2 |
+| AUR PKGBUILD | Arch（官方提供源码与 PKGBUILD，社区维护上传） | v0.2 |
+
+安装脚本不是第三套实现：它复用同一套目录约定、systemd unit 和升级逻辑，只是不走包管理器。校验 SHA-256 和发布签名，不只看 HTTPS；检测不通过就停下并说明原因，不擅自改系统。
+
+deb 和 rpm 共享同一组二进制、配置、unit 和目录，差别只在打包元数据和依赖声明，不为 rpm 单独维护一套运行时。
+
+不做 Flatpak 和 AppImage：它们把程序关进沙箱，而 Nastra 要管理系统服务和磁盘，沙箱等于自断能力。
+
 ## 系统依赖怎么装
 
-deb 包只硬依赖 systemd，其余为推荐或建议安装：
+只硬依赖 systemd，其余按能力分级，包名按当前发行版写（同一个能力在不同系统名字不同，映射见 `platform/`）：
 
-| 级别 | 包 |
+| 级别 | 内容 |
 |---|---|
 | Depends | systemd |
 | Recommends | smartmontools |
 | Suggests | btrfs-progs、zfsutils-linux、samba、nfs-kernel-server、snapper、sanoid、restic、docker |
 
-缺少依赖时，对应模块显示为 `unavailable`，并告诉用户缺哪个包。Nastra 不会自动安装。
+缺少依赖时，对应模块显示为 `unavailable`，并告诉用户缺哪个包——名字由 `platform/` 按当前系统解析，不把清单里的能力名直接甩给用户。Nastra 不会自动安装依赖。
 
 ## 数据库：Turso
 
