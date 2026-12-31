@@ -1,20 +1,37 @@
 import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
-import { Blocks, Gauge, HardDrive, Network, Users, type LucideIcon } from "lucide-react";
+import { Blocks, Gauge, HardDrive, Image, Network, Users, type LucideIcon } from "lucide-react";
 import { cn } from "@nastra/ui";
 
 export {
+  DECOR_EFFECTS,
   DEFAULT_SETTINGS,
+  DEFAULT_WALLPAPER,
   SETTINGS_STORAGE_KEY,
+  WALLPAPER_FITS,
+  WALLPAPER_RESOLUTIONS,
   WIDGET_IDS,
+  useResolvedTheme,
   useSettingsStore,
+  useWallpaperStore,
   useWidgetsStore,
   type ClientSettings,
+  type DecorEffectId,
+  type WallpaperConfig,
+  type WallpaperFit,
+  type WallpaperSettings,
 } from "./store";
 
 /** Fixed order of the settings sidebar (docs/design.md). */
-export const SETTINGS_SECTIONS = ["overview", "storage", "network", "users", "apps"] as const;
+export const SETTINGS_SECTIONS = [
+  "overview",
+  "storage",
+  "network",
+  "users",
+  "apps",
+  "desktop",
+] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const SECTION_ICONS: Record<SettingsSection, LucideIcon> = {
@@ -23,6 +40,7 @@ const SECTION_ICONS: Record<SettingsSection, LucideIcon> = {
   network: Network,
   users: Users,
   apps: Blocks,
+  desktop: Image,
 };
 
 // One lazy page per section so opening settings only loads the visible panel.
@@ -32,6 +50,7 @@ const SECTION_PAGES: Record<SettingsSection, LazyExoticComponent<ComponentType>>
   network: lazy(() => import("./pages/NetworkPage")),
   users: lazy(() => import("./pages/UsersPage")),
   apps: lazy(() => import("./pages/AppsPage")),
+  desktop: lazy(() => import("./pages/DesktopPage")),
 };
 
 function isSettingsSection(value: string | undefined): value is SettingsSection {
