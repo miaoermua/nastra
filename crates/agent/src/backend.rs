@@ -292,18 +292,21 @@ impl SystemdBackend for ZbusSystemdBackend {
 
     async fn list_units(&self) -> Result<Vec<ServiceUnit>, BackendError> {
         let message = self.call_manager("ListUnits", &()).await?;
-        // The D-Bus reply type from `ListUnits`: eight scalar columns per
-        // unit, straight from the systemd manager interface.
+        // The D-Bus reply type from `ListUnits` (systemd 257): nine columns
+        // per unit. Older systemd (≤255) returned eight (`soss ssu o`); the
+        // extra `s` after the unit path is the unit-file state, and the job
+        // columns moved. We only need name, description, load/active/sub.
         #[allow(clippy::type_complexity)]
         let rows: Vec<(
-            String,
-            zbus::zvariant::OwnedObjectPath,
-            String,
-            String,
-            String,
-            String,
-            u32,
-            zbus::zvariant::OwnedObjectPath,
+            String,                          // unit name
+            zbus::zvariant::OwnedObjectPath, // unit object path
+            String,                          // unit-file state (new in 257, unused)
+            String,                          // description
+            String,                          // load state
+            String,                          // active state
+            String,                          // sub state
+            u32,                             // job id
+            zbus::zvariant::OwnedObjectPath, // job object path
         )> = message
             .body()
             .deserialize()
@@ -311,15 +314,17 @@ impl SystemdBackend for ZbusSystemdBackend {
         Ok(rows
             .into_iter()
             .map(
-                |(name, _path, description, load, active, sub, _job_id, _job_path)| ServiceUnit {
-                    name,
-                    description,
-                    active_state: active,
-                    sub_state: sub,
-                    load_state: load,
-                    // ListUnits does not carry unit-file state; a status read
-                    // fills `enabled` precisely.
-                    enabled: false,
+                |(name, _path, _file_state, description, load, active, sub, _job_id, _job_path)| {
+                    ServiceUnit {
+                        name,
+                        description,
+                        active_state: active,
+                        sub_state: sub,
+                        load_state: load,
+                        // ListUnits does not carry unit-file state; a status
+                        // read fills `enabled` precisely.
+                        enabled: false,
+                    }
                 },
             )
             .collect())
