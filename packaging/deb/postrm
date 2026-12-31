@@ -1,0 +1,16 @@
+#!/bin/sh
+# postrm for the nastra deb package. Uninstall never touches user data
+# (docs/setup.md): /etc/nastra and /var/lib/nastra stay unless purged.
+set -e
+
+case "$1" in
+  remove|upgrade|failed-upgrade)
+    systemctl --quiet daemon-reload || true
+    ;;
+  purge)
+    rm -rf /run/nastra
+    # /etc/nastra and /var/lib/nastra are intentionally kept (docs/setup.md).
+    ;;
+esac
+
+exit 0

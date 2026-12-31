@@ -1,0 +1,20 @@
+[Unit]
+Description=Nastra privileged agent (systemd operations over local socket)
+Documentation=https://github.com/miaoermua/nastra
+After=dbus.socket
+Requires=dbus.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nastra-agent
+# Peer-UID enforcement: which UID may talk to /run/nastra/agent.sock.
+EnvironmentFile=-/etc/nastra/agent.env
+RuntimeDirectory=nastra
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=2s
+# Performance budget (docs/architecture.md): agent RSS <= 40 MiB.
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

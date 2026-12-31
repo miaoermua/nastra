@@ -1,0 +1,38 @@
+#!/bin/sh
+# postinst for the nastra deb package.
+set -e
+
+case "$1" in
+  configure)
+    # Runtime directories (docs/setup.md layout).
+    mkdir -p /etc/nastra/files /var/lib/nastra /run/nastra /usr/share/nastra/web
+
+    # Config template; never overwrite an existing one (docs/setup.md upgrade).
+    if [ ! -f /etc/nastra/nastra.toml ]; then
+      cat > /etc/nastra/nastra.toml <<'EOF'
+[server]
+listen = "0.0.0.0:8443"
+
+[logging]
+level = "info"
+EOF
+    fi
+
+    # Allowed roots for the files module: empty by default (admin adds them).
+    if [ ! -f /etc/nastra/files/allowed-dirs ]; then
+      : > /etc/nastra/files/allowed-dirs
+    fi
+
+    # v0.1 runs both services as root so nastra-files can drop to target
+    # UIDs; the agent authorizes peers by UID (default 0 = root).
+    printf 'NASTRA_AGENT_WEB_UID=0\n' > /etc/nastra/agent.env
+
+    systemctl daemon-reload
+    systemctl enable --quiet nastra-web.service nastra-agent.service || true
+    ;;
+
+  abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+esac
+
+exit 0

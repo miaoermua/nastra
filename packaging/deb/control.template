@@ -1,0 +1,14 @@
+Package: nastra
+Version: @VERSION@
+Section: admin
+Priority: optional
+Architecture: @ARCH@
+Maintainer: Nastra contributors <noreply@miaoer.net>
+Depends: systemd, rsync, util-linux, mdadm, smartmontools
+Description: Nastra Linux system management desktop
+ Nastra is a Linux-first system management desktop: nastra-web serves the
+ HTTP API and web desktop, nastra-agent performs privileged systemd
+ operations over a local Unix socket, nastra-files executes copy/move jobs,
+ and nastra is the CLI.
+ .
+ v0.1 ships glibc binaries only (baseline glibc >= 2.35) on systemd hosts.

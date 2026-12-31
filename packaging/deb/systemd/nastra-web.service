@@ -1,0 +1,17 @@
+[Unit]
+Description=Nastra web desktop and HTTP API
+Documentation=https://github.com/miaoermua/nastra
+After=network-online.target nastra-agent.service
+Wants=network-online.target nastra-agent.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nastra-web
+# v0.1 runs as root so nastra-files can drop to target UIDs; see postinst.
+Restart=on-failure
+RestartSec=2s
+# Performance budget (docs/architecture.md): idle RSS <= 80 MiB.
+MemoryMax=100M
+
+[Install]
+WantedBy=multi-user.target
