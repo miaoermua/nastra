@@ -35,6 +35,8 @@ pub enum ErrorCode {
     Unsupported,
     /// Too many authentication attempts.
     RateLimited,
+    /// Upload exceeds the per-file size limit.
+    UploadTooLarge,
 }
 
 impl ErrorCode {
@@ -51,6 +53,7 @@ impl ErrorCode {
             Self::Internal => "INTERNAL",
             Self::Unsupported => "UNSUPPORTED",
             Self::RateLimited => "RATE_LIMITED",
+            Self::UploadTooLarge => "UPLOAD_TOO_LARGE",
         }
     }
 }
