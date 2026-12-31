@@ -12,6 +12,7 @@
   backups/                    每日与迁移前备份
   certs/                      导入的证书
   keys/                       密钥（0600，仅 nastra 用户可读）
+  wallpapers/                 桌面壁纸缓存与上传（Bing 每日缓存放 7 天，安装脚本创建，属主 nastra:nastra）
 /run/nastra/
   agent.sock                  agent 的 Unix Socket
   modules/<id>.sock           独立进程模块的 Socket
