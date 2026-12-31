@@ -6,16 +6,16 @@ def ar_member(name: str, data: bytes) -> bytes:
     # GNU ar header: name(16) mtime(12) uid(6) gid(6) mode(8) size(10) fmag(2)
     header = (
         name.ljust(16).encode()
-        + b"0".ljust(12).encode()
-        + b"0".ljust(6).encode()
-        + b"0".ljust(6).encode()
-        + b"100644".ljust(8).encode()
-        + str(len(data)).encode().ljust(10).encode()
+        + b"0".ljust(12)
+        + b"0".ljust(6)
+        + b"0".ljust(6)
+        + b"100644".ljust(8)
+        + str(len(data)).encode().ljust(10)
         + b"`\n"
     )
     assert len(header) == 60
     padded = data + (b"\n" if len(data) % 2 else b"")
-    return header + data + (b"\n" if len(data) % 2 else b"")
+    return header + padded
 
 def main():
     out, *members = sys.argv[1:]

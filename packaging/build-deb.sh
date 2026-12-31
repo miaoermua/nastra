@@ -30,7 +30,8 @@ for bin in nastra-web nastra-agent nastra-files nastra; do
 done
 
 STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
+WORK="$(mktemp -d)"
+trap 'rm -rf "$STAGE" "$WORK"' EXIT
 
 # Install layout (docs/setup.md + task spec).
 mkdir -p "$STAGE/DEBIAN"
