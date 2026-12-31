@@ -26,7 +26,7 @@
 
 ## v0.2 存储
 
-终端、磁盘与 SMART（先只读）、Btrfs 与 ZFS 状态、快照、SMB 与 NFS。
+终端、磁盘与 SMART（先只读）、Btrfs 与 ZFS 状态、快照、SMB 与 NFS、同步（rsync 单向，手动触发，见[模块与 Provider](modules.md)）。
 
 同时发布 rpm 包和 Arch 的 PKGBUILD，把“通用第一”兑现到 deb 之外的系统。
 
