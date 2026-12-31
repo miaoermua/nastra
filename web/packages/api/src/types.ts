@@ -20,6 +20,7 @@ export const ERROR_CODES = [
   "UNSUPPORTED",
   "RATE_LIMITED",
   "TWO_FACTOR_REQUIRED",
+  "UPLOAD_TOO_LARGE",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number] | (string & {});
@@ -286,4 +287,36 @@ export interface NotificationList {
   items: NotificationItem[];
   unread_count: number;
   next_cursor?: string;
+}
+
+/** GET /api/v1/system/wallpaper/bing — cached Bing daily wallpaper state. */
+export interface BingWallpaperInfo {
+  /** Local date of the image, YYYY-MM-DD. */
+  date: string;
+  resolution: string;
+  /** API path of the cached file; null when nothing is cached yet. */
+  url: string | null;
+  title: string;
+  copyright: string;
+  copyright_link: string;
+  /** Remote Bing image URL the cache was fetched from. */
+  source_url: string | null;
+  cached: boolean;
+  /** Unix epoch seconds of the cached copy; 0 when unknown. */
+  cached_at: number;
+}
+
+export type WallpaperMediaKind = "image" | "video";
+
+/** POST /api/v1/settings/desktop/wallpaper (multipart) response. */
+export interface UploadedWallpaper {
+  id: string;
+  kind: WallpaperMediaKind;
+  /** Original filename, for display only. */
+  name: string;
+  size_bytes: number;
+  /** API path of the stored file. */
+  url: string;
+  /** API path of the poster frame (videos only). */
+  poster_url: string | null;
 }
