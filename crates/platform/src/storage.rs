@@ -401,7 +401,10 @@ pub fn parse_zpool_list(text: &str) -> Vec<ArrayInfo> {
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
             let name = parts.next()?;
-            let size = parts.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let size = parts
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
             let state = parts.next().unwrap_or("unknown");
             Some(ArrayInfo {
                 id: format!("zpool/{name}"),
@@ -414,6 +417,52 @@ pub fn parse_zpool_list(text: &str) -> Vec<ArrayInfo> {
             })
         })
         .collect()
+}
+
+// --- rsync itemize ---------------------------------------------------------
+
+/// Counts from `rsync --itemize-changes` (`docs/api.md`, sync plan).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ItemizeSummary {
+    pub add: u64,
+    pub update: u64,
+    pub delete: u64,
+    pub sample: Vec<String>,
+}
+
+/// Summarize `rsync --itemize-changes` output.
+///
+/// Lines look like `>f+++++++++ notes/a.txt` (new file), `>f.st...... a.txt`
+/// (updated), `*deleting   old.txt`. Lines starting with `.` report no change
+/// and are ignored; `cd`/`hd` style directory/hardlink updates count as
+/// updates.
+pub fn parse_itemize(text: &str) -> ItemizeSummary {
+    let mut summary = ItemizeSummary::default();
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        if line.trim().is_empty() {
+            continue;
+        }
+        let first = line.chars().next().unwrap_or('.');
+        if first == '.' {
+            continue;
+        }
+        if line.starts_with("*deleting") {
+            summary.delete += 1;
+        } else if first == '>' || first == '<' || first == 'c' || first == 'h' {
+            if line.contains("+++++++++") {
+                summary.add += 1;
+            } else {
+                summary.update += 1;
+            }
+        } else {
+            continue;
+        }
+        if summary.sample.len() < 5 {
+            summary.sample.push(line.trim().to_string());
+        }
+    }
+    summary
 }
 
 // --- runtime helpers -------------------------------------------------------
@@ -684,6 +733,27 @@ mod tests {
         let arrays = list_arrays(&runner);
         assert_eq!(arrays.len(), 1);
         assert_eq!(arrays[0].kind, "mdadm");
+    }
+
+    #[test]
+    fn itemize_summary_counts_add_update_and_delete() {
+        let text = ">f+++++++++ notes/a.txt
+>f+++++++++ notes/b.txt
+>f.st...... notes/c.txt
+.f...p.... notes/same.txt
+*deleting   notes/old.txt
+cd+++++++++ newdir/";
+        let summary = parse_itemize(text);
+        assert_eq!(summary.add, 3);
+        assert_eq!(summary.update, 1);
+        assert_eq!(summary.delete, 1);
+        assert_eq!(summary.sample.len(), 5);
+        assert_eq!(summary.sample[0], ">f+++++++++ notes/a.txt");
+        assert_eq!(summary.sample[3], "*deleting   notes/old.txt");
+        assert_eq!(summary.sample[4], "cd+++++++++ newdir/");
+
+        let empty = parse_itemize("");
+        assert_eq!(empty, ItemizeSummary::default());
     }
 
     #[test]
