@@ -5,10 +5,12 @@
 //! skeleton: peer-credential enforcement and zbus/systemd integration are
 //! still to be added for Linux.
 
+#[allow(dead_code)]
 mod backend;
+#[allow(dead_code)]
 mod logfanout;
 
-use backend::{is_valid_unit_name, BackendError, MockBackend, SystemdBackend, SystemdStubBackend, UnitOp};
+use backend::{is_valid_unit_name, BackendError, SystemdBackend, SystemdStubBackend, UnitOp};
 use nastra_protocol::{AgentRequest, ApiError, ErrorCode};
 use std::path::Path;
 use std::sync::Arc;
@@ -133,6 +135,7 @@ async fn main() -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use backend::MockBackend;
 
     #[test]
     fn dispatch_accepts_all_five_variants() {
