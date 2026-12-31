@@ -63,7 +63,7 @@ async fn main() -> std::io::Result<()> {
     if has_users {
         info!("accounts exist; first-boot initialization code not needed");
     } else {
-        info!(init_code = %state.init_code, "first-boot initialization code");
+        info!(init_code = %state.current_init_code(), "first-boot initialization code");
     }
 
     // Precedence per docs/config.md: NASTRA_WEB_ADDR env override, then

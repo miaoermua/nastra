@@ -172,7 +172,11 @@ async fn login(
     match state.db.user_by_name("admin").await {
         Err(e) => return db_error(e),
         Ok(None) => match &body.init_code {
-            Some(code) if code == &state.init_code && !body.password.is_empty() => {
+            Some(code)
+                if code == &state.current_init_code()
+                    && !code.is_empty()
+                    && !body.password.is_empty() =>
+            {
                 let password_hash = match nastra_core::hash_password(&body.password) {
                     Ok(hash) => hash,
                     Err(e) => {
@@ -193,6 +197,12 @@ async fn login(
                 if let Err(e) = state.db.create_user(&new_user).await {
                     return db_error(e);
                 }
+                // The init code is single-use: drop it once the admin
+                // account exists (docs/security.md).
+                if let Err(e) = state.db.delete_setting("init_code").await {
+                    return db_error(e);
+                }
+                state.init_code.write().unwrap().clear();
                 state.login_limiter.reset(&key);
             }
             _ => {
@@ -702,7 +712,7 @@ mod tests {
         let body = serde_json::json!({
             "username": "admin",
             "password": "test-password",
-            "init_code": state.init_code
+            "init_code": state.current_init_code()
         });
         let resp = send(
             app,

@@ -177,7 +177,9 @@ pub struct AppState {
     /// Shared sysinfo handle for the resource snapshot endpoint; kept between
     /// polls so CPU percentages are a delta against the previous call.
     pub sys: Arc<Mutex<sysinfo::System>>,
-    pub init_code: String,
+    /// First-boot initialization code; empty once consumed. Behind a lock so
+    /// the login handler can clear it after creating the admin account.
+    pub init_code: Arc<RwLock<String>>,
     /// Lazily started `journalctl -f` bridge feeding the log SSE stream.
     journal_follow: Arc<tokio::sync::OnceCell<()>>,
     /// Capability registry used to evaluate module manifest conditions.
@@ -215,9 +217,11 @@ fn job_from_record(record: &JobRecord) -> Job {
 
 impl AppState {
     /// Build state on top of an opened, migrated database: seeds the built-in
-    /// module list, applies the stored enable/disable intent, and generates a
-    /// random first-boot initialization code (per `docs/security.md`, no
-    /// default password). The code is logged to the local console by `main`.
+    /// module list, applies the stored enable/disable intent, and loads or
+    /// generates the first-boot initialization code (per `docs/security.md`,
+    /// no default password). The code is stored in the settings table so it
+    /// survives restarts until the admin account is created, and is logged to
+    /// the local console by `main`.
     pub async fn open(db: Db) -> Result<Self, DbError> {
         let (events, _) = broadcast::channel(256);
         let (log_events, _) = broadcast::channel(1024);
@@ -309,7 +313,7 @@ impl AppState {
             log_events,
             notification_events,
             sys: Arc::new(Mutex::new(system)),
-            init_code: uuid::Uuid::new_v4().simple().to_string(),
+            init_code: Arc::new(RwLock::new(uuid::Uuid::new_v4().simple().to_string())),
             journal_follow: Arc::new(tokio::sync::OnceCell::new()),
             capabilities: CapabilityRegistry::builtin()
                 .expect("built-in capability registry is malformed"),
@@ -318,6 +322,7 @@ impl AppState {
         };
         state.load_module_intent().await?;
         state.load_module_manifests();
+        state.load_or_create_init_code().await?;
         Ok(state)
     }
 
@@ -469,6 +474,39 @@ impl AppState {
             csrf_token: r.csrf_token,
             expires_at: r.expires_at,
         }))
+    }
+
+    /// Load the stored first-boot initialization code, generating and
+    /// persisting one when absent. Once any account exists the code is
+    /// consumed and this returns an empty string (docs/security.md: the code
+    /// is single-use and only needed before the admin account exists).
+    pub async fn load_or_create_init_code(&self) -> Result<(), DbError> {
+        let existing = self.db.get_setting("init_code").await?;
+        let has_users = self.db.count_users().await? > 0;
+        match existing {
+            Some(code) if !has_users => {
+                *self.init_code.write().unwrap() = code;
+            }
+            Some(_) => {
+                // Accounts exist: the code can never be used again.
+                self.db.delete_setting("init_code").await?;
+                self.init_code.write().unwrap().clear();
+            }
+            None if has_users => {
+                self.init_code.write().unwrap().clear();
+            }
+            None => {
+                let generated = self.init_code.read().unwrap().clone();
+                self.db.set_setting("init_code", &generated).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Current initialization code for `main` to log and for the login
+    /// handler to compare against.
+    pub fn current_init_code(&self) -> String {
+        self.init_code.read().unwrap().clone()
     }
 
     pub fn emit_event(&self, event: Event) {

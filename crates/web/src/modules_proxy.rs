@@ -280,7 +280,7 @@ mod tests {
         let body = serde_json::json!({
             "username": "admin",
             "password": "correct-horse",
-            "init_code": state.init_code,
+            "init_code": state.current_init_code(),
         });
         let resp = app
             .clone()

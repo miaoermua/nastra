@@ -142,7 +142,13 @@ async fn services_list_requires_auth_and_returns_units() {
     let anon = send(&t.app, request(Method::GET, "/api/v1/services", "", None)).await;
     assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
 
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
     let resp = send(
         &t.app,
         request(Method::GET, "/api/v1/services", &session, Some(&csrf)),
@@ -157,7 +163,13 @@ async fn services_list_requires_auth_and_returns_units() {
 #[tokio::test]
 async fn service_action_creates_job_and_notification() {
     let t = app().await;
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
 
     // CSRF header is required on mutating calls.
     let no_csrf = send(
@@ -246,7 +258,13 @@ async fn service_action_creates_job_and_notification() {
 #[tokio::test]
 async fn ordinary_users_may_read_but_not_manage() {
     let t = app().await;
-    let _admin = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let _admin = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
     let user = NewUser {
         username: "viewer".into(),
         password_hash: nastra_core::hash_password("viewer-password").unwrap(),
@@ -290,7 +308,13 @@ async fn resources_snapshot_has_the_documented_shape() {
     .await;
     assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
 
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
     let resp = send(
         &t.app,
         request(
@@ -333,7 +357,13 @@ async fn resources_snapshot_has_the_documented_shape() {
 #[tokio::test]
 async fn notifications_paging_unread_filter_and_read_flow() {
     let t = app().await;
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
     for i in 0..3 {
         notifications::notify(
             &t.state,
@@ -483,7 +513,13 @@ async fn notifications_stream_pushes_notification_new() {
     use tokio_stream::StreamExt;
 
     let t = app().await;
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
 
     let anon = send(
         &t.app,
@@ -559,7 +595,13 @@ async fn storage_endpoints_require_auth_and_return_documented_shapes() {
         let resp = send(&t.app, request(Method::GET, path, "", None)).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{path}");
     }
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
 
     let resp = send(
         &t.app,
@@ -603,7 +645,13 @@ async fn storage_endpoints_require_auth_and_return_documented_shapes() {
 #[tokio::test]
 async fn storage_sync_rule_crud_round_trip() {
     let t = app().await;
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
 
     // CSRF is required to create a rule.
     let create = serde_json::json!({
@@ -822,7 +870,13 @@ async fn files_roots_entries_upload_download_and_copy() {
         .unwrap()
         .state = ModuleState::Active;
 
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
 
     // roots
     let resp = send(
@@ -1080,7 +1134,13 @@ async fn files_roots_entries_upload_download_and_copy() {
 #[tokio::test]
 async fn device_token_create_list_and_revoke() {
     let t = app().await;
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
 
     // Create: the raw token is returned exactly once.
     let resp = send(
@@ -1150,7 +1210,13 @@ async fn device_token_create_list_and_revoke() {
 #[tokio::test]
 async fn device_tokens_are_per_user() {
     let t = app().await;
-    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
     let resp = send(
         &t.app,
         json_request(
@@ -1210,4 +1276,53 @@ async fn device_tokens_are_per_user() {
         .body(Body::empty())
         .unwrap();
     assert_eq!(send(&t.app, bearer).await.status(), StatusCode::OK);
+}
+
+// --- first-boot initialization code -----------------------------------------
+
+#[tokio::test]
+async fn init_code_survives_restart_and_is_consumed() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || async {
+        let db = nastra_core::db::Db::open(dir.path().join("nastra.db"))
+            .await
+            .unwrap();
+        db.migrate().await.unwrap();
+        AppState::open(db).await.unwrap()
+    };
+
+    // First boot: code is generated and persisted.
+    let state = open().await;
+    let code = state.current_init_code();
+    assert!(!code.is_empty());
+
+    // Restart: the same code is served, not a fresh one.
+    let state = open().await;
+    assert_eq!(state.current_init_code(), code);
+
+    // Initialization consumes the code and clears it from the database.
+    let body = serde_json::json!({
+        "username": "admin",
+        "password": "test-password",
+        "init_code": code
+    });
+    let app = crate::router(state.clone());
+    let resp = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-forwarded-for", "127.0.0.1")
+            .body(Body::from(serde_json::to_vec(&body).unwrap()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(state.current_init_code(), "");
+    assert!(state.db.get_setting("init_code").await.unwrap().is_none());
+
+    // A later restart keeps it empty: no account can be re-initialized.
+    let state = open().await;
+    assert_eq!(state.current_init_code(), "");
 }
