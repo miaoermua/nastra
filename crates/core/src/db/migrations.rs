@@ -114,4 +114,27 @@ CREATE INDEX idx_plans_status ON plans(status);
 CREATE INDEX idx_plans_expires ON plans(expires_at);
 "#,
     },
+    Migration {
+        version: 4,
+        name: "notifications_and_sync_rules",
+        sql: r#"
+CREATE TABLE notifications (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    level TEXT NOT NULL DEFAULT 'info' CHECK (level IN ('info', 'warning', 'error')),
+    link TEXT,
+    created_at INTEGER NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX idx_notifications_username_created ON notifications(username, created_at);
+CREATE INDEX idx_notifications_unread ON notifications(username, read);
+
+ALTER TABLE sync_rules ADD COLUMN name TEXT;
+ALTER TABLE sync_rules ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'local';
+ALTER TABLE sync_rules ADD COLUMN delete_extra INTEGER NOT NULL DEFAULT 0;
+"#,
+    },
 ];

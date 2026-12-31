@@ -8,8 +8,15 @@ use super::{int_col, opt_int_col, opt_text_col, text_col, Db, DbError};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncRule {
     pub id: String,
+    /// Human-readable rule name (`name` in `docs/api.md`).
+    pub name: Option<String>,
     pub source: String,
+    /// Target path for `local` targets.
     pub destination: String,
+    /// `local` or `remote` (docs/api.md, "同步规则").
+    pub target_kind: String,
+    /// Whether target-side extras may be deleted; off by default.
+    pub delete_extra: bool,
     pub enabled: bool,
     pub last_success_at: Option<u64>,
     pub last_result: Option<String>,
@@ -20,23 +27,29 @@ pub struct SyncRule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncRuleInput {
     pub id: String,
+    pub name: Option<String>,
     pub source: String,
     pub destination: String,
+    pub target_kind: String,
+    pub delete_extra: bool,
     pub enabled: bool,
 }
 
-const RULE_COLUMNS: &str =
-    "id, source, destination, enabled, last_success_at, last_result, created_at";
+const RULE_COLUMNS: &str = "id, name, source, destination, target_kind, delete_extra, enabled, \
+     last_success_at, last_result, created_at";
 
 fn row_to_rule(row: &turso::Row) -> Result<SyncRule, DbError> {
     Ok(SyncRule {
         id: text_col(row, 0)?,
-        source: text_col(row, 1)?,
-        destination: text_col(row, 2)?,
-        enabled: int_col(row, 3)? != 0,
-        last_success_at: opt_int_col(row, 4)?.map(|v| v as u64),
-        last_result: opt_text_col(row, 5)?,
-        created_at: int_col(row, 6)? as u64,
+        name: opt_text_col(row, 1)?,
+        source: text_col(row, 2)?,
+        destination: text_col(row, 3)?,
+        target_kind: text_col(row, 4)?,
+        delete_extra: int_col(row, 5)? != 0,
+        enabled: int_col(row, 6)? != 0,
+        last_success_at: opt_int_col(row, 7)?.map(|v| v as u64),
+        last_result: opt_text_col(row, 8)?,
+        created_at: int_col(row, 9)? as u64,
     })
 }
 
@@ -44,18 +57,55 @@ impl Db {
     pub async fn create_sync_rule(&self, input: &SyncRuleInput, now: u64) -> Result<(), DbError> {
         let conn = self.conn().await;
         conn.execute(
-            "INSERT INTO sync_rules (id, source, destination, direction, enabled, last_success_at, last_result, created_at)
-             VALUES (?1, ?2, ?3, 'one-way', ?4, NULL, NULL, ?5)",
+            "INSERT INTO sync_rules (id, name, source, destination, target_kind, delete_extra,
+                                     direction, enabled, last_success_at, last_result, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'one-way', ?7, NULL, NULL, ?8)",
             (
                 input.id.clone(),
+                input.name.clone(),
                 input.source.clone(),
                 input.destination.clone(),
+                input.target_kind.clone(),
+                i64::from(input.delete_extra),
                 i64::from(input.enabled),
                 now as i64,
             ),
         )
         .await?;
         Ok(())
+    }
+
+    /// Update the editable fields of a rule. Returns `false` when the id is
+    /// unknown.
+    pub async fn update_sync_rule(&self, input: &SyncRuleInput) -> Result<bool, DbError> {
+        let conn = self.conn().await;
+        let changed = conn
+            .execute(
+                "UPDATE sync_rules SET
+                    name = ?2, source = ?3, destination = ?4, target_kind = ?5,
+                    delete_extra = ?6, enabled = ?7
+                 WHERE id = ?1",
+                (
+                    input.id.clone(),
+                    input.name.clone(),
+                    input.source.clone(),
+                    input.destination.clone(),
+                    input.target_kind.clone(),
+                    i64::from(input.delete_extra),
+                    i64::from(input.enabled),
+                ),
+            )
+            .await?;
+        Ok(changed > 0)
+    }
+
+    /// Delete a rule. Returns `false` when the id is unknown.
+    pub async fn delete_sync_rule(&self, id: &str) -> Result<bool, DbError> {
+        let conn = self.conn().await;
+        let changed = conn
+            .execute("DELETE FROM sync_rules WHERE id = ?1", (id,))
+            .await?;
+        Ok(changed > 0)
     }
 
     pub async fn sync_rule_by_id(&self, id: &str) -> Result<Option<SyncRule>, DbError> {
@@ -122,8 +172,11 @@ mod tests {
         db.create_sync_rule(
             &SyncRuleInput {
                 id: "photos".into(),
+                name: Some("照片备份".into()),
                 source: "/mnt/data/photos".into(),
                 destination: "/mnt/backup/photos".into(),
+                target_kind: "local".into(),
+                delete_extra: false,
                 enabled: true,
             },
             1000,
@@ -133,6 +186,9 @@ mod tests {
 
         let rule = db.sync_rule_by_id("photos").await.unwrap().unwrap();
         assert_eq!(rule.source, "/mnt/data/photos");
+        assert_eq!(rule.name.as_deref(), Some("照片备份"));
+        assert_eq!(rule.target_kind, "local");
+        assert!(!rule.delete_extra);
         assert!(rule.enabled);
         assert!(rule.last_success_at.is_none());
         assert!(rule.last_result.is_none());

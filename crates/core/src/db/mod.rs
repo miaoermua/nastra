@@ -8,6 +8,7 @@
 pub mod backup;
 pub mod jobs;
 pub mod migrations;
+pub mod notifications;
 pub mod sessions;
 pub mod settings;
 pub mod sync;
@@ -22,6 +23,7 @@ use tokio::sync::{Mutex, MutexGuard};
 pub use backup::{backup_before_migration, backup_db, daily_backup, BackupKind};
 pub use jobs::JobRecord;
 pub use migrations::{Migration, MIGRATIONS};
+pub use notifications::NotificationRecord;
 pub use sessions::SessionRecord;
 pub use sync::{SyncRule, SyncRuleInput};
 pub use tokens::DeviceTokenRecord;
