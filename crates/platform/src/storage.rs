@@ -260,9 +260,27 @@ struct FindmntRow {
     #[serde(default)]
     fstype: Option<String>,
     #[serde(default)]
-    size: Option<String>,
+    size: Option<JsonNumber>,
     #[serde(default)]
-    used: Option<String>,
+    used: Option<JsonNumber>,
+}
+
+/// findmnt emits sizes as strings, but some builds/versions emit bare JSON
+/// numbers; accept both so the parser never panics on either shape.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum JsonNumber {
+    Text(String),
+    Number(u64),
+}
+
+impl JsonNumber {
+    fn to_u64(&self) -> u64 {
+        match self {
+            Self::Text(text) => text.trim().parse().unwrap_or(0),
+            Self::Number(value) => *value,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -271,13 +289,44 @@ struct FindmntOutput {
     filesystems: Vec<FindmntRow>,
 }
 
-fn parse_u64(value: Option<&str>) -> u64 {
-    value
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .unwrap_or(0)
+/// Pseudo/virtual filesystem types hidden from the filesystem list
+/// (denylist on purpose: unknown real and network filesystems such as nfs,
+/// cifs, `fuse.*` or zfs stay visible, per docs/api.md).
+const PSEUDO_FS_TYPES: [&str; 25] = [
+    "proc",
+    "sysfs",
+    "devtmpfs",
+    "devpts",
+    "tmpfs",
+    "cgroup",
+    "cgroup2",
+    "pstore",
+    "bpf",
+    "tracefs",
+    "debugfs",
+    "securityfs",
+    "mqueue",
+    "hugetlbfs",
+    "configfs",
+    "fusectl",
+    "autofs",
+    "rpc_pipefs",
+    "nsfs",
+    "ramfs",
+    "efivarfs",
+    "binfmt_misc",
+    "selinuxfs",
+    "overlay",
+    "squashfs",
+];
+
+/// Whether `fstype` is a pseudo/virtual filesystem that carries no user data.
+fn is_pseudo_fs(fstype: &str) -> bool {
+    PSEUDO_FS_TYPES.contains(&fstype)
 }
 
-/// Parse `findmnt --json -b -o TARGET,SOURCE,FSTYPE,SIZE,USED`.
+/// Parse `findmnt --json -b -o TARGET,SOURCE,FSTYPE,SIZE,USED` into the
+/// mounted filesystem entries, dropping pseudo/virtual filesystems.
 pub fn parse_findmnt(text: &str) -> Result<Vec<FilesystemInfo>, String> {
     let parsed: FindmntOutput =
         serde_json::from_str(text).map_err(|e| format!("invalid findmnt json: {e}"))?;
@@ -287,16 +336,56 @@ pub fn parse_findmnt(text: &str) -> Result<Vec<FilesystemInfo>, String> {
         .filter_map(|row| {
             let mountpoint = clean(row.target.as_deref())?;
             let fstype = clean(row.fstype.as_deref()).unwrap_or_default();
+            if is_pseudo_fs(&fstype) {
+                return None;
+            }
             Some(FilesystemInfo {
                 device: clean(row.source.as_deref()).unwrap_or_default(),
                 mountpoint,
                 fstype,
-                size_bytes: parse_u64(row.size.as_deref()),
-                used_bytes: parse_u64(row.used.as_deref()),
+                size_bytes: row.size.as_ref().map(JsonNumber::to_u64).unwrap_or(0),
+                used_bytes: row.used.as_ref().map(JsonNumber::to_u64).unwrap_or(0),
                 mounted: true,
             })
         })
         .collect())
+}
+
+// --- lsblk filesystem identification ---------------------------------------
+
+/// Parse `lsblk --json -b -o NAME,PATH,FSTYPE,SIZE,MOUNTPOINT` into
+/// filesystem entries for block devices that carry a filesystem, mounted or
+/// not. Rows without an `fstype` (empty disks, containers) and swap devices
+/// are skipped; pseudo filesystem types are dropped like on the findmnt
+/// side. The `[SWAP]` pseudo mountpoint counts as unmounted.
+pub fn parse_lsblk_filesystems(text: &str) -> Result<Vec<FilesystemInfo>, String> {
+    let parsed: LsblkOutput =
+        serde_json::from_str(text).map_err(|e| format!("invalid lsblk json: {e}"))?;
+    let mut out = Vec::new();
+    for row in &parsed.blockdevices {
+        walk_lsblk_filesystems(row, &mut out);
+    }
+    Ok(out)
+}
+
+fn walk_lsblk_filesystems(row: &LsblkRow, out: &mut Vec<FilesystemInfo>) {
+    let fstype = clean(row.fstype.as_deref()).unwrap_or_default();
+    if !fstype.is_empty() && !is_pseudo_fs(&fstype) && fstype != "swap" {
+        let name = clean(row.name.as_deref()).unwrap_or_default();
+        let device = clean(row.path.as_deref()).unwrap_or_else(|| format!("/dev/{name}"));
+        let mountpoint = clean(row.mountpoint.as_deref()).filter(|m| m != "[SWAP]");
+        out.push(FilesystemInfo {
+            device,
+            mountpoint: mountpoint.clone().unwrap_or_default(),
+            fstype,
+            size_bytes: row.size.unwrap_or(0),
+            used_bytes: 0,
+            mounted: mountpoint.is_some(),
+        });
+    }
+    for child in &row.children {
+        walk_lsblk_filesystems(child, out);
+    }
 }
 
 // --- mdadm -----------------------------------------------------------------
@@ -492,9 +581,30 @@ pub fn list_disks(runner: &dyn CommandRunner) -> Result<Vec<DiskInfo>, String> {
     parse_lsblk(&out)
 }
 
-/// List mounted filesystems via `findmnt --json`.
+/// Strip a btrfs subvolume suffix (`/dev/sda1[/snap]` → `/dev/sda1`) so
+/// device dedupe works across findmnt and lsblk.
+fn base_device(device: &str) -> &str {
+    match (device.find('['), device.find(']')) {
+        (Some(start), Some(_)) if start > 0 => &device[..start],
+        _ => device,
+    }
+}
+
+/// List filesystems by merging two sources (`docs/api.md`):
+///
+/// - `findmnt --json -b -o TARGET,SOURCE,FSTYPE,SIZE,USED` — mounted
+///   filesystems with real usage numbers (pseudo/virtual filesystems
+///   filtered out by the fstype denylist).
+/// - `lsblk --json -b -o NAME,PATH,FSTYPE,SIZE,MOUNTPOINT` — filesystems
+///   identified on partitions/LVM/disks, including ones that are **not**
+///   mounted (`mounted=false`, `used_bytes=0`). Devices already covered by
+///   findmnt are not duplicated.
+///
+/// Mounted entries keep findmnt's order (root first); unmounted entries
+/// follow, sorted by device path. Either tool alone is enough: only when
+/// both fail (or neither exists) is `Err` returned.
 pub fn list_filesystems(runner: &dyn CommandRunner) -> Result<Vec<FilesystemInfo>, String> {
-    let out = run(
+    let findmnt = run(
         runner,
         &[
             "findmnt",
@@ -504,8 +614,85 @@ pub fn list_filesystems(runner: &dyn CommandRunner) -> Result<Vec<FilesystemInfo
             "TARGET,SOURCE,FSTYPE,SIZE,USED",
         ],
     )
-    .ok_or_else(|| "findmnt is not available".to_string())?;
-    parse_findmnt(&out)
+    .map(|out| parse_findmnt(&out));
+    let lsblk = run(
+        runner,
+        &[
+            "lsblk",
+            "--json",
+            "-b",
+            "-o",
+            "NAME,PATH,FSTYPE,SIZE,MOUNTPOINT",
+        ],
+    )
+    .map(|out| parse_lsblk_filesystems(&out));
+
+    let mut findmnt_reason = None;
+    let mut findmnt_ok = false;
+    let mounted = match findmnt {
+        Some(Ok(entries)) => {
+            findmnt_ok = true;
+            entries
+        }
+        Some(Err(reason)) => {
+            tracing::warn!(%reason, "findmnt output unusable");
+            findmnt_reason = Some(reason);
+            Vec::new()
+        }
+        None => {
+            findmnt_reason = Some("findmnt is not available".to_string());
+            Vec::new()
+        }
+    };
+    let mut lsblk_reason = None;
+    let mut identified = match lsblk {
+        Some(Ok(entries)) => entries,
+        Some(Err(reason)) => {
+            tracing::warn!(%reason, "lsblk output unusable");
+            lsblk_reason = Some(reason);
+            Vec::new()
+        }
+        None => {
+            lsblk_reason = Some("lsblk is not available".to_string());
+            Vec::new()
+        }
+    };
+
+    if mounted.is_empty() && identified.is_empty() {
+        // Both failed or both tools are missing; report both reasons so the
+        // caller sees why nothing was probed.
+        return Err(format!(
+            "{}; {}",
+            findmnt_reason.unwrap_or_else(|| "findmnt unavailable".into()),
+            lsblk_reason.unwrap_or_else(|| "lsblk unavailable".into())
+        ));
+    }
+
+    // Device paths findmnt already reports; lsblk entries for the same
+    // devices are dropped so findmnt stays authoritative for anything
+    // mounted (usage numbers, bind mounts). Btrfs subvolume sources look
+    // like `/dev/sda1[/snap]`, so the bracketed subvolume part is stripped
+    // before comparing.
+    let covered: std::collections::HashSet<&str> =
+        mounted.iter().map(|fs| base_device(&fs.device)).collect();
+    let identified: Vec<FilesystemInfo> = identified
+        .drain(..)
+        .filter(|fs| !covered.contains(base_device(&fs.device)))
+        .collect();
+    // When findmnt answered, its entries own everything mounted and lsblk
+    // only contributes unmounted additions. Without findmnt, lsblk's view
+    // (mounted and not) is the best available picture.
+    let mut all = if findmnt_ok {
+        let mut unmounted: Vec<FilesystemInfo> =
+            identified.into_iter().filter(|fs| !fs.mounted).collect();
+        unmounted.sort_by(|a, b| a.device.cmp(&b.device));
+        let mut all = mounted;
+        all.extend(unmounted);
+        all
+    } else {
+        identified
+    };
+    Ok(all)
 }
 
 /// List storage arrays: mdadm arrays (when `mdadm` answers) plus ZFS pools
@@ -634,6 +821,214 @@ mod tests {
         assert!(fs[0].mounted);
         assert_eq!(fs[1].size_bytes, 0);
         assert!(parse_findmnt("nope").is_err());
+    }
+
+    #[test]
+    fn findmnt_accepts_numeric_and_null_sizes() {
+        let json = r#"{
+            "filesystems": [
+                {"target": "/", "source": "/dev/nvme0n1p2", "fstype": "btrfs",
+                 "size": 999000000000, "used": 100000000000},
+                {"target": "/home", "source": "/dev/nvme0n1p3", "fstype": "xfs"}
+            ]
+        }"#;
+        let fs = parse_findmnt(json).unwrap();
+        assert_eq!(fs[0].size_bytes, 999000000000);
+        assert_eq!(fs[0].used_bytes, 100000000000);
+        assert_eq!(fs[1].size_bytes, 0);
+        assert_eq!(fs[1].used_bytes, 0);
+    }
+
+    #[test]
+    fn findmnt_filters_pseudo_filesystems() {
+        let json = r#"{
+            "filesystems": [
+                {"target": "/", "source": "/dev/sda1", "fstype": "ext4", "size": "100", "used": "10"},
+                {"target": "/proc", "source": "proc", "fstype": "proc", "size": "0", "used": "0"},
+                {"target": "/run", "source": "tmpfs", "fstype": "tmpfs", "size": "1024", "used": "0"},
+                {"target": "/usr/lib/modules", "source": "/dev/loop0", "fstype": "squashfs", "size": "0", "used": "0"},
+                {"target": "/var/lib/docker", "source": "overlay", "fstype": "overlay", "size": "0", "used": "0"},
+                {"target": "/sys/fs/cgroup", "source": "cgroup2", "fstype": "cgroup2", "size": "0", "used": "0"},
+                {"target": "/mnt/share", "source": "nas.local:/export", "fstype": "nfs4", "size": "4096", "used": "512"}
+            ]
+        }"#;
+        let fs = parse_findmnt(json).unwrap();
+        let types: Vec<&str> = fs.iter().map(|f| f.fstype.as_str()).collect();
+        assert_eq!(
+            types,
+            vec!["ext4", "nfs4"],
+            "pseudo fs filtered out: {types:?}"
+        );
+        // Network filesystems stay even though their source is not a device.
+        assert_eq!(fs[1].device, "nas.local:/export");
+        assert!(fs[1].mounted);
+    }
+
+    #[test]
+    fn findmnt_keeps_btrfs_subvolume_source_with_usage() {
+        let json = r#"{
+            "filesystems": [
+                {"target": "/", "source": "/dev/sda1[/root]", "fstype": "btrfs", "size": "100", "used": "20"},
+                {"target": "/snapshots", "source": "/dev/sda1[/snap]", "fstype": "btrfs", "size": "100", "used": "20"}
+            ]
+        }"#;
+        let fs = parse_findmnt(json).unwrap();
+        assert_eq!(fs.len(), 2);
+        assert_eq!(fs[0].device, "/dev/sda1[/root]");
+        assert!(fs[0].mounted);
+    }
+
+    #[test]
+    fn lsblk_filesystems_include_unmounted_partitions() {
+        let json = r#"{
+            "blockdevices": [
+                {"name": "sda", "path": "/dev/sda", "size": 500107862016, "type": "disk",
+                 "fstype": null, "mountpoint": null,
+                 "children": [
+                     {"name": "sda1", "path": "/dev/sda1", "size": 490000000000, "type": "part",
+                      "fstype": "ext4", "mountpoint": "/"},
+                     {"name": "sda2", "path": "/dev/sda2", "size": 5000000000, "type": "part",
+                      "fstype": "ntfs3", "mountpoint": null}
+                 ]},
+                {"name": "sdb", "path": "/dev/sdb", "size": 1000204886016, "type": "disk",
+                 "fstype": "btrfs", "mountpoint": null},
+                {"name": "nvme0n1", "path": "/dev/nvme0n1", "size": 1, "type": "disk",
+                 "fstype": null, "mountpoint": null,
+                 "children": [
+                     {"name": "nvme0n1p1", "path": "/dev/nvme0n1p1", "size": 1, "type": "part",
+                      "fstype": "vfat", "mountpoint": "/boot"},
+                     {"name": "nvme0n1p2", "path": "/dev/nvme0n1p2", "size": 1, "type": "part",
+                      "fstype": "swap", "mountpoint": "[SWAP]"}
+                 ]}
+            ]
+        }"#;
+        let fs = parse_lsblk_filesystems(json).unwrap();
+        let devices: Vec<&str> = fs.iter().map(|f| f.device.as_str()).collect();
+        assert_eq!(
+            devices,
+            vec!["/dev/sda1", "/dev/sda2", "/dev/sdb", "/dev/nvme0n1p1",]
+        );
+        // The data partition carries an fstype but no mountpoint: it is an
+        // unmounted entry with the lsblk size and no usage.
+        let ntfs = fs.iter().find(|f| f.device == "/dev/sda2").unwrap();
+        assert_eq!(ntfs.fstype, "ntfs3");
+        assert!(!ntfs.mounted);
+        assert_eq!(ntfs.mountpoint, "");
+        assert_eq!(ntfs.used_bytes, 0);
+        // A whole disk with a filesystem directly on it is included too.
+        assert!(!fs.iter().find(|f| f.device == "/dev/sdb").unwrap().mounted);
+        // The mounted ext4 partition keeps its mountpoint.
+        assert!(fs.iter().find(|f| f.device == "/dev/sda1").unwrap().mounted);
+        // Swap has no user-visible filesystem and is dropped.
+        assert!(fs.iter().all(|f| f.fstype != "swap"));
+    }
+
+    #[test]
+    fn lsblk_filesystems_reject_broken_json() {
+        assert!(parse_lsblk_filesystems("not json").is_err());
+        assert!(parse_lsblk_filesystems("{}").unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_filesystems_merges_findmnt_and_lsblk() {
+        let runner = MockRunner {
+            answers: vec![
+                (
+                    "findmnt --json",
+                    r#"{"filesystems":[
+                        {"target":"/","source":"/dev/sda1","fstype":"ext4","size":"100","used":"40"},
+                        {"target":"/proc","source":"proc","fstype":"proc","size":"0","used":"0"},
+                        {"target":"/boot","source":"/dev/sda2","fstype":"vfat","size":null,"used":null}
+                    ]}"#,
+                ),
+                (
+                    "lsblk --json",
+                    r#"{"blockdevices":[
+                        {"name":"sda","path":"/dev/sda","size":100,"type":"disk","fstype":null,"mountpoint":null,
+                         "children":[
+                             {"name":"sda1","path":"/dev/sda1","size":100,"type":"part","fstype":"ext4","mountpoint":"/"},
+                             {"name":"sda2","path":"/dev/sda2","size":2,"type":"part","fstype":"vfat","mountpoint":"/boot"},
+                             {"name":"sda3","path":"/dev/sda3","size":50,"type":"part","fstype":"ntfs3","mountpoint":null}
+                         ]},
+                        {"name":"sdb","path":"/dev/sdb","size":10,"type":"disk","fstype":"btrfs","mountpoint":null}
+                    ]}"#,
+                ),
+            ],
+            calls: RefCell::new(Vec::new()),
+        };
+        let fs = list_filesystems(&runner).unwrap();
+        // Both commands were invoked.
+        let calls = runner.calls.borrow();
+        assert!(calls.iter().any(|c| c.starts_with("findmnt --json")));
+        assert!(calls.iter().any(|c| c.starts_with("lsblk --json")));
+        drop(calls);
+
+        // Mounted entries keep findmnt order (root first), the pseudo fs is
+        // gone, and mounted lsblk devices are not duplicated.
+        assert_eq!(fs[0].mountpoint, "/");
+        assert_eq!(fs[0].device, "/dev/sda1");
+        assert!(fs[0].mounted);
+        let mountpoints: Vec<&str> = fs
+            .iter()
+            .filter(|f| f.mounted)
+            .map(|f| f.mountpoint.as_str())
+            .collect();
+        assert_eq!(mountpoints, vec!["/", "/boot"]);
+
+        // Unmounted entries follow, sorted by device path.
+        let unmounted: Vec<&str> = fs
+            .iter()
+            .filter(|f| !f.mounted)
+            .map(|f| f.device.as_str())
+            .collect();
+        assert_eq!(unmounted, vec!["/dev/sda3", "/dev/sdb"]);
+        let sda3 = fs.iter().find(|f| f.device == "/dev/sda3").unwrap();
+        assert_eq!(sda3.size_bytes, 50);
+        assert_eq!(sda3.used_bytes, 0);
+    }
+
+    #[test]
+    fn list_filesystems_survives_findmnt_failure_with_lsblk_only() {
+        let runner = MockRunner {
+            answers: vec![(
+                "lsblk --json",
+                r#"{"blockdevices":[
+                    {"name":"sda","path":"/dev/sda","size":100,"type":"disk","fstype":null,"mountpoint":null,
+                     "children":[{"name":"sda1","path":"/dev/sda1","size":100,"type":"part","fstype":"ext4","mountpoint":"/"}]}
+                ]}"#,
+            )],
+            calls: RefCell::new(Vec::new()),
+        };
+        let fs = list_filesystems(&runner).unwrap();
+        assert_eq!(fs.len(), 1);
+        assert_eq!(fs[0].device, "/dev/sda1");
+        assert!(fs[0].mounted);
+    }
+
+    #[test]
+    fn list_filesystems_survives_lsblk_failure_with_findmnt_only() {
+        let runner = MockRunner {
+            answers: vec![(
+                "findmnt --json",
+                r#"{"filesystems":[{"target":"/","source":"/dev/sda1","fstype":"ext4","size":"100","used":"40"}]}"#,
+            )],
+            calls: RefCell::new(Vec::new()),
+        };
+        let fs = list_filesystems(&runner).unwrap();
+        assert_eq!(fs.len(), 1);
+        assert_eq!(fs[0].mountpoint, "/");
+        assert_eq!(fs[0].used_bytes, 40);
+    }
+
+    #[test]
+    fn list_filesystems_errors_when_both_tools_are_missing() {
+        let runner = MockRunner {
+            answers: Vec::new(),
+            calls: RefCell::new(Vec::new()),
+        };
+        let error = list_filesystems(&runner).unwrap_err();
+        assert!(error.contains("findmnt"), "{error}");
+        assert!(error.contains("lsblk"), "{error}");
     }
 
     #[test]
