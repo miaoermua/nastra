@@ -196,25 +196,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = migrated_db(dir.path()).await;
         for (id, at, read) in [("n1", 100, true), ("n2", 200, false), ("n3", 300, false)] {
-            db.insert_notification(&item(id, "admin", at, read)).await.unwrap();
+            db.insert_notification(&item(id, "admin", at, read))
+                .await
+                .unwrap();
         }
         db.insert_notification(&item("other", "someone", 400, false))
             .await
             .unwrap();
 
-        let (page, next) = db.list_notifications("admin", false, 2, None).await.unwrap();
-        assert_eq!(page.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), vec!["n3", "n2"]);
+        let (page, next) = db
+            .list_notifications("admin", false, 2, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            page.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec!["n3", "n2"]
+        );
         let cursor = next.expect("more rows remain");
 
         let (page, next) = db
             .list_notifications("admin", false, 2, Some(&cursor))
             .await
             .unwrap();
-        assert_eq!(page.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), vec!["n1"]);
+        assert_eq!(
+            page.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec!["n1"]
+        );
         assert!(next.is_none());
 
-        let (unread, _) = db.list_notifications("admin", true, 10, None).await.unwrap();
-        assert_eq!(unread.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), vec!["n3", "n2"]);
+        let (unread, _) = db
+            .list_notifications("admin", true, 10, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            unread.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec!["n3", "n2"]
+        );
         assert_eq!(db.unread_notification_count("admin").await.unwrap(), 2);
         assert_eq!(db.unread_notification_count("someone").await.unwrap(), 1);
 
@@ -230,9 +247,15 @@ mod tests {
     async fn marks_read_and_deletes_per_user() {
         let dir = tempfile::tempdir().unwrap();
         let db = migrated_db(dir.path()).await;
-        db.insert_notification(&item("a", "admin", 1, false)).await.unwrap();
-        db.insert_notification(&item("b", "admin", 2, false)).await.unwrap();
-        db.insert_notification(&item("c", "other", 3, false)).await.unwrap();
+        db.insert_notification(&item("a", "admin", 1, false))
+            .await
+            .unwrap();
+        db.insert_notification(&item("b", "admin", 2, false))
+            .await
+            .unwrap();
+        db.insert_notification(&item("c", "other", 3, false))
+            .await
+            .unwrap();
 
         // Cannot mark someone else's notification.
         assert!(!db.mark_notification_read("admin", "c").await.unwrap());

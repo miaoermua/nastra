@@ -5,6 +5,8 @@
 //! coarse module permission and requires the `x-nastra-csrf` header on
 //! state-changing calls.
 
+pub mod notifications;
+
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
@@ -28,7 +30,7 @@ pub const PERM_FILES_WRITE: &str = "files.write";
 
 /// All v0.2 routes, to be merged into the main router.
 pub fn routes() -> Router<AppState> {
-    Router::new()
+    Router::new().merge(notifications::routes())
 }
 
 /// Map a database failure onto the shared error body.

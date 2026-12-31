@@ -5,6 +5,7 @@
 //! stubs of the v0.1 skeleton (seed module list, units, in-memory log buffer,
 //! capability-free plan store) stay in memory.
 
+use crate::router::notifications::NotificationItem;
 use base64::Engine;
 use nastra_core::db::{Db, DbError, JobRecord, SessionRecord};
 use nastra_core::{LoginLimiter, PlanStore};
@@ -47,6 +48,11 @@ pub struct AppState {
     pub logs: Arc<RwLock<Vec<LogEntry>>>,
     pub events: broadcast::Sender<Event>,
     pub log_events: broadcast::Sender<Event>,
+    /// Per-user notification fan-out for `GET /api/v1/notifications/stream`.
+    pub notification_events: broadcast::Sender<NotificationItem>,
+    /// Shared sysinfo handle for the resource snapshot endpoint; kept between
+    /// polls so CPU percentages are a delta against the previous call.
+    pub sys: Arc<Mutex<sysinfo::System>>,
     pub init_code: String,
 }
 
@@ -84,6 +90,11 @@ impl AppState {
     pub async fn open(db: Db) -> Result<Self, DbError> {
         let (events, _) = broadcast::channel(256);
         let (log_events, _) = broadcast::channel(1024);
+        let (notification_events, _) = broadcast::channel(256);
+        let mut system = sysinfo::System::new();
+        system.refresh_cpu_usage();
+        system.refresh_memory();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::All);
         let mut modules = HashMap::new();
         for (id, zh, en, provider, state) in [
             (
@@ -164,6 +175,8 @@ impl AppState {
             logs: Arc::new(RwLock::new(logs)),
             events,
             log_events,
+            notification_events,
+            sys: Arc::new(Mutex::new(system)),
             init_code: uuid::Uuid::new_v4().simple().to_string(),
         };
         state.load_module_intent().await?;
