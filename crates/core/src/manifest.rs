@@ -64,7 +64,7 @@ fn is_kebab_segment(s: &str) -> bool {
         && !s.ends_with('-')
 }
 
-fn is_kebab_id(s: &str) -> bool {
+pub fn is_kebab_id(s: &str) -> bool {
     is_kebab_segment(s)
 }
 

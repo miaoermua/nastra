@@ -34,10 +34,13 @@ pub const PERM_NOTIFICATIONS_READ: &str = "notifications.read";
 pub const PERM_NOTIFICATIONS_WRITE: &str = "notifications.write";
 pub const PERM_FILES_READ: &str = "files.read";
 pub const PERM_FILES_WRITE: &str = "files.write";
+/// Coarse permission guarding the generic out-of-process module proxy.
+pub const PERM_MODULE_PROXY: &str = "modules.proxy";
 
 /// All v0.2 routes, to be merged into the main router.
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(crate::modules_proxy::routes())
         .merge(services::routes())
         .merge(resources::routes())
         .merge(notifications::routes())

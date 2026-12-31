@@ -183,6 +183,9 @@ pub struct AppState {
     journal_follow: Arc<tokio::sync::OnceCell<()>>,
     /// Capability registry used to evaluate module manifest conditions.
     pub capabilities: CapabilityRegistry,
+    /// Socket directory for out-of-process module backends; `None` uses
+    /// [`crate::modules_proxy::MODULE_SOCK_DIR`].
+    pub module_sock_dir: Option<std::path::PathBuf>,
 }
 
 fn now_seconds() -> u64 {
@@ -311,6 +314,8 @@ impl AppState {
             journal_follow: Arc::new(tokio::sync::OnceCell::new()),
             capabilities: CapabilityRegistry::builtin()
                 .expect("built-in capability registry is malformed"),
+            module_sock_dir: std::env::var_os(crate::modules_proxy::MODULE_SOCK_DIR_ENV)
+                .map(std::path::PathBuf::from),
         };
         state.load_module_intent().await?;
         state.load_module_manifests();

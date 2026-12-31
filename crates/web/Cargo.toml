@@ -10,6 +10,9 @@ path = "src/main.rs"
 
 [dependencies]
 axum = { workspace = true, features = ["multipart"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["http1", "tokio"] }
+http-body-util = "0.1"
 base64.workspace = true
 chrono.workspace = true
 libc.workspace = true

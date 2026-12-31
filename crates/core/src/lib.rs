@@ -5,6 +5,8 @@ pub mod auth;
 pub mod db;
 pub mod jobs;
 pub mod manifest;
+
+pub use manifest::is_kebab_id;
 pub mod plan;
 pub mod plans;
 

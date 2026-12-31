@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod config;
 pub mod files;
+pub mod modules_proxy;
 pub mod router;
 pub mod state;
 
