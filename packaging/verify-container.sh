@@ -31,10 +31,12 @@ systemctl is-active --quiet nastra-agent && ok "nastra-agent active" || bad "nas
 systemctl is-active --quiet nastra-web && ok "nastra-web active" || bad "nastra-web"
 
 step "4. API responds"
-curl -fsS http://127.0.0.1:8443/api/v1/system && ok " /api/v1/system" || bad "API"
+CODE="$(curl -s -o /tmp/nastra-api-body -w '%{http_code}' http://127.0.0.1:8443/api/v1/system)"
+if [ "$CODE" = 200 ] || [ "$CODE" = 401 ]; then ok " /api/v1/system -> HTTP $CODE"; else bad "API (HTTP $CODE)"; fi
 
 step "5. first-boot login"
-INIT_CODE="$(journalctl -u nastra-web -b -o cat | grep -o 'init_code=[a-f0-9]*' | head -1 | cut -d= -f2)"
+# journalctl may emit ANSI colour codes; strip them and take the latest boot's code.
+INIT_CODE="$(journalctl -u nastra-web -b -o cat | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' | grep -o 'init_code=[a-f0-9]*' | tail -1 | cut -d= -f2)"
 [ -n "$INIT_CODE" ] && ok "init code: $INIT_CODE" || bad "no init code in journal"
 JAR=/tmp/nastra-cookies
 curl -fsS -c "$JAR" -H 'Content-Type: application/json' \
@@ -91,7 +93,7 @@ unit = None
 for cand in candidates:
     reply = call("StartUnit", cand)
     print(f"StartUnit {cand} -> {reply}")
-    if reply in ("null", "{}"):
+    if reply.replace(" ", "") in ("null", "{}", '{"Ok":null}'):
         unit = cand
         break
     if reply and "SERVICE_NOT_FOUND" not in reply:
@@ -102,7 +104,7 @@ if unit is None:
 else:
     stop = call("StopUnit", unit)
     print(f"StopUnit {unit} -> {stop}")
-    assert stop in ("null", "{}"), f"stop failed: {stop}"
+    assert stop.replace(" ", "") in ("null", "{}", '{"Ok":null}'), f"stop failed: {stop}"
 print("agent socket ops OK")
 EOF
 [ $? -eq 0 ] && ok "agent socket ops" || bad "agent socket"
