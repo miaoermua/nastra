@@ -21,6 +21,7 @@ use state::{AppState, CSRF_COOKIE, SESSION_COOKIE};
 use std::time::SystemTime;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tracing::{info, warn};
 
 /// Body of `PATCH /api/v1/modules/{id}`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -133,6 +134,7 @@ async fn login(
 ) -> Response {
     let key = client_key(&headers);
     if !state.login_limiter.check(&key, SystemTime::now()) {
+        warn!(user = %body.username, client = %key, "audit: login failed (rate limited)");
         return err(
             StatusCode::TOO_MANY_REQUESTS,
             ErrorCode::RateLimited,
@@ -153,6 +155,7 @@ async fn login(
                 state.login_limiter.reset(&key);
             }
             _ => {
+                warn!(user = %body.username, "audit: login failed (invalid init code)");
                 return err(
                     StatusCode::UNAUTHORIZED,
                     ErrorCode::Unauthorized,
@@ -163,6 +166,7 @@ async fn login(
     }
     match state.users.authenticate(&body.username, &body.password) {
         Ok(user) => {
+            info!(user = %user.username, "audit: login succeeded");
             state.login_limiter.reset(&key);
             let (session_id, session) = state.create_session(&user.username);
             let body = serde_json::json!({ "username": user.username });
@@ -179,11 +183,14 @@ async fn login(
             );
             response
         }
-        Err(_) => err(
-            StatusCode::UNAUTHORIZED,
-            ErrorCode::Unauthorized,
-            "invalid credentials",
-        ),
+        Err(_) => {
+            warn!(user = %body.username, client = %key, "audit: login failed (invalid credentials)");
+            err(
+                StatusCode::UNAUTHORIZED,
+                ErrorCode::Unauthorized,
+                "invalid credentials",
+            )
+        }
     }
 }
 
@@ -228,9 +235,10 @@ async fn patch_module(
     Path(id): Path<String>,
     Json(body): Json<ModulePatch>,
 ) -> Response {
-    if let Err(resp) = require_csrf(&headers, &state) {
-        return resp;
-    }
+    let session = match require_csrf(&headers, &state) {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
     let mut modules = state.modules.write().unwrap();
     let Some(module) = modules.get_mut(&id) else {
         return err(
@@ -261,6 +269,12 @@ async fn patch_module(
     };
     let summary = module.clone();
     drop(modules);
+    info!(
+        user = %session.username,
+        module = %id,
+        enabled = body.enabled,
+        "audit: module toggled"
+    );
     state.emit_event(Event::ModuleChanged {
         id: id.clone(),
         state: summary.state,
