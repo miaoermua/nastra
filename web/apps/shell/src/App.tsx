@@ -18,6 +18,7 @@ import { Desktop } from "./components/Desktop";
 import { Taskbar } from "./components/Taskbar";
 import { ResourceMonitor } from "./components/ResourceMonitor";
 import { LoginPage } from "./components/LoginPage";
+import { NotificationBell } from "./components/NotificationBell";
 import { MODULE_ICONS } from "./components/moduleIcons";
 import { useWindowStore, type ModuleKey } from "./store";
 
@@ -191,9 +192,14 @@ function ShellLayout() {
     <div className="relative flex h-full flex-col">
       <div className="flex min-w-0 flex-1">
         <Sidebar />
-        <main className="min-w-0 flex-1 overflow-hidden">
-          <Outlet />
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-9 shrink-0 items-center justify-end border-b border-zinc-200 px-2 dark:border-zinc-800">
+            <NotificationBell />
+          </header>
+          <main className="min-w-0 flex-1 overflow-hidden">
+            <Outlet />
+          </main>
+        </div>
       </div>
       <Taskbar />
       {resourceMonitorOpen && <ResourceMonitor />}

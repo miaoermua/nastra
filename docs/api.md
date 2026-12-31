@@ -196,6 +196,24 @@ v0.1 没有这类操作。流程：
 - apply 走通用的 `POST /api/v1/plans/{plan_id}/apply`，返回 `202` + Job，见「危险操作」。计划过期或指纹变化返回 `PLAN_STALE`。
 - v0.2 只有手动触发，没有定时端点；调度模型定稿后另加。
 
+## 通知（v0.2）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/notifications` | 当前用户的通知，支持 `limit`、`cursor`、`unread`（`true` 只看未读）；返回 `{ "items": [...], "unread_count": 42, "next_cursor"?: "..." }` |
+| PATCH | `/api/v1/notifications/{id}/read` | 标记一条已读 |
+| POST | `/api/v1/notifications/read-all` | 全部标记已读 |
+| DELETE | `/api/v1/notifications` | 清空当前用户的通知 |
+| GET | `/api/v1/notifications/stream` | SSE 推送，事件名 `notification.new`，`data` 为单条通知的 JSON |
+
+通知条目：
+
+```json
+{ "id": "...", "title": "任务完成", "body": "system.upgrade 已完成", "created_at": 1798700000, "read": false, "level": "info", "link": "/app/services" }
+```
+
+`level` 取 `info` / `warning` / `error`，`link` 可选，指向站内页面。客户端在收到 `notification.new` 后把条目插入列表顶部并更新未读数；未读计数以服务端 `unread_count` 为准。
+
 ## 错误
 
 ```json
@@ -215,6 +233,7 @@ v0.1 没有这类操作。流程：
 | `INVALID_REQUEST` | 请求体或参数非法 |
 | `UNSUPPORTED` | 该主机不具备此能力 |
 | `RATE_LIMITED` | 认证尝试过于频繁 |
+| `TWO_FACTOR_REQUIRED` | 账号启用了 2FA，请求缺少或带错了 `code`（登录响应用 `status: "two_factor_required"` 表达第一步，不抛错） |
 | `NOT_IMPLEMENTED` | 端点属于后续版本（v0.1 调用 v0.2 端点），HTTP `501` |
 | `PATH_NOT_ALLOWED` | 路径越出 allowed-dirs 条目、含 `..` 或指向不存在的路径，HTTP `403` |
 | `FILE_NOT_FOUND` | 请求的文件或目录不存在，HTTP `404` |

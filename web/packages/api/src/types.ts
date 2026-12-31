@@ -266,3 +266,24 @@ export interface DeviceTokenIssued {
   /** Shown once on creation; never returned by GET again. */
   secret: string;
 }
+
+export type NotificationLevel = "info" | "warning" | "error";
+
+/** GET /api/v1/notifications — one station notification. */
+export interface NotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  /** Unix epoch seconds. */
+  created_at: number;
+  read: boolean;
+  level?: NotificationLevel;
+  /** In-app link to open when the notification is activated. */
+  link?: string;
+}
+
+export interface NotificationList {
+  items: NotificationItem[];
+  unread_count: number;
+  next_cursor?: string;
+}
