@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* Tailwind v4 skips node_modules, so workspace packages linked there are not
+   scanned by default. Point it at the shared UI kit and the module pages so
+   their classes reach the stylesheet. */
+@source "../../../packages/ui/src";
+@source "../../../modules";
+
 html,
 body,
 #root {
