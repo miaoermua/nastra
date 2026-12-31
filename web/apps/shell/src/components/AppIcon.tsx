@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSettingsStore } from "@nastra/settings";
+import { useSettingsStore } from "@nastra/settings/store";
 import type { ModuleKey } from "../store";
 import { MODULE_ICONS } from "./moduleIcons";
 

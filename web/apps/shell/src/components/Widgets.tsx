@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, Card, CardBody, CardHeader, type BadgeTone } from "@nastra/ui";
 import { useApiClient, type ModuleState, type ModuleSummary, type SystemInfo } from "@nastra/api";
-import { useWidgetsStore } from "@nastra/settings";
+import { useWidgetsStore } from "@nastra/settings/store";
 import { useWindowStore, type WidgetId } from "../store";
 
 const STATE_TONES: Record<ModuleState, BadgeTone> = {
