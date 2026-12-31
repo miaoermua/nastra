@@ -40,7 +40,7 @@ impl JournalQuery {
     /// Build the `journalctl` argument list. Values are passed as separate
     /// argv entries, so no shell quoting or injection is possible.
     pub fn args(&self, follow: bool) -> Vec<String> {
-        let mut args = vec!["journalctl".to_string(), "-o".to_string(), "json".to_string()];
+        let mut args = vec!["-o".to_string(), "json".to_string()];
         if follow {
             args.push("-f".to_string());
         } else {
@@ -173,8 +173,8 @@ mod tests {
     #[test]
     fn builds_plain_args() {
         let q = JournalQuery::default();
-        assert_eq!(q.args(false), vec!["journalctl", "-o", "json", "--no-pager"]);
-        assert_eq!(q.args(true), vec!["journalctl", "-o", "json", "-f"]);
+        assert_eq!(q.args(false), vec!["-o", "json", "--no-pager"]);
+        assert_eq!(q.args(true), vec!["-o", "json", "-f"]);
     }
 
     #[test]
