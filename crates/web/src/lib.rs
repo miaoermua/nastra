@@ -816,6 +816,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn log_entries_accepts_queries_without_kernel() {
+        let t = app().await;
+        let (session, csrf) = login(&t.app, &t.state).await;
+
+        // Regression: `kernel` used to be a required query field, so a plain
+        // `?unit=...` request failed deserialization (400). Found while
+        // debugging the release build on the Debian 13 target.
+        let mut req = Request::builder().uri("/api/v1/modules/logs/entries?unit=ssh.service");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // The kernel filter still works when provided.
+        let mut req = Request::builder().uri("/api/v1/modules/logs/entries?kernel=true");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn module_list_and_patch_csrf() {
         let t = app().await;
         let (session, csrf) = login(&t.app, &t.state).await;

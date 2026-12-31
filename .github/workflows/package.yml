@@ -1,0 +1,84 @@
+name: Package
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  # Official binaries: glibc 2.35 baseline, amd64 and arm64 both release
+  # blockers (docs/architecture.md).
+  build:
+    strategy:
+      matrix:
+        include:
+          - triple: x86_64-unknown-linux-gnu
+            arch: amd64
+          - triple: aarch64-unknown-linux-gnu
+            arch: arm64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - run: pip install ziglang==0.14.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.triple }}
+      - name: Build release binaries (glibc 2.35 baseline)
+        run: cargo zigbuild --release --target ${{ matrix.triple }}
+      - name: Check glibc symbol versions (docs/architecture.md)
+        run: |
+          python3 scripts/check-glibc.py 2.35 \
+            target/${{ matrix.triple }}/release/nastra-web \
+            target/${{ matrix.triple }}/release/nastra-agent \
+            target/${{ matrix.triple }}/release/nastra-files \
+            target/${{ matrix.triple }}/release/nastra
+      - name: Build web desktop
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r build
+      - name: Build deb
+        run: packaging/build-deb.sh ${{ matrix.arch }}
+      - name: Verify deb artifacts
+        run: |
+          test -s "dist/nastra_0.1.0_${{ matrix.arch }}.deb"
+          test -s "dist/SHA256SUMS.${{ matrix.arch }}"
+          head -c 8 dist/nastra_0.1.0_${{ matrix.arch }}.deb | grep -q "!<arch>"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nastra-${{ matrix.arch }}
+          path: |
+            dist/nastra_*.deb
+            dist/SHA256SUMS.*
+
+  # Best-effort systems only get a build check (docs/architecture.md
+  # support matrix); Debian/Ubuntu are covered by the deb above.
+  best-effort-builds:
+    strategy:
+      matrix:
+        triple:
+          - x86_64-unknown-linux-musl   # Alpine-ish: build only, not supported
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - run: pip install ziglang==0.14.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.triple }}-besteffort
+      # Build-only proves the code compiles for the target; musl static
+      # builds are not an official artifact (docs/architecture.md).
+      - name: Build check
+        run: cargo zigbuild --target ${{ matrix.triple }} --no-default-features 2>/dev/null || cargo zigbuild --target ${{ matrix.triple }}
