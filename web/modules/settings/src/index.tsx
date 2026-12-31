@@ -1,21 +1,76 @@
+import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from "react";
 import { useTranslation } from "react-i18next";
-import { Card, CardBody, CardHeader } from "@nastra/ui";
+import { Link, Navigate, useParams } from "react-router-dom";
+import { Blocks, Gauge, HardDrive, Network, Users, type LucideIcon } from "lucide-react";
+import { cn } from "@nastra/ui";
+
+/** Fixed order of the settings sidebar (docs/design.md). */
+export const SETTINGS_SECTIONS = ["overview", "storage", "network", "users", "apps"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+const SECTION_ICONS: Record<SettingsSection, LucideIcon> = {
+  overview: Gauge,
+  storage: HardDrive,
+  network: Network,
+  users: Users,
+  apps: Blocks,
+};
+
+// One lazy page per section so opening settings only loads the visible panel.
+const SECTION_PAGES: Record<SettingsSection, LazyExoticComponent<ComponentType>> = {
+  overview: lazy(() => import("./pages/OverviewPage")),
+  storage: lazy(() => import("./pages/StoragePage")),
+  network: lazy(() => import("./pages/NetworkPage")),
+  users: lazy(() => import("./pages/UsersPage")),
+  apps: lazy(() => import("./pages/AppsPage")),
+};
+
+function isSettingsSection(value: string | undefined): value is SettingsSection {
+  return value !== undefined && (SETTINGS_SECTIONS as readonly string[]).includes(value);
+}
 
 /**
- * Placeholder so routing and the sidebar are complete. Settings will hold
- * module management, the Linux user mapping and allowed file directories
- * (docs/security.md), none of which exist on the server side yet.
+ * Settings module: five sections under /app/settings/<section>, each a lazy
+ * page. The section lives in the URL so refresh and sharing keep the view
+ * (docs/design.md "设置").
  */
 export function SettingsPage() {
   const { t } = useTranslation();
+  const params = useParams<{ section?: string }>();
+
+  if (!isSettingsSection(params.section)) {
+    return <Navigate to="/app/settings/overview" replace />;
+  }
+  const section = params.section;
+  const Page = SECTION_PAGES[section];
+
   return (
-    <Card>
-      <CardHeader>
-        <h2 className="text-sm font-semibold">{t("settings.title")}</h2>
-      </CardHeader>
-      <CardBody>
-        <p className="text-sm text-zinc-500">{t("settings.placeholder")}</p>
-      </CardBody>
-    </Card>
+    <div className="flex items-start gap-4">
+      <nav aria-label={t("nav.settings")} className="sticky top-0 w-36 shrink-0 space-y-1">
+        {SETTINGS_SECTIONS.map((id) => {
+          const Icon = SECTION_ICONS[id];
+          return (
+            <Link
+              key={id}
+              to={`/app/settings/${id}`}
+              aria-current={section === id ? "page" : undefined}
+              className={cn(
+                "flex items-center gap-2 rounded-md px-2 py-1.5 text-xs",
+                "hover:bg-zinc-100 dark:hover:bg-zinc-800",
+                section === id && "bg-zinc-200 font-medium dark:bg-zinc-700",
+              )}
+            >
+              <Icon size={14} strokeWidth={2} className="text-zinc-500" />
+              {t(`settings.nav.${id}`)}
+            </Link>
+          );
+        })}
+      </nav>
+      <div className="min-w-0 flex-1 space-y-4">
+        <Suspense fallback={<p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}>
+          <Page />
+        </Suspense>
+      </div>
+    </div>
   );
 }

@@ -192,7 +192,7 @@ export default function App() {
           <main className="min-w-0 flex-1 overflow-hidden">
             <Routes>
               <Route path="/" element={<Navigate to="/app/dashboard" replace />} />
-              <Route path="/app/:module" element={<WindowLayer />} />
+              <Route path="/app/:module/:section?" element={<WindowLayer />} />
               <Route path="*" element={<Navigate to="/app/dashboard" replace />} />
             </Routes>
           </main>
