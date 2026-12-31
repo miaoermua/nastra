@@ -1,11 +1,13 @@
 # 设计规范
 
+> 当前版本：v0.3（新增「壁纸与桌面装饰」）。
+
 外壳与模块页面的交互规则。实现约束见 [Web 桌面](web.md)，模块前端形态见[模块与 Provider](modules.md)，本篇只定决策。
 
 ## 地址与路由
 
 - 全局地址只有一种：`/app/<module>`，URL 是唯一事实来源。
-- 设置是唯一带路径分段的模块：`/app/settings/<section>`，`section` 取 `overview`／`storage`／`network`／`users`／`apps`，顺序固定（见「设置」）。
+- 设置是唯一带路径分段的模块：`/app/settings/<section>`，`section` 取 `overview`／`storage`／`network`／`users`／`apps`／`desktop`，顺序固定（见「设置」）。
 - 登录页独立于桌面：`/login`。
 - 模块内部状态放**查询参数**，不做路径分段：日志筛选 `/app/logs?unit=ssh&severity=4`，文件路径 `/app/files?path=/photos`。参数微调用 `replace`，不撑爆历史。
 - **刷新**：按 URL 重建窗口状态并重新拉数据；窗口位置不持久化，刷新后回默认布局。
@@ -69,13 +71,13 @@
 
 | 位置 | 菜单项 |
 |---|---|
-| 桌面空白处 | 刷新模块列表 · 资源监视器 · 设置 |
+| 桌面空白处 | 刷新模块列表 · 更换壁纸 · 资源监视器 · 设置 |
 | 桌面图标 | 打开 · **嵌入打开** · **在新标签页打开** · 关闭该窗口（若已打开） · 从桌面隐藏 |
 | 窗口标题栏 | 最小化 · 关闭 |
 | 任务栏条目 | 恢复/最小化 · 关闭 |
 | 任务栏空白处 | 资源监视器 · 设置 |
 
-「嵌入打开」「在新标签页打开」都会把选择记到该图标的 `openMode`。
+「嵌入打开」「在新标签页打开」都会把选择记到该图标的 `openMode`。「更换壁纸」打开设置窗口并跳到 `/app/settings/desktop`。
 
 ## 顶栏
 
@@ -91,6 +93,37 @@
 - **独立开关**：每个小组件一个开关，持久化在 `settings.widgets.enabled[]`（元素为 widget id，`system`、`modules`，默认全部启用），在「设置 → 应用 → 小组件」里切换。桌面只渲染启用项；全部关闭时整列不显示。开关读写客户端设置存储（见「设置 → 客户端设置与持久化」）。
 - 移动：拖到另一个组件上交换位置，本会话有效。缩放 v0.1 不做。
 - 和窗口的关系：小组件不是窗口，不进任务栏，窗口开关不影响它。
+
+## 壁纸与桌面装饰
+
+壁纸是外壳最底层的一个不可交互图层（`pointer-events: none`、`aria-hidden`），盖在页面背景之上、所有窗口和桌面图标之下。默认壁纸是 **Bing 每日**，也可换成用户图片／视频、纯色或渐变、以及 Canvas 粒子的动态装饰。
+
+| 壁纸源 | 行为 | 备注 |
+|--------|------|------|
+| **Bing 每日** | **默认**。启动时拉取 `https://cn.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1`，下载 1920x1080 图片缓存到 `/var/lib/nastra/wallpapers/bing-<date>.jpg`，每日 04:00 自动更新 | 可选 3840x2160（Bing 的 UHD 图，缓存为 `bing-<date>-uhd.jpg`，在设置页手动刷新时抓取）；版权信息随图存进 `bing-<date>.json`；失败回落纯色；缓存 7 天自动清理 |
+| **用户上传图片** | 拖拽或选择文件（jpg/png/webp/avif），预览、fit 选择（`cover`／`contain`／`fill`／`tile`／`center`），存到 `/var/lib/nastra/wallpapers/user-<uuid>.<ext>` | 单文件 ≤ 50MB；格式按文件头识别，不看扩展名 |
+| **用户上传视频** | 支持 mp4/webm/ogv，静音循环播放、可选封面帧、fit 选择，存到 `/var/lib/nastra/wallpapers/user-<uuid>.<ext>` | 单文件 ≤ 200MB；服务端用 ffmpeg 抓一帧作 poster（`user-<uuid>.poster.jpg`），没有 ffmpeg 时无 poster 但不影响播放；离开视口自动暂停以省电 |
+| **纯色／渐变** | 颜色选择器、CSS gradient 字符串，配置形如 `{ type: "color", value: "linear-gradient(135deg,#667eea 0%,#764ba2 100%)" }` | 零依赖、秒切；纯色与渐变是同一个 `color` 类型的两种编辑方式 |
+| **动态装饰** | Canvas 2D 粒子：`snow`／`blossom`／`ginkgo`／`maple`／`redPaper`，可配 `intensity`（密度倍率）、`color`（`auto` 或任意 CSS 颜色）、`speed`（速度倍率），可关闭，`backdrop` 是画布下方的 CSS 背景 | Canvas 2D，纯矢量绘制不加载图片；`intensity`／`speed` 取 0.2–3；`prefers-reduced-motion` 下不启动动画 |
+| **主题联动** | 浅／深色模式各自可独立设置壁纸源与参数，跟随系统主题自动切换 | `settings.desktop.wallpaper.light` / `.dark`；系统主题变化（`prefers-color-scheme`）时立即换成对应槽位的配置 |
+
+- **失败回落**：Bing 当天没有缓存（首次启动还没抓到、或抓取失败）时，桌面回落到纯色（浅色 `#e7e5e4`、深色 `#1c1917`），并在后台继续轮询直到缓存就绪；上传的图片／视频地址失效时同样回落纯色。
+- **图片／视频的 fit**：`cover`／`contain`／`fill` 直接映射到 `<img>` / `<video>` 的 `object-fit`；`tile`（平铺）和 `center`（原始尺寸居中）用 CSS `background-image` 实现。
+- **视频播放**：`<video autoPlay loop muted playsInline poster={…}>`；用 `IntersectionObserver` 监听视频是否在视口内——离开视口暂停、回到视口恢复播放，页面切到后台也暂停。
+- **层级与可读性**：壁纸层只在最底部；窗口内容区保持不透明底色，桌面图标与小组件直接叠在壁纸上。
+- **设置入口**：设置页「应用」下的「桌面」一节（`/app/settings/desktop`）；桌面空白处右键菜单「更换壁纸」直达该页。
+- **持久化**：壁纸配置属于客户端设置存储的 `settings.desktop.wallpaper`（见「设置 → 客户端设置与持久化」）；上传的文件本身存服务端目录，配置里只记 URL。
+- **接口**：Bing 信息与手动刷新、文件服务、上传见 [api.md](api.md)「壁纸」。
+
+### 壁纸设置页
+
+- 左侧二级导航第 6 节「桌面」，内容区分两栏：**浅色模式** 与 **深色模式**，每栏是一套完整的壁纸来源编辑器（主题联动就是两栏各自独立配置）。
+- 来源单选：Bing 每日／图片／视频／纯色／渐变／动态装饰。
+- **Bing**：显示当前缓存图片缩略图、标题与版权信息、缓存日期；分辨率下拉（1920x1080／3840x2160）与「立即刷新」按钮。
+- **图片／视频**：拖拽区 + 文件选择；上传前在客户端校验格式与大小，服务端再校验一次；成功后显示预览与文件名，fit 下拉切换即时生效。
+- **纯色／渐变**：预设色板 + 原生颜色选择器 + CSS 值输入框；渐变模式另给预设渐变按钮与预览条。
+- **动态装饰**：启用开关、效果下拉、密度／速度滑块、粒子颜色（跟随主题或自定义）、底部背景 CSS 输入框与预览条。
+- 所有修改写入 `settings.desktop.wallpaper.<slot>` 后立即生效，无「保存」按钮；切换来源时用该来源的默认配置替换当前槽位。
 
 ## 资源监视器
 
@@ -128,6 +161,7 @@
 | 3 | 网络 | `/app/settings/network` | 接口／地址／VLAN、防火墙／端口、证书（ACME／自动续期）、代理 |
 | 4 | 用户 | `/app/settings/users` | 账号列表、角色、Passkey 管理、2FA、会话、设备令牌 |
 | 5 | 应用 | `/app/settings/apps` | 模块开关、桌面快捷方式（自定义 icon URL）、小组件开关、外部服务 |
+| 6 | 桌面 | `/app/settings/desktop` | 壁纸与桌面装饰（见「壁纸与桌面装饰」）：Bing 每日／图片／视频／纯色／渐变／动态装饰，浅色与深色模式分栏配置 |
 
 - **布局**：左侧二级导航（`sticky`，宽约 9rem，图标 + 文案，当前节高亮，`aria-current="page"`），右侧内容区纵向堆叠卡片。每张卡片有标题、可选说明和表格／列表；等待中、失败、空三种状态各自有固定文案。
 - **懒加载**：每节一个页面组件，各自一个 chunk，只加载当前节。无 `section` 或节名不认识时重定向到 `/app/settings/overview`。
@@ -160,20 +194,37 @@
 - `settings.network.*`
 - `settings.users.*`
 - `settings.apps.*`
+- `settings.desktop.*`
 
 公共文案在 `settings.common.*`，节名在 `settings.nav.*`。登录页在 `login.*`，通知在 `notifications.*`，资源监视器在 `resourcemonitor.*`。
 
 ### 客户端设置与持久化
 
-界面自己维护的两类值放在客户端设置存储（由设置模块导出、外壳消费）：
+界面自己维护的三类值放在客户端设置存储（由设置模块导出、外壳消费）：
 
 - `settings.widgets.enabled[]`：启用的小组件 id。
 - `settings.desktop.customIcons[appId] = url`：桌面图标的自定义 URL。
+- `settings.desktop.wallpaper.light` / `.dark`：浅色、深色模式下各自的壁纸配置（见「壁纸与桌面装饰」）。默认两栏都是 `{ "type": "bing", "resolution": "1920x1080" }`。
 
 v0.2 存在 localStorage，键 `nastra.settings`，由 zustand persist 包装成 `{ "state": { "widgets": ..., "desktop": ... }, "version": 0 }`；`state` 里的字段名与服务端 `settings.*` 命名空间一致：
 
 ```json
-{ "state": { "widgets": { "enabled": ["system"] }, "desktop": { "customIcons": { "files": "https://example.net/files.svg" } } }, "version": 0 }
+{
+  "state": {
+    "widgets": { "enabled": ["system"] },
+    "desktop": {
+      "customIcons": { "files": "https://example.net/files.svg" },
+      "wallpaper": {
+        "light": { "type": "bing", "resolution": "1920x1080" },
+        "dark": {
+          "type": "color",
+          "value": "linear-gradient(135deg,#667eea 0%,#764ba2 100%)"
+        }
+      }
+    }
+  },
+  "version": 0
+}
 ```
 
 等设置同步 API 落地只换存储实现，不改键名。登录凭证永不放 localStorage（[web.md](web.md)）。
@@ -207,7 +258,7 @@ Passkey 注册（`navigator.credentials.create`）不在登录页，在「设置
 
 ## 窗口
 
-- 停靠式：占满主区域，顶部标题栏。浮动拖拽缩放（react-rnd）后续加。
+- 停靠式：占满主区域，顶部标题栏。浮动拖拽缩放（react-rnd）后续加。窗口内容区底色不透明，壁纸只在窗口未覆盖的区域可见。
 - 标题栏：图标 + 标题 + 最小化 + 关闭。
 - 任务栏：运行中窗口列表，点击切换最小化/恢复，`×` 关闭；右侧资源监视器按钮。
 - 顶栏右侧通知铃铛（见「通知」）。
