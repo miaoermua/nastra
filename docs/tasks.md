@@ -4,7 +4,7 @@
 
 ## 任务 Job
 
-同步请求直接返回结果。耗时操作一律转为任务：立即返回 `202` 和 `job_id`，进度走 SSE。
+同步请求直接返回结果。耗时操作一律转为任务：立即返回 `202` 和任务信息，进度走 SSE。
 
 ```json
 { "job_id": "01J...", "status": "queued" }
@@ -19,7 +19,7 @@ queued / running → cancelled
 ```
 
 - 任务记录（状态、进度、结果、错误码）写入数据库，`nastra-web` 重启后可以继续查询历史。
-- 取消只对 Cooperative 的操作有效；已进入不可中断阶段的操作标记为 `cancelling`，完成后按实际结果落终态。
+- 取消只对可合作的操作有效；已进入不可中断阶段的操作标记为 `cancelling`，完成后按实际结果落终态。
 - `GET /api/v1/jobs/{id}` 查询状态，`GET /api/v1/events` 订阅进度。
 
 ## 计划 plan → apply
@@ -48,6 +48,7 @@ queued / running → cancelled
 | `module.changed` | 模块启用、禁用、状态变化 |
 | `unit.changed` | 服务状态变化 |
 | `log.entry` | 日志行（仅日志订阅通道，不走全局事件） |
+| `heartbeat` | 内部心跳，保活 SSE 连接，客户端不需要处理 |
 
 全局事件通过 `GET /api/v1/events`（SSE）推送。每条事件带自增 ID，客户端重连时带 `Last-Event-ID`，服务端从断点续发；缺口超过保留窗口则返回 `410`，客户端全量重取。
 

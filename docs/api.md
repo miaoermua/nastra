@@ -52,14 +52,14 @@ v0.1 没有这类操作。流程：
 
 ## 模块开关
 
-`PATCH /api/v1/modules/{id}` 的请求体：
+`PATCH /api/v1/modules/{id}` 只接受一个字段：
 
 ```json
 { "enabled": true }
 ```
 
 - `enabled: true` 启用模块：启动后端路由、在桌面显示；`false` 禁用：停止任务、断开连接、桌面不显示。
-- 切换 Provider 时另传 `"provider": "docker"`，与 `enabled` 可分别提交。
+- Provider 切换 **v0.1 不做**，请求体不接受 `provider` 字段；切换能力随后续模块加入。
 - 条件不满足（`unavailable`）的模块拒绝启用，返回 `MODULE_UNAVAILABLE`。
 - CLI 的 `nastra module enable/disable <id>` 就是这个接口，见 [CLI](cli.md)。
 
@@ -71,11 +71,26 @@ v0.1 没有这类操作。流程：
 
 客户端根据 `code` 判断和翻译，不解析 `message`。
 
+| code | 含义 |
+|---|---|
+| `MODULE_DISABLED` | 模块被禁用或未启用，操作被转发拒绝 |
+| `MODULE_UNAVAILABLE` | 模块条件不满足，尝试启用时返回 |
+| `PLAN_REQUIRED` | 操作需要走计划流程 |
+| `PLAN_STALE` | 计划过期或资源指纹已变化 |
+| `SERVICE_NOT_FOUND` | 模块、服务或任务不存在 |
+| `UNAUTHORIZED` / `FORBIDDEN` | 未认证 / 权限不足 |
+| `INVALID_REQUEST` | 请求体或参数非法 |
+| `UNSUPPORTED` | 该主机不具备此能力 |
+| `RATE_LIMITED` | 认证尝试过于频繁 |
+| `INTERNAL` | 服务端内部错误 |
+
 ## 认证
 
 - **Web**：HttpOnly + SameSite Cookie，写操作校验 CSRF。
 - **CLI 与其他客户端**：每台设备一个令牌，可单独吊销。
 - **本机 CLI**：可走 Unix Socket，用对端 UID 鉴权。
+
+v0.1 的审计输出是 `nastra-web` 的结构化日志行（tracing）：登录成功/失败、模块启停各一条，不落数据库。落库的审计日志见[权限与角色](access.md)。
 
 ## 兼容性
 
