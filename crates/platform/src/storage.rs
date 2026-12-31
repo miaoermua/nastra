@@ -132,7 +132,7 @@ struct LsblkOutput {
     blockdevices: Vec<LsblkRow>,
 }
 
-fn clean(value: Option<&str>) -> Option<String> {
+pub(crate) fn clean(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
         .filter(|v| !v.is_empty() && *v != "-")
@@ -583,7 +583,7 @@ pub fn list_disks(runner: &dyn CommandRunner) -> Result<Vec<DiskInfo>, String> {
 
 /// Strip a btrfs subvolume suffix (`/dev/sda1[/snap]` → `/dev/sda1`) so
 /// device dedupe works across findmnt and lsblk.
-fn base_device(device: &str) -> &str {
+pub(crate) fn base_device(device: &str) -> &str {
     match (device.find('['), device.find(']')) {
         (Some(start), Some(_)) if start > 0 => &device[..start],
         _ => device,
