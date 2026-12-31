@@ -12,7 +12,9 @@ use base64::Engine;
 use nastra_agent::backend::ZbusSystemdBackend;
 use nastra_agent::backend::{MockBackend, SystemdBackend};
 use nastra_core::db::{Db, DbError, JobRecord, SessionRecord};
+use nastra_core::manifest::{Manifest, ManifestError};
 use nastra_core::{LoginLimiter, PlanStore};
+use nastra_platform::capability::{CapabilityRegistry, HostProbe, ProbeEvaluator};
 use nastra_protocol::{
     Event, Job, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState, ModuleSummary,
     ServiceUnit, SystemInfo,
@@ -32,6 +34,11 @@ pub const LOGIN_MAX_ATTEMPTS: u32 = 5;
 pub const LOGIN_WINDOW: Duration = Duration::from_secs(300);
 /// Session lifetime (`docs/access.md`: default 7 days).
 pub const SESSION_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Directory holding installed module manifests
+/// (`/usr/share/nastra/modules/<id>/manifest.toml`, docs/modules.md).
+pub const MODULES_DIR: &str = "/usr/share/nastra/modules";
+/// Environment override for the module directory (development and tests).
+pub const MODULES_DIR_ENV: &str = "NASTRA_MODULES_DIR";
 
 /// Shared systemd backend handle.
 ///
@@ -174,6 +181,8 @@ pub struct AppState {
     pub init_code: String,
     /// Lazily started `journalctl -f` bridge feeding the log SSE stream.
     journal_follow: Arc<tokio::sync::OnceCell<()>>,
+    /// Capability registry used to evaluate module manifest conditions.
+    pub capabilities: CapabilityRegistry,
 }
 
 fn now_seconds() -> u64 {
@@ -300,9 +309,66 @@ impl AppState {
             sys: Arc::new(Mutex::new(system)),
             init_code: uuid::Uuid::new_v4().simple().to_string(),
             journal_follow: Arc::new(tokio::sync::OnceCell::new()),
+            capabilities: CapabilityRegistry::builtin()
+                .expect("built-in capability registry is malformed"),
         };
         state.load_module_intent().await?;
+        state.load_module_manifests();
         Ok(state)
+    }
+
+    /// Discover installed modules from the manifest directory
+    /// (`docs/modules.md`). Built-in modules keep their seeded entries;
+    /// manifest modules are added as `Unavailable` until their conditions
+    /// pass, with the reason naming what is missing. Invalid manifests are
+    /// logged and skipped, not fatal: one broken third-party module must not
+    /// keep the desktop from starting.
+    pub fn load_module_manifests(&self) {
+        let dir = std::env::var_os(MODULES_DIR_ENV)
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(MODULES_DIR));
+        self.load_module_manifests_from(&dir);
+    }
+
+    /// Manifest loading against an explicit directory (tests inject a
+    /// temporary one; production always uses [`MODULES_DIR`]).
+    pub fn load_module_manifests_from(&self, dir: &std::path::Path) {
+        let manifests = match nastra_core::manifest::load_registry(dir) {
+            Ok(list) => list,
+            Err(ManifestError::Validation(msg)) if msg.starts_with("cannot read") => {
+                // No module directory installed (typical for development
+                // hosts): the built-in module list is the whole desktop.
+                return;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, dir = %dir.display(), "module registry load failed");
+                return;
+            }
+        };
+        let distro = distro_key();
+        let evaluator = HostProbe;
+        let mut modules = self.modules.write().unwrap();
+        for manifest in manifests {
+            if modules.contains_key(&manifest.id) {
+                // Built-in modules (settings, services, logs, files) keep
+                // their seeded state; the manifest only confirms presence.
+                continue;
+            }
+            let state = module_manifest_state(&manifest, &self.capabilities, &distro, &evaluator);
+            let reason = if state == ModuleState::Unavailable {
+                Some(module_unavailable_reason(
+                    &manifest,
+                    &self.capabilities,
+                    &distro,
+                    &evaluator,
+                ))
+            } else {
+                None
+            };
+            let mut summary = manifest_module_summary(&manifest, state);
+            summary.reason = reason;
+            modules.insert(manifest.id.clone(), summary);
+        }
     }
 
     /// Apply the persisted module enable/disable intent (`settings` table) to
@@ -562,6 +628,98 @@ impl AppState {
     }
 }
 
+/// Evaluate a manifest's conditions into a module state using the given
+/// registry: every condition must pass (path exists, capabilities probed
+/// available) for the module to be `Active`.
+fn module_manifest_state(
+    manifest: &Manifest,
+    registry: &CapabilityRegistry,
+    distro: &str,
+    evaluator: &impl ProbeEvaluator,
+) -> ModuleState {
+    for condition in &manifest.conditions {
+        if let Some(path) = &condition.path_exists {
+            if !std::path::Path::new(path).exists() {
+                return ModuleState::Unavailable;
+            }
+        }
+        if !registry
+            .missing(&condition.requires, distro, evaluator)
+            .is_empty()
+        {
+            return ModuleState::Unavailable;
+        }
+    }
+    ModuleState::Active
+}
+
+/// Build the module summary for a manifest-discovered module.
+fn manifest_module_summary(manifest: &Manifest, state: ModuleState) -> ModuleSummary {
+    ModuleSummary {
+        id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        name: LocalizedName {
+            zh: manifest.name.zh.clone(),
+            en: manifest.name.en.clone(),
+        },
+        state,
+        provider: manifest.providers.first().cloned().unwrap_or_default(),
+        reason: None,
+        permissions: manifest.permissions.clone(),
+        providers: manifest.providers.clone(),
+    }
+}
+
+/// Human-facing reason for an unavailable manifest module: the first failed
+/// condition, naming the missing path or capability plus its package hints
+/// (docs/modules.md: tell the user which packages provide it).
+fn module_unavailable_reason(
+    manifest: &Manifest,
+    registry: &CapabilityRegistry,
+    distro: &str,
+    evaluator: &impl ProbeEvaluator,
+) -> String {
+    for condition in &manifest.conditions {
+        if let Some(path) = &condition.path_exists {
+            if !std::path::Path::new(path).exists() {
+                return format!("missing path: {path}");
+            }
+        }
+        let missing = registry.missing(&condition.requires, distro, evaluator);
+        if let Some(outcome) = missing.first() {
+            if outcome.suggested_packages.is_empty() {
+                return format!("missing capability: {}", outcome.name);
+            }
+            return format!(
+                "missing capability: {} (install: {})",
+                outcome.name,
+                outcome.suggested_packages.join(", ")
+            );
+        }
+    }
+    "conditions not met".into()
+}
+
+/// Resolve the distro key used for package hints.
+fn distro_key() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|s| {
+                s.lines().find_map(|l| {
+                    let v = l.strip_prefix("ID=")?.trim().trim_matches('"').to_string();
+                    Some(v)
+                })
+            })
+            .unwrap_or_else(|| "unknown".into())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        "development".into()
+    }
+}
+
 fn status_code(status: JobStatus) -> &'static str {
     match status {
         JobStatus::Queued => "QUEUED",
@@ -620,5 +778,76 @@ fn kernel_release() -> String {
     #[cfg(not(target_os = "linux"))]
     {
         "development host".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A manifest module with passing conditions lands as Active; a missing
+    /// path leaves it Unavailable with a reason naming the path.
+    #[tokio::test]
+    async fn manifest_modules_are_discovered_from_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let module_dir = dir.path().join("hello");
+        std::fs::create_dir_all(&module_dir).unwrap();
+        std::fs::write(
+            module_dir.join("manifest.toml"),
+            r#"
+id = "hello"
+version = "0.1.0"
+api_version = 1
+name = { zh = "你好", en = "Hello" }
+providers = ["builtin"]
+
+[[conditions]]
+path_exists = "/nonexistent/path/for/test"
+"#,
+        )
+        .unwrap();
+
+        let db_path = dir.path().join("nastra.db");
+        let db = nastra_core::db::Db::open(&db_path).await.unwrap();
+        db.migrate().await.unwrap();
+        let state = AppState::open(db).await.unwrap();
+        let module_root = dir.path().to_path_buf();
+        state.load_module_manifests_from(&module_root);
+
+        let modules = state.modules.read().unwrap();
+        let hello = modules.get("hello").expect("manifest module discovered");
+        assert_eq!(hello.state, ModuleState::Unavailable);
+        assert_eq!(hello.name.en, "Hello");
+        assert!(
+            hello
+                .reason
+                .as_deref()
+                .unwrap_or_default()
+                .contains("/nonexistent/path/for/test"),
+            "reason names the missing path: {:?}",
+            hello.reason
+        );
+        // Built-in modules keep their seeded state.
+        assert!(modules.contains_key("settings"));
+    }
+
+    /// Broken manifests are skipped, not fatal.
+    #[tokio::test]
+    async fn broken_manifest_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let module_dir = dir.path().join("broken");
+        std::fs::create_dir_all(&module_dir).unwrap();
+        std::fs::write(module_dir.join("manifest.toml"), "not = valid toml [[[(").unwrap();
+
+        let db_path = dir.path().join("nastra.db");
+        let db = nastra_core::db::Db::open(&db_path).await.unwrap();
+        db.migrate().await.unwrap();
+        let state = AppState::open(db).await.unwrap();
+        let module_root = dir.path().to_path_buf();
+        state.load_module_manifests_from(&module_root);
+
+        let modules = state.modules.read().unwrap();
+        assert!(!modules.contains_key("broken"));
+        assert!(modules.contains_key("settings"), "desktop still boots");
     }
 }
