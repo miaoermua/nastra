@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod config;
 pub mod files;
+pub mod router;
 pub mod state;
 
 use axum::extract::{Path, Query, State};
@@ -138,6 +139,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/plans/{plan_id}/apply", post(apply_plan))
         .route("/api/v1/jobs/{id}", get(job_status))
         .route("/api/v1/events", get(events_stream))
+        .merge(router::routes())
         .with_state(state)
 }
 

@@ -234,7 +234,7 @@ async fn run_op(
 }
 
 /// Spawn the helper, stream progress, and finish the job.
-async fn run_helper(
+pub(crate) async fn run_helper(
     state: &AppState,
     helper: PathBuf,
     job_id: &str,

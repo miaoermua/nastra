@@ -1,0 +1,143 @@
+//! v0.2 API route modules (`docs/api.md`).
+//!
+//! Each module lives in its own file and is mounted next to the v0.1 routes
+//! in [`crate::router`]. Every handler authenticates the caller, checks the
+//! coarse module permission and requires the `x-nastra-csrf` header on
+//! state-changing calls.
+
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Router;
+use nastra_core::db::{DbError, Role};
+use nastra_protocol::ErrorCode;
+
+use crate::state::{AppState, Session};
+use crate::{err, require_auth, require_csrf};
+
+/// Coarse API permissions (docs/access.md: admins do everything, ordinary
+/// users get the read-only side of every module).
+pub const PERM_SERVICES_READ: &str = "system.services.read";
+pub const PERM_SERVICES_MANAGE: &str = "system.services.manage";
+pub const PERM_RESOURCES_READ: &str = "system.resources.read";
+pub const PERM_STORAGE_READ: &str = "storage.disks.read";
+pub const PERM_STORAGE_WRITE: &str = "storage.disks.write";
+pub const PERM_NOTIFICATIONS_READ: &str = "notifications.read";
+pub const PERM_NOTIFICATIONS_WRITE: &str = "notifications.write";
+pub const PERM_FILES_READ: &str = "files.read";
+pub const PERM_FILES_WRITE: &str = "files.write";
+
+/// All v0.2 routes, to be merged into the main router.
+pub fn routes() -> Router<AppState> {
+    Router::new()
+}
+
+/// Map a database failure onto the shared error body.
+pub fn db_error(error: DbError) -> Response {
+    tracing::error!(%error, "database error");
+    err(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::Internal,
+        "internal storage error",
+    )
+}
+
+/// Whether `role` grants `permission`. Admins hold every permission; ordinary
+/// users may read, while `.manage` / `.write` permissions stay admin-only
+/// (`docs/access.md`: two-level roles, module permissions are fine-grained on
+/// top).
+pub fn role_allows(role: Role, permission: &str) -> bool {
+    match role {
+        Role::Admin => true,
+        Role::User => !permission.ends_with(".manage") && !permission.ends_with(".write"),
+    }
+}
+
+async fn lookup_permission(
+    session: Session,
+    state: &AppState,
+    permission: &str,
+) -> Result<Session, Response> {
+    let user = match state.db.user_by_name(&session.username).await {
+        Ok(Some(user)) => user,
+        Ok(None) => {
+            return Err(err(
+                StatusCode::UNAUTHORIZED,
+                ErrorCode::Unauthorized,
+                "login required",
+            ))
+        }
+        Err(e) => return Err(db_error(e)),
+    };
+    if !role_allows(user.role, permission) {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            ErrorCode::Forbidden,
+            format!("permission {permission} required"),
+        ));
+    }
+    Ok(session)
+}
+
+/// Authenticate a read-only request and check `permission`.
+pub(crate) async fn authorize(
+    headers: &HeaderMap,
+    state: &AppState,
+    permission: &str,
+) -> Result<Session, Response> {
+    let session = require_auth(headers, state).await?;
+    lookup_permission(session, state, permission).await
+}
+
+/// Authenticate a state-changing request: CSRF header + `permission`.
+pub(crate) async fn authorize_csrf(
+    headers: &HeaderMap,
+    state: &AppState,
+    permission: &str,
+) -> Result<Session, Response> {
+    let session = require_csrf(headers, state).await?;
+    lookup_permission(session, state, permission).await
+}
+
+/// Reject requests when a module is disabled or unavailable
+/// (`MODULE_DISABLED` / `MODULE_UNAVAILABLE`, docs/api.md "模块开关").
+pub fn require_module(state: &AppState, id: &str) -> Result<(), Response> {
+    use nastra_protocol::ModuleState;
+    let modules = state.modules.read().unwrap();
+    match modules.get(id) {
+        None => Err(err(
+            StatusCode::NOT_FOUND,
+            ErrorCode::ServiceNotFound,
+            format!("module {id} not found"),
+        )),
+        Some(module) if module.state == ModuleState::Unavailable => {
+            let reason = module
+                .reason
+                .clone()
+                .unwrap_or_else(|| format!("module {id} is unavailable"));
+            Err(err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorCode::ModuleUnavailable,
+                reason,
+            ))
+        }
+        Some(module) if module.state == ModuleState::Disabled => Err(err(
+            StatusCode::FORBIDDEN,
+            ErrorCode::ModuleDisabled,
+            format!("module {id} is disabled"),
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Build a JSON response with an explicit status code.
+pub fn json_with_status<T: serde::Serialize>(status: StatusCode, body: &T) -> Response {
+    (status, axum::Json(body)).into_response()
+}
+
+/// Current unix time in seconds.
+pub fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
