@@ -6,9 +6,9 @@ import {
   Settings,
   type LucideIcon,
 } from "lucide-react";
-import type { ModuleKey } from "../store";
+import { MODULE_KEYS, type ModuleKey } from "../stores/persist";
 
-/** Icon per module, matching docs/design.md (lucide, currentColor). */
+/** Lucide icon per built-in module, matching the manifest `icon` name (docs/design.md). */
 export const MODULE_ICONS: Record<ModuleKey, LucideIcon> = {
   dashboard: LayoutDashboard,
   services: Server,
@@ -17,10 +17,4 @@ export const MODULE_ICONS: Record<ModuleKey, LucideIcon> = {
   settings: Settings,
 };
 
-export const ALL_MODULE_KEYS: ModuleKey[] = [
-  "dashboard",
-  "services",
-  "logs",
-  "files",
-  "settings",
-];
+export const ALL_MODULE_KEYS: ModuleKey[] = MODULE_KEYS;
