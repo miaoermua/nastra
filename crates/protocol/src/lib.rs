@@ -38,6 +38,16 @@ pub enum ErrorCode {
     Unsupported,
     /// Too many authentication attempts.
     RateLimited,
+    /// Endpoint belongs to a later version (docs/api.md).
+    NotImplemented,
+    /// Path is outside the allowed directories, contains `..`, or does not exist.
+    PathNotAllowed,
+    /// Requested file or directory does not exist.
+    FileNotFound,
+    /// Upload exceeded the single-file size limit.
+    UploadTooLarge,
+    /// Upload with `conflict: "fail"` hit an existing file.
+    TargetExists,
 }
 
 impl ErrorCode {
@@ -54,6 +64,11 @@ impl ErrorCode {
             Self::Internal => "INTERNAL",
             Self::Unsupported => "UNSUPPORTED",
             Self::RateLimited => "RATE_LIMITED",
+            Self::NotImplemented => "NOT_IMPLEMENTED",
+            Self::PathNotAllowed => "PATH_NOT_ALLOWED",
+            Self::FileNotFound => "FILE_NOT_FOUND",
+            Self::UploadTooLarge => "UPLOAD_TOO_LARGE",
+            Self::TargetExists => "TARGET_EXISTS",
         }
     }
 }
@@ -277,6 +292,26 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ErrorCode::ModuleUnavailable).unwrap(),
             serde_json::json!("MODULE_UNAVAILABLE")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::NotImplemented).unwrap(),
+            serde_json::json!("NOT_IMPLEMENTED")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::PathNotAllowed).unwrap(),
+            serde_json::json!("PATH_NOT_ALLOWED")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::FileNotFound).unwrap(),
+            serde_json::json!("FILE_NOT_FOUND")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::UploadTooLarge).unwrap(),
+            serde_json::json!("UPLOAD_TOO_LARGE")
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::TargetExists).unwrap(),
+            serde_json::json!("TARGET_EXISTS")
         );
     }
 
