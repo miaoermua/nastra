@@ -195,7 +195,7 @@ fn now_seconds() -> u64 {
 }
 
 /// Hash a cookie secret before it touches the database.
-fn hash_secret(secret: &str) -> String {
+pub(crate) fn hash_secret(secret: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(secret.as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize())

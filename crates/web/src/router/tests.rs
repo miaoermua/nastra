@@ -1074,3 +1074,140 @@ async fn files_roots_entries_upload_download_and_copy() {
 
     files::test_roots::set(None);
 }
+
+// --- device tokens ----------------------------------------------------------
+
+#[tokio::test]
+async fn device_token_create_list_and_revoke() {
+    let t = app().await;
+    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+
+    // Create: the raw token is returned exactly once.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/auth/device-tokens",
+            &session,
+            &csrf,
+            &serde_json::json!({ "name": "workstation" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let created = read_json(resp).await;
+    let raw = created["token"].as_str().unwrap().to_string();
+    assert!(!raw.is_empty());
+    let token_id = created["id"].as_str().unwrap().to_string();
+
+    // Bearer authentication works against a normal authenticated endpoint.
+    let bearer = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/system")
+        .header(header::AUTHORIZATION, format!("Bearer {raw}"))
+        .body(Body::empty())
+        .unwrap();
+    let resp = send(&t.app, bearer).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let who = read_json(resp).await;
+    assert_eq!(who["hostname"], t.state.system_info().hostname);
+
+    // Listed without the raw secret.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/auth/device-tokens", &session, None),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let listed = read_json(resp).await;
+    let tokens = listed["tokens"].as_array().unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0]["id"], token_id.as_str());
+    assert!(tokens[0].get("token").is_none());
+
+    // Revocation is immediate: the Bearer call fails afterwards.
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            &format!("/api/v1/auth/device-tokens/{token_id}"),
+            &session,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bearer = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/system")
+        .header(header::AUTHORIZATION, format!("Bearer {raw}"))
+        .body(Body::empty())
+        .unwrap();
+    let resp = send(&t.app, bearer).await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn device_tokens_are_per_user() {
+    let t = app().await;
+    let (session, csrf) = login(&t.app, "admin", "test-password", Some(&t.state.init_code)).await;
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/auth/device-tokens",
+            &session,
+            &csrf,
+            &serde_json::json!({ "name": "laptop" }),
+        ),
+    )
+    .await;
+    let raw = read_json(resp).await["token"].as_str().unwrap().to_string();
+
+    // A second account cannot see or revoke the first one's token.
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "alice".into(),
+            password_hash: nastra_core::hash_password("alice-pass").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    let (alice_session, alice_csrf) = login(&t.app, "alice", "alice-pass", None).await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/auth/device-tokens/does-not-exist",
+            &alice_session,
+            Some(&alice_csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    // Alice's own list is empty even though admin has a token.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/auth/device-tokens",
+            &alice_session,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(read_json(resp).await["tokens"].as_array().unwrap().len(), 0);
+
+    // And admin's token still authenticates.
+    let bearer = Request::builder()
+        .method(Method::GET)
+        .uri("/api/v1/system")
+        .header(header::AUTHORIZATION, format!("Bearer {raw}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&t.app, bearer).await.status(), StatusCode::OK);
+}

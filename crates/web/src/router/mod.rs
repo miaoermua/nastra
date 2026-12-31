@@ -5,6 +5,7 @@
 //! coarse module permission and requires the `x-nastra-csrf` header on
 //! state-changing calls.
 
+pub mod auth_tokens;
 pub mod files;
 pub mod notifications;
 pub mod resources;
@@ -41,6 +42,7 @@ pub const PERM_MODULE_PROXY: &str = "modules.proxy";
 pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(crate::modules_proxy::routes())
+        .merge(auth_tokens::routes())
         .merge(services::routes())
         .merge(resources::routes())
         .merge(notifications::routes())

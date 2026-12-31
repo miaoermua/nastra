@@ -49,6 +49,13 @@ pub fn err(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> R
 }
 
 async fn session_from_headers(headers: &HeaderMap, state: &AppState) -> Option<state::Session> {
+    // Device tokens (CLI and standalone clients) take the Bearer path first;
+    // browsers never send an Authorization header.
+    if headers.get(header::AUTHORIZATION).is_some()
+        && let Some(session) = router::auth_tokens::bearer_session(headers, state).await
+    {
+        return Some(session);
+    }
     let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
     for part in cookie.split(';') {
         let part = part.trim();

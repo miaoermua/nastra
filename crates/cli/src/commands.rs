@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::io::Write;
 
 const API: &str = "/api/v1";
+/// Sentinel default that means "not set on the command line".
+pub const DEFAULT_HOST: &str = "http://127.0.0.1:8080";
 
 fn cell(v: &Value) -> String {
     match v {
@@ -18,9 +20,12 @@ fn cell(v: &Value) -> String {
 #[derive(Debug, Parser)]
 #[command(name = "nastra", version, about = "Nastra command-line client")]
 pub struct Cli {
-    /// Remote host URL; defaults to the local Unix socket/HTTP endpoint.
-    #[arg(long, global = true, default_value = "http://127.0.0.1:8080")]
+    /// Remote host URL; defaults to the host saved by `nastra login`.
+    #[arg(long, global = true, default_value = DEFAULT_HOST)]
     pub host: String,
+    /// Device token; defaults to the token saved by `nastra login`.
+    #[arg(long, global = true)]
+    pub token: Option<String>,
     /// Output stable JSON matching the API.
     #[arg(long, global = true)]
     pub json: bool,
@@ -54,8 +59,16 @@ pub enum Commands {
         #[arg(long)]
         follow: bool,
     },
-    /// Connect to a remote host.
-    Login { url: String },
+    /// Connect to a remote host and store a device token.
+    Login {
+        url: String,
+        /// Account name; prompted for when omitted.
+        #[arg(long)]
+        username: Option<String>,
+        /// Password; prompted for when omitted.
+        #[arg(long)]
+        password: Option<String>,
+    },
     /// Recovery commands requiring root and a stopped nastra-web.
     Admin {
         #[command(subcommand)]
@@ -205,20 +218,11 @@ pub fn run(
                 }
             })
         }
-        Commands::Login { url } => {
-            // Persist host selection for subsequent commands.
-            let config_dir = dirs_config();
-            std::fs::create_dir_all(&config_dir).map_err(|e| ClientError::Connection {
-                host: url.clone(),
-                detail: e.to_string(),
-            })?;
-            std::fs::write(config_dir.join("host"), url).map_err(|e| ClientError::Connection {
-                host: url.clone(),
-                detail: e.to_string(),
-            })?;
-            let _ = writeln!(out, "connected to {url}");
-            Ok(ExitCode::Ok)
-        }
+        Commands::Login {
+            url,
+            username,
+            password,
+        } => login_command(url, username.as_deref(), password.as_deref(), out),
         Commands::Admin { command } => {
             if !cli.yes {
                 let _ = writeln!(
@@ -238,6 +242,110 @@ pub fn run(
             })
         }
     }
+}
+
+/// `nastra login <url>`: authenticate once, store host and device token under
+/// the config dir (docs/api.md: CLI uses device tokens, one per device).
+fn login_command(
+    url: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+    out: &mut impl Write,
+) -> Result<ExitCode, ClientError> {
+    let username = match username {
+        Some(u) => u.to_string(),
+        None => {
+            let _ = write!(out, "username: ");
+            let _ = out.flush();
+            let mut line = String::new();
+            std::io::stdin()
+                .read_line(&mut line)
+                .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+            line.trim().to_string()
+        }
+    };
+    let password = match password {
+        Some(p) => p.to_string(),
+        None => rpassword::prompt_password("password: ")
+            .map_err(|e| ClientError::InvalidResponse(e.to_string()))?,
+    };
+
+    let client = crate::client::CurlClient::new(url);
+    let resp = client.post(
+        &format!("{API}/auth/login"),
+        Some(&json!({ "username": username, "password": password })),
+    )?;
+    let body = check_response(resp)?;
+    if body.get("status").and_then(Value::as_str) == Some("two_factor_required") {
+        let _ = writeln!(out, "two-factor required; enter the code:");
+        let mut code = String::new();
+        std::io::stdin()
+            .read_line(&mut code)
+            .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+        let resp = client.post(
+            &format!("{API}/auth/login"),
+            Some(&json!({
+                "username": username,
+                "password": password,
+                "code": code.trim()
+            })),
+        )?;
+        let body = check_response(resp)?;
+        if body.get("status").and_then(Value::as_str) == Some("two_factor_required") {
+            let _ = writeln!(out, "login failed: two-factor code rejected");
+            return Ok(ExitCode::PermissionDenied);
+        }
+    }
+
+    // Create a named device token for this machine.
+    let device = std::env::var("HOSTNAME")
+        .or_else(|_| hostname_fallback())
+        .unwrap_or("cli-device".into());
+    let resp = client.post(
+        &format!("{API}/auth/device-tokens"),
+        Some(&json!({ "name": format!("nastra-cli on {device}") })),
+    )?;
+    let body = check_response(resp)?;
+    let token = body
+        .get("token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ClientError::InvalidResponse("device token missing in response".into()))?
+        .to_string();
+
+    // Persist host + token (mode 0600: the token grants API access).
+    let config_dir = dirs_config();
+    std::fs::create_dir_all(&config_dir).map_err(|e| ClientError::Connection {
+        host: url.to_string(),
+        detail: e.to_string(),
+    })?;
+    let save = |path: &std::path::Path, text: &str| {
+        std::fs::write(path, text).map_err(|e| ClientError::Connection {
+            host: url.to_string(),
+            detail: e.to_string(),
+        })
+    };
+    save(&config_dir.join("host"), url)?;
+    save(&config_dir.join("token"), &token)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(
+            config_dir.join("token"),
+            std::fs::Permissions::from_mode(0o600),
+        );
+    }
+    let _ = writeln!(out, "connected to {url}; device token stored");
+    Ok(ExitCode::Ok)
+}
+
+fn hostname_fallback() -> Result<String, std::env::VarError> {
+    std::process::Command::new("hostname")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or(std::env::VarError::NotPresent)
 }
 
 fn set_module(
@@ -331,6 +439,7 @@ mod tests {
     fn cli(command: Commands, json: bool) -> Cli {
         Cli {
             host: "http://fake".into(),
+            token: None,
             json,
             yes: true,
             command,
@@ -369,7 +478,7 @@ mod tests {
         ));
         assert!(matches!(
             Cli::try_parse_from(["nastra", "login", "https://nastra.local"]).unwrap().command,
-            Commands::Login { url } if url == "https://nastra.local"
+            Commands::Login { url, .. } if url == "https://nastra.local"
         ));
         assert!(matches!(
             Cli::try_parse_from(["nastra", "admin", "reset-password", "alice", "--yes"])

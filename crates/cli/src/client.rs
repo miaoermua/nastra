@@ -80,6 +80,25 @@ pub struct CurlClient {
     pub token: Option<String>,
 }
 
+/// Stored credentials from `nastra login`: `(host, token)` when present.
+pub fn stored_login() -> Option<(String, String)> {
+    let dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            std::path::PathBuf::from(home).join(".config")
+        })
+        .join("nastra");
+    let host = std::fs::read_to_string(dir.join("host")).ok()?;
+    let token = std::fs::read_to_string(dir.join("token")).ok()?;
+    let host = host.trim().to_string();
+    let token = token.trim().to_string();
+    if host.is_empty() || token.is_empty() {
+        return None;
+    }
+    Some((host, token))
+}
+
 impl CurlClient {
     pub fn new(host: impl Into<String>) -> Self {
         let mut host = host.into();
@@ -87,6 +106,12 @@ impl CurlClient {
             host = format!("http://{host}");
         }
         Self { host, token: None }
+    }
+
+    /// Attach a device token from `nastra login`.
+    pub fn with_token(mut self, token: Option<String>) -> Self {
+        self.token = token;
+        self
     }
 
     fn request(
