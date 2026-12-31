@@ -15,6 +15,8 @@ use uuid::Uuid;
 pub enum ErrorCode {
     /// Module is disabled or unavailable.
     ModuleDisabled,
+    /// Module conditions are not met, so it cannot be enabled.
+    ModuleUnavailable,
     /// Operation requires a two-step plan.
     PlanRequired,
     /// Plan expired or the resource fingerprint changed.
@@ -39,6 +41,7 @@ impl ErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ModuleDisabled => "MODULE_DISABLED",
+            Self::ModuleUnavailable => "MODULE_UNAVAILABLE",
             Self::PlanRequired => "PLAN_REQUIRED",
             Self::PlanStale => "PLAN_STALE",
             Self::ServiceNotFound => "SERVICE_NOT_FOUND",
@@ -79,10 +82,11 @@ impl ApiError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStatus {
-    Pending,
+    Queued,
     Running,
     Succeeded,
     Failed,
+    Cancelled,
 }
 
 /// An asynchronous job as returned by `GET /api/v1/jobs/{id}`.
@@ -193,11 +197,23 @@ pub struct Plan {
 
 /// SSE event frames emitted by `/api/v1/events` and log streams.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type")]
 pub enum Event {
-    JobUpdated { job: Job },
-    ModuleStateChanged { id: String, state: ModuleState },
-    Log { entry: LogEntry },
+    #[serde(rename = "job.progress")]
+    JobProgress { job: Job },
+    #[serde(rename = "job.finished")]
+    JobFinished { job: Job },
+    #[serde(rename = "module.changed")]
+    ModuleChanged { id: String, state: ModuleState },
+    #[serde(rename = "unit.changed")]
+    UnitChanged {
+        name: String,
+        active_state: String,
+        sub_state: String,
+    },
+    #[serde(rename = "log.entry")]
+    LogEntry { entry: LogEntry },
+    #[serde(rename = "heartbeat")]
     Heartbeat { timestamp: u64 },
 }
 
@@ -255,6 +271,10 @@ mod tests {
             serde_json::to_value(ErrorCode::ServiceNotFound).unwrap(),
             serde_json::json!("SERVICE_NOT_FOUND")
         );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::ModuleUnavailable).unwrap(),
+            serde_json::json!("MODULE_UNAVAILABLE")
+        );
     }
 
     #[test]
@@ -286,6 +306,22 @@ mod tests {
     }
 
     #[test]
+    fn job_status_wire_names_match_docs() {
+        for (status, wire) in [
+            (JobStatus::Queued, "queued"),
+            (JobStatus::Running, "running"),
+            (JobStatus::Succeeded, "succeeded"),
+            (JobStatus::Failed, "failed"),
+            (JobStatus::Cancelled, "cancelled"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(status).unwrap(),
+                serde_json::json!(wire)
+            );
+        }
+    }
+
+    #[test]
     fn module_states_are_snake_case() {
         assert_eq!(
             serde_json::to_value(ModuleState::Unavailable).unwrap(),
@@ -303,6 +339,41 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ev).unwrap(),
             serde_json::json!({"type": "heartbeat", "timestamp": 42})
+        );
+    }
+
+    #[test]
+    fn event_names_match_docs() {
+        let state = ModuleState::Active;
+        assert_eq!(
+            serde_json::to_value(Event::ModuleChanged {
+                id: "services".into(),
+                state
+            })
+            .unwrap()["type"],
+            "module.changed"
+        );
+        assert_eq!(
+            serde_json::to_value(Event::UnitChanged {
+                name: "ssh.service".into(),
+                active_state: "active".into(),
+                sub_state: "running".into(),
+            })
+            .unwrap()["type"],
+            "unit.changed"
+        );
+        assert_eq!(
+            serde_json::to_value(Event::LogEntry {
+                entry: LogEntry {
+                    timestamp: 1,
+                    unit: "ssh.service".into(),
+                    priority: 6,
+                    message: "x".into(),
+                    cursor: "c1".into(),
+                }
+            })
+            .unwrap()["type"],
+            "log.entry"
         );
     }
 }

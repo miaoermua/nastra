@@ -3,6 +3,7 @@
 //! All responses under `/api/v1` share the same snake_case wire convention and
 //! the `{code, message, request_id}` error body from `docs/api.md`.
 
+pub mod config;
 pub mod state;
 
 use axum::extract::{Path, Query, State};
@@ -12,14 +13,15 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use nastra_core::StoredPlan;
 use nastra_protocol::{
-    ApiError, ErrorCode, Event, LocalizedName, LogEntry, LogQuery, ModuleState, ModuleSummary,
-    Plan, PlanStep,
+    ApiError, ErrorCode, Event, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState,
+    ModuleSummary, Plan, PlanStep,
 };
 use serde::{Deserialize, Serialize};
 use state::{AppState, CSRF_COOKIE, SESSION_COOKIE};
 use std::time::SystemTime;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tracing::{info, warn};
 
 /// Body of `PATCH /api/v1/modules/{id}`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -132,6 +134,7 @@ async fn login(
 ) -> Response {
     let key = client_key(&headers);
     if !state.login_limiter.check(&key, SystemTime::now()) {
+        warn!(user = %body.username, client = %key, "audit: login failed (rate limited)");
         return err(
             StatusCode::TOO_MANY_REQUESTS,
             ErrorCode::RateLimited,
@@ -152,6 +155,7 @@ async fn login(
                 state.login_limiter.reset(&key);
             }
             _ => {
+                warn!(user = %body.username, "audit: login failed (invalid init code)");
                 return err(
                     StatusCode::UNAUTHORIZED,
                     ErrorCode::Unauthorized,
@@ -162,6 +166,7 @@ async fn login(
     }
     match state.users.authenticate(&body.username, &body.password) {
         Ok(user) => {
+            info!(user = %user.username, "audit: login succeeded");
             state.login_limiter.reset(&key);
             let (session_id, session) = state.create_session(&user.username);
             let body = serde_json::json!({ "username": user.username });
@@ -178,11 +183,14 @@ async fn login(
             );
             response
         }
-        Err(_) => err(
-            StatusCode::UNAUTHORIZED,
-            ErrorCode::Unauthorized,
-            "invalid credentials",
-        ),
+        Err(_) => {
+            warn!(user = %body.username, client = %key, "audit: login failed (invalid credentials)");
+            err(
+                StatusCode::UNAUTHORIZED,
+                ErrorCode::Unauthorized,
+                "invalid credentials",
+            )
+        }
     }
 }
 
@@ -227,9 +235,10 @@ async fn patch_module(
     Path(id): Path<String>,
     Json(body): Json<ModulePatch>,
 ) -> Response {
-    if let Err(resp) = require_csrf(&headers, &state) {
-        return resp;
-    }
+    let session = match require_csrf(&headers, &state) {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
     let mut modules = state.modules.write().unwrap();
     let Some(module) = modules.get_mut(&id) else {
         return err(
@@ -238,6 +247,21 @@ async fn patch_module(
             format!("module {id} not found"),
         );
     };
+    if module.state == ModuleState::Unavailable {
+        if body.enabled {
+            return err(
+                StatusCode::CONFLICT,
+                ErrorCode::ModuleUnavailable,
+                module
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| format!("module {id} is unavailable")),
+            );
+        }
+        // A module whose conditions are not met stays unavailable; there is
+        // nothing to disable.
+        return Json(module.clone()).into_response();
+    }
     module.state = if body.enabled {
         ModuleState::Active
     } else {
@@ -245,7 +269,13 @@ async fn patch_module(
     };
     let summary = module.clone();
     drop(modules);
-    state.emit_event(Event::ModuleStateChanged {
+    info!(
+        user = %session.username,
+        module = %id,
+        enabled = body.enabled,
+        "audit: module toggled"
+    );
+    state.emit_event(Event::ModuleChanged {
         id: id.clone(),
         state: summary.state,
     });
@@ -370,11 +400,10 @@ async fn unit_action(
         message: format!("queued {action} via nastra-web"),
         cursor: format!("job={}", job.id),
     });
-    (
-        StatusCode::ACCEPTED,
-        Json(serde_json::json!({ "job_id": job.id })),
-    )
-        .into_response()
+    let body = serde_json::json!({ "job_id": job.id, "status": job.status });
+    // v0.1 stub: no agent worker yet, so the job completes immediately.
+    state.finish_job(&job.id, JobStatus::Succeeded, None);
+    (StatusCode::ACCEPTED, Json(body)).into_response()
 }
 
 async fn log_entries(
@@ -403,7 +432,7 @@ async fn log_stream(State(state): State<AppState>, headers: HeaderMap) -> Respon
     }
     let rx = state.log_events.subscribe();
     let stream = BroadcastStream::new(rx).filter_map(|item| match item {
-        Ok(Event::Log { entry }) => Some(Ok::<_, std::convert::Infallible>(
+        Ok(Event::LogEntry { entry }) => Some(Ok::<_, std::convert::Infallible>(
             axum::response::sse::Event::default()
                 .event("log")
                 .json_data(entry)
@@ -476,11 +505,9 @@ async fn apply_plan(
     match result {
         Ok(plan) => {
             let job = state.create_job(plan.action, plan.target);
-            (
-                StatusCode::ACCEPTED,
-                Json(serde_json::json!({ "job_id": job.id })),
-            )
-                .into_response()
+            let body = serde_json::json!({ "job_id": job.id, "status": job.status });
+            state.finish_job(&job.id, JobStatus::Succeeded, None);
+            (StatusCode::ACCEPTED, Json(body)).into_response()
         }
         Err(nastra_core::PlanError::Stale) => err(
             StatusCode::CONFLICT,
@@ -717,6 +744,7 @@ mod tests {
             .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let job_id = json["job_id"].as_str().unwrap();
+        assert_eq!(json["status"], "queued");
 
         let mut req = Request::builder().uri(format!("/api/v1/jobs/{job_id}"));
         for (k, v) in auth_headers(&session, &csrf) {
@@ -724,6 +752,11 @@ mod tests {
         }
         let resp = send(&app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let job: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(job["status"], "succeeded");
 
         let mut req = Request::builder()
             .method("POST")
@@ -768,5 +801,47 @@ mod tests {
         }
         let resp = send(&app, req.body(Body::empty()).unwrap()).await;
         assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    }
+
+    #[tokio::test]
+    async fn enabling_unavailable_module_returns_module_unavailable() {
+        let (app, state) = app();
+        let (session, csrf) = login(&app, &state).await;
+
+        let patch = serde_json::to_vec(&ModulePatch { enabled: true }).unwrap();
+        let mut req = Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/modules/files")
+            .header(header::CONTENT_TYPE, "application/json");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&app, req.body(Body::from(patch)).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["code"], "MODULE_UNAVAILABLE");
+        assert_eq!(
+            state.modules.read().unwrap().get("files").unwrap().state,
+            ModuleState::Unavailable
+        );
+
+        // Disabling an unavailable module leaves it unavailable.
+        let patch = serde_json::to_vec(&ModulePatch { enabled: false }).unwrap();
+        let mut req = Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/modules/files")
+            .header(header::CONTENT_TYPE, "application/json");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&app, req.body(Body::from(patch)).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            state.modules.read().unwrap().get("files").unwrap().state,
+            ModuleState::Unavailable
+        );
     }
 }

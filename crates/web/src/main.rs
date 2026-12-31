@@ -1,9 +1,12 @@
 //! `nastra-web` entry point.
 
 use axum::Router;
+use nastra_web::config::{self, DEFAULT_CONFIG_PATH};
 use nastra_web::router;
 use nastra_web::state::AppState;
-use tracing::info;
+use std::net::SocketAddr;
+use std::path::Path;
+use tracing::{info, warn};
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
@@ -19,9 +22,16 @@ async fn main() -> std::io::Result<()> {
     // password (docs/security.md).
     info!(init_code = %state.init_code, "first-boot initialization code");
 
-    let addr = std::env::var("NASTRA_WEB_ADDR")
-        .unwrap_or_else(|_| "127.0.0.1:8080".into())
-        .parse::<std::net::SocketAddr>()
+    // Precedence per docs/config.md: NASTRA_WEB_ADDR env override, then
+    // server.listen from /etc/nastra/nastra.toml, then 0.0.0.0:8443.
+    let env_override = std::env::var(config::LISTEN_ENV).ok();
+    let (listen, warning) =
+        config::resolve_listen(Path::new(DEFAULT_CONFIG_PATH), env_override.as_deref());
+    if let Some(warning) = warning {
+        warn!("{warning}");
+    }
+    let addr = listen
+        .parse::<SocketAddr>()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     info!(%addr, "nastra-web listening");

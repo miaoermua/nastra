@@ -199,7 +199,7 @@ impl AppState {
 
     pub fn emit_log(&self, entry: LogEntry) {
         self.logs.write().unwrap().push(entry.clone());
-        let _ = self.log_events.send(Event::Log { entry });
+        let _ = self.log_events.send(Event::LogEntry { entry });
     }
 
     pub fn query_logs(&self, query: &LogQuery) -> Vec<LogEntry> {
@@ -235,16 +235,31 @@ impl AppState {
         let id = format!("job-{}", uuid::Uuid::new_v4().simple());
         let job = Job {
             id: id.clone(),
-            status: JobStatus::Succeeded,
+            status: JobStatus::Queued,
             action: action.into(),
             target: target.into(),
             error: None,
             created_at: now_seconds(),
-            finished_at: Some(now_seconds()),
+            finished_at: None,
         };
         jobs.insert(id, job.clone());
-        self.emit_event(Event::JobUpdated { job: job.clone() });
+        self.emit_event(Event::JobProgress { job: job.clone() });
         job
+    }
+
+    /// Move a job to a terminal state and emit `job.finished`.
+    pub fn finish_job(&self, id: &str, status: JobStatus, error: Option<String>) -> Option<Job> {
+        let mut jobs = self.jobs.lock().unwrap();
+        let job = jobs.get_mut(id)?;
+        job.status = status;
+        job.error = error;
+        job.finished_at = Some(now_seconds());
+        let finished = job.clone();
+        drop(jobs);
+        self.emit_event(Event::JobFinished {
+            job: finished.clone(),
+        });
+        Some(finished)
     }
 }
 
