@@ -408,6 +408,19 @@ arch = ["util-linux"]
 opensuse = ["util-linux"]
 
 [[capabilities]]
+name = "storage.mount"
+description = "Mount and unmount filesystems (util-linux mount/umount)"
+[capabilities.probe]
+type = "command"
+command = "mount"
+args = ["--version"]
+[capabilities.packages]
+debian = ["util-linux"]
+fedora = ["util-linux"]
+arch = ["util-linux"]
+opensuse = ["util-linux"]
+
+[[capabilities]]
 name = "storage.rsync"
 description = "rsync file copy tool"
 [capabilities.probe]
@@ -821,6 +834,65 @@ mod tests {
         let out = reg.probe("storage.fs.detect", "debian", &HostProbe);
         assert!(!out.available);
         assert_eq!(out.detail, None);
+    }
+
+    #[test]
+    fn mount_capability_uses_mount_version_probe_with_util_linux_hint() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let cap = reg.get("storage.mount").expect("storage.mount missing");
+        assert_eq!(
+            cap.probe,
+            ProbeKind::Command {
+                command: "mount".into(),
+                args: vec!["--version".into()],
+            }
+        );
+        assert_eq!(
+            cap.description,
+            "Mount and unmount filesystems (util-linux mount/umount)"
+        );
+        for distro in ["debian", "ubuntu", "fedora", "arch", "opensuse"] {
+            assert_eq!(
+                cap.packages.for_distro(distro),
+                &["util-linux".to_string()],
+                "unexpected package hint for {distro}"
+            );
+        }
+    }
+
+    #[test]
+    fn mount_probe_available_when_mount_prints_a_version() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let runner = MockRunner::new(&[(
+            "mount",
+            CommandResult::Succeeded(b"mount from util-linux 2.40.2\n".to_vec()),
+        )]);
+        let out = reg.probe("storage.mount", "debian", &RunnerProbe { runner: &runner });
+        assert!(out.available);
+        assert_eq!(out.detail.as_deref(), Some("mount from util-linux 2.40.2"));
+        assert_eq!(*runner.calls.borrow(), vec!["mount".to_string()]);
+    }
+
+    #[test]
+    fn mount_probe_unavailable_on_failure_or_timeout() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        for result in [CommandResult::Failed, CommandResult::TimedOut] {
+            let runner = MockRunner::new(&[("mount", result.clone())]);
+            let out = reg.probe("storage.mount", "debian", &RunnerProbe { runner: &runner });
+            assert!(!out.available, "{result:?} should be unavailable");
+            assert_eq!(out.detail, None);
+            assert_eq!(out.suggested_packages, vec!["util-linux".to_string()]);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn mount_probe_unavailable_on_non_linux() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let out = reg.probe("storage.mount", "debian", &HostProbe);
+        assert!(!out.available);
+        assert_eq!(out.detail, None);
+        assert_eq!(out.suggested_packages, vec!["util-linux".to_string()]);
     }
 
     #[test]
