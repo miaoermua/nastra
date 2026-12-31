@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "nastra_agent"
+path = "src/lib.rs"
+
 [[bin]]
 name = "nastra-agent"
 path = "src/main.rs"

@@ -5,15 +5,10 @@
 //! with `SO_PEERCRED` (Linux) / `getpeereid` (development hosts) against the
 //! configured web service UID before any operation runs.
 
-#[allow(dead_code)]
-mod backend;
-mod journald;
-#[allow(dead_code)]
-mod logfanout;
-
-use backend::{
+use nastra_agent::backend::{
     is_valid_unit_name, BackendError, MockBackend, SystemdBackend, UnitOp, ZbusSystemdBackend,
 };
+use nastra_agent::{journald, logfanout};
 use nastra_protocol::{AgentRequest, ApiError, ErrorCode};
 use std::io;
 use std::path::Path;
@@ -302,7 +297,6 @@ async fn main() -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use backend::MockBackend;
 
     #[test]
     fn dispatch_accepts_all_five_variants() {
