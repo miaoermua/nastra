@@ -117,7 +117,7 @@ impl CommandRunner for SystemRunner {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn();
-        let mut child = match spawned {
+        let child = match spawned {
             Ok(child) => child,
             Err(_) => return CommandResult::Failed,
         };
@@ -155,7 +155,7 @@ fn kill_pid(_pid: u32) {}
 /// available only when it exits 0 *and* produced output; an empty listing
 /// (e.g. `smartctl --scan` with no devices) means the capability cannot do
 /// its job yet.
-fn command_probe_result(result: CommandResult) -> ProbeResult {
+pub fn command_probe_result(result: CommandResult) -> ProbeResult {
     match result {
         CommandResult::Succeeded(stdout) => ProbeResult {
             available: !stdout.is_empty(),
@@ -349,11 +349,11 @@ opensuse = ["systemd"]
 
 [[capabilities]]
 name = "storage.smart"
-description = "SMART disk monitoring tool"
+description = "SMART disk monitoring (device scan via smartmontools)"
 [capabilities.probe]
 type = "command"
 command = "smartctl"
-args = ["--version"]
+args = ["--scan"]
 [capabilities.packages]
 debian = ["smartmontools"]
 fedora = ["smartmontools"]
@@ -585,6 +585,64 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].suggested_packages, vec!["rsync".to_string()]);
         assert_eq!(*probe.hits.borrow(), vec!["rsync".to_string()]);
+    }
+
+    #[test]
+    fn smart_capability_uses_smartctl_scan_probe() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let cap = reg.get("storage.smart").expect("storage.smart missing");
+        assert_eq!(
+            cap.probe,
+            ProbeKind::Command {
+                command: "smartctl".into(),
+                args: vec!["--scan".into()],
+            }
+        );
+        for distro in ["debian", "ubuntu", "fedora", "arch", "opensuse"] {
+            assert_eq!(
+                cap.packages.for_distro(distro),
+                &["smartmontools".to_string()],
+                "unexpected package hint for {distro}"
+            );
+        }
+    }
+
+    #[test]
+    fn smart_probe_available_when_scan_lists_devices() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let runner = MockRunner::new(&[(
+            "smartctl",
+            CommandResult::Succeeded(b"/dev/sda -d sat\n/dev/nvme0 -d nvme\n".to_vec()),
+        )]);
+        let out = reg.probe("storage.smart", "debian", &RunnerProbe { runner: &runner });
+        assert!(out.available);
+        assert_eq!(
+            out.detail.as_deref(),
+            Some("/dev/sda -d sat\n/dev/nvme0 -d nvme")
+        );
+        assert_eq!(*runner.calls.borrow(), vec!["smartctl".to_string()]);
+    }
+
+    #[test]
+    fn smart_probe_unavailable_on_failure_or_timeout() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        for result in [CommandResult::Failed, CommandResult::TimedOut] {
+            let runner = MockRunner::new(&[("smartctl", result.clone())]);
+            let out = reg.probe("storage.smart", "debian", &RunnerProbe { runner: &runner });
+            assert!(!out.available, "{result:?} should be unavailable");
+            assert_eq!(out.detail, None);
+            assert_eq!(out.suggested_packages, vec!["smartmontools".to_string()]);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn smart_probe_unavailable_on_non_linux() {
+        let reg = CapabilityRegistry::builtin().unwrap();
+        let out = reg.probe("storage.smart", "debian", &HostProbe);
+        assert!(!out.available);
+        assert_eq!(out.detail, None);
+        assert_eq!(out.suggested_packages, vec!["smartmontools".to_string()]);
     }
 
     #[test]
