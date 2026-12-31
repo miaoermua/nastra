@@ -9,6 +9,9 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod plans;
+pub use plans::PlanStatus;
+
 /// Stable error codes clients switch on. Never parse `ApiError::message`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
