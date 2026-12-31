@@ -5,6 +5,7 @@
 //! coarse module permission and requires the `x-nastra-csrf` header on
 //! state-changing calls.
 
+pub mod files;
 pub mod notifications;
 pub mod resources;
 pub mod services;
@@ -36,6 +37,7 @@ pub fn routes() -> Router<AppState> {
         .merge(services::routes())
         .merge(resources::routes())
         .merge(notifications::routes())
+        .merge(files::routes())
 }
 
 /// Map a database failure onto the shared error body.
