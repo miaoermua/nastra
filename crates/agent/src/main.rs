@@ -46,30 +46,35 @@ pub fn dispatch<B: SystemdBackend>(request: &AgentRequest, backend: &B) -> Resul
         AgentRequest::EnableUnit { .. } => UnitOp::Enable,
         AgentRequest::DisableUnit { .. } => UnitOp::Disable,
     };
-    info!(op = request.op_name(), unit = name, "agent audit: authorized operation");
+    info!(
+        op = request.op_name(),
+        unit = name,
+        "agent audit: authorized operation"
+    );
     backend.apply(op, name).map_err(|e| match e {
-        BackendError::ServiceNotFound(_) => {
-            ApiError::new(ErrorCode::ServiceNotFound, format!("service {name} not found"))
-        }
-        BackendError::InvalidUnitName(_) => {
-            ApiError::new(ErrorCode::InvalidRequest, format!("invalid unit name: {name}"))
-        }
+        BackendError::ServiceNotFound(_) => ApiError::new(
+            ErrorCode::ServiceNotFound,
+            format!("service {name} not found"),
+        ),
+        BackendError::InvalidUnitName(_) => ApiError::new(
+            ErrorCode::InvalidRequest,
+            format!("invalid unit name: {name}"),
+        ),
         BackendError::Unsupported(msg) => ApiError::new(ErrorCode::Unsupported, msg),
         BackendError::Failed(msg) => ApiError::new(ErrorCode::Internal, msg),
     })
 }
 
-async fn handle_connection<B: SystemdBackend>(
-    stream: tokio::net::UnixStream,
-    backend: Arc<B>,
-) {
+async fn handle_connection<B: SystemdBackend>(stream: tokio::net::UnixStream, backend: Arc<B>) {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     loop {
         match lines.next_line().await {
             Ok(Some(line)) if line.trim().is_empty() => continue,
             Ok(Some(line)) => {
-                let response: Result<(), ApiError> = match serde_json::from_str::<AgentRequest>(&line) {
+                let response: Result<(), ApiError> = match serde_json::from_str::<AgentRequest>(
+                    &line,
+                ) {
                     Ok(req) => dispatch(&req, backend.as_ref()),
                     Err(e) => {
                         warn!(error = %e, "agent audit: rejected malformed or non-whitelisted request");
@@ -107,8 +112,8 @@ async fn main() -> std::io::Result<()> {
         )
         .init();
 
-    let socket_path = std::env::var("NASTRA_AGENT_SOCKET")
-        .unwrap_or_else(|_| "/run/nastra/agent.sock".into());
+    let socket_path =
+        std::env::var("NASTRA_AGENT_SOCKET").unwrap_or_else(|_| "/run/nastra/agent.sock".into());
     if Path::new(&socket_path).exists() {
         std::fs::remove_file(&socket_path)?;
     }
@@ -141,11 +146,21 @@ mod tests {
     fn dispatch_accepts_all_five_variants() {
         let backend = MockBackend::with_units(["ssh.service"]);
         for req in [
-            AgentRequest::StartUnit { name: "ssh.service".into() },
-            AgentRequest::StopUnit { name: "ssh.service".into() },
-            AgentRequest::RestartUnit { name: "ssh.service".into() },
-            AgentRequest::EnableUnit { name: "ssh.service".into() },
-            AgentRequest::DisableUnit { name: "ssh.service".into() },
+            AgentRequest::StartUnit {
+                name: "ssh.service".into(),
+            },
+            AgentRequest::StopUnit {
+                name: "ssh.service".into(),
+            },
+            AgentRequest::RestartUnit {
+                name: "ssh.service".into(),
+            },
+            AgentRequest::EnableUnit {
+                name: "ssh.service".into(),
+            },
+            AgentRequest::DisableUnit {
+                name: "ssh.service".into(),
+            },
         ] {
             assert!(dispatch(&req, &backend).is_ok());
         }
@@ -156,7 +171,9 @@ mod tests {
     fn dispatch_maps_missing_service_to_error_code() {
         let backend = MockBackend::with_units(Vec::<String>::new());
         let err = dispatch(
-            &AgentRequest::RestartUnit { name: "missing.service".into() },
+            &AgentRequest::RestartUnit {
+                name: "missing.service".into(),
+            },
             &backend,
         )
         .unwrap_err();

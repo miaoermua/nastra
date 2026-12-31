@@ -53,15 +53,17 @@ fn session_from_headers(headers: &HeaderMap, state: &AppState) -> Option<state::
 }
 
 fn require_auth(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
-    session_from_headers(headers, state)
-        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized, "login required"))
+    session_from_headers(headers, state).ok_or_else(|| {
+        err(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "login required",
+        )
+    })
 }
 
 /// Write operations verify the CSRF header against the session token.
-fn require_csrf(
-    headers: &HeaderMap,
-    state: &AppState,
-) -> Result<state::Session, Response> {
+fn require_csrf(headers: &HeaderMap, state: &AppState) -> Result<state::Session, Response> {
     let session = require_auth(headers, state)?;
     let supplied = headers
         .get("x-nastra-csrf")
@@ -106,8 +108,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/modules/{id}/services", get(module_services))
         .route("/api/v1/modules/{id}/units", get(module_units))
         .route("/api/v1/modules/services/units", get(service_units))
-        .route("/api/v1/modules/services/units/{name}", get(service_unit_detail))
-        .route("/api/v1/modules/{id}/units/{name}/{action}", post(unit_action))
+        .route(
+            "/api/v1/modules/services/units/{name}",
+            get(service_unit_detail),
+        )
+        .route(
+            "/api/v1/modules/{id}/units/{name}/{action}",
+            post(unit_action),
+        )
         .route("/api/v1/modules/logs/entries", get(log_entries))
         .route("/api/v1/modules/logs/stream", get(log_stream))
         .route("/api/v1/plans/apply", post(apply_plan_direct))
@@ -135,7 +143,11 @@ async fn login(
         match &body.init_code {
             Some(code) if code == &state.init_code && !body.password.is_empty() => {
                 if let Err(e) = state.users.add_user("admin", "nastra", &body.password) {
-                    return err(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, e.to_string());
+                    return err(
+                        StatusCode::BAD_REQUEST,
+                        ErrorCode::InvalidRequest,
+                        e.to_string(),
+                    );
                 }
                 state.login_limiter.reset(&key);
             }
@@ -156,7 +168,9 @@ async fn login(
             let mut response = Json(body).into_response();
             response.headers_mut().append(
                 header::SET_COOKIE,
-                cookie_pair(SESSION_COOKIE, &session_id, 86400).parse().unwrap(),
+                cookie_pair(SESSION_COOKIE, &session_id, 86400)
+                    .parse()
+                    .unwrap(),
             );
             response.headers_mut().append(
                 header::SET_COOKIE,
@@ -172,10 +186,7 @@ async fn login(
     }
 }
 
-async fn logout(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(cookie) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
         for part in cookie.split(';') {
             if let Some(value) = part.trim().strip_prefix(&format!("{SESSION_COOKIE}=")) {
@@ -188,10 +199,9 @@ async fn logout(
         header::SET_COOKIE,
         cookie_pair(SESSION_COOKIE, "", 0).parse().unwrap(),
     );
-    response.headers_mut().append(
-        header::SET_COOKIE,
-        csrf_cookie("").parse().unwrap(),
-    );
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, csrf_cookie("").parse().unwrap());
     response
 }
 
@@ -250,18 +260,22 @@ fn check_module_enabled(state: &AppState, id: &str) -> Result<(), Response> {
             ErrorCode::ServiceNotFound,
             format!("module {id} not found"),
         )),
-        Some(m) if m.state == ModuleState::Disabled || m.state == ModuleState::Unavailable => Err(
-            err(
+        Some(m) if m.state == ModuleState::Disabled || m.state == ModuleState::Unavailable => {
+            Err(err(
                 StatusCode::FORBIDDEN,
                 ErrorCode::ModuleDisabled,
                 format!("module {id} is disabled or unavailable"),
-            ),
-        ),
+            ))
+        }
         Some(_) => Ok(()),
     }
 }
 
-async fn module_services(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+async fn module_services(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
     if let Err(resp) = require_auth(&headers, &state) {
         return resp;
     }
@@ -272,7 +286,11 @@ async fn module_services(State(state): State<AppState>, headers: HeaderMap, Path
     Json(units).into_response()
 }
 
-async fn module_units(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+async fn module_units(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
     module_services(State(state), headers, Path(id)).await
 }
 
@@ -352,7 +370,11 @@ async fn unit_action(
         message: format!("queued {action} via nastra-web"),
         cursor: format!("job={}", job.id),
     });
-    (StatusCode::ACCEPTED, Json(serde_json::json!({ "job_id": job.id }))).into_response()
+    (
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({ "job_id": job.id })),
+    )
+        .into_response()
 }
 
 async fn log_entries(
@@ -372,10 +394,7 @@ async fn log_entries(
     Json(entries[start..].to_vec()).into_response()
 }
 
-async fn log_stream(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
+async fn log_stream(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(resp) = require_auth(&headers, &state) {
         return resp;
     }
@@ -383,14 +402,14 @@ async fn log_stream(
         return resp;
     }
     let rx = state.log_events.subscribe();
-    let stream = BroadcastStream::new(rx).filter_map(|item| {
-        match item {
-            Ok(Event::Log { entry }) => Some(Ok::<_, std::convert::Infallible>(axum::response::sse::Event::default()
+    let stream = BroadcastStream::new(rx).filter_map(|item| match item {
+        Ok(Event::Log { entry }) => Some(Ok::<_, std::convert::Infallible>(
+            axum::response::sse::Event::default()
                 .event("log")
                 .json_data(entry)
-                .unwrap_or_default())),
-            _ => None,
-        }
+                .unwrap_or_default(),
+        )),
+        _ => None,
     });
     Sse::new(stream).into_response()
 }
@@ -418,14 +437,14 @@ async fn events_stream(State(state): State<AppState>, headers: HeaderMap) -> Res
         return resp;
     }
     let rx = state.events.subscribe();
-    let stream = BroadcastStream::new(rx).filter_map(|item| {
-        match item {
-            Ok(event) => Some(Ok::<_, std::convert::Infallible>(axum::response::sse::Event::default()
+    let stream = BroadcastStream::new(rx).filter_map(|item| match item {
+        Ok(event) => Some(Ok::<_, std::convert::Infallible>(
+            axum::response::sse::Event::default()
                 .event("event")
                 .json_data(event)
-                .unwrap_or_default())),
-            _ => None,
-        }
+                .unwrap_or_default(),
+        )),
+        _ => None,
     });
     Sse::new(stream).into_response()
 }
@@ -453,15 +472,15 @@ async fn apply_plan(
         return resp;
     }
     let now = SystemTime::now();
-    let result = state
-        .plans
-        .lock()
-        .unwrap()
-        .take(&plan_id, "current", now);
+    let result = state.plans.lock().unwrap().take(&plan_id, "current", now);
     match result {
         Ok(plan) => {
             let job = state.create_job(plan.action, plan.target);
-            (StatusCode::ACCEPTED, Json(serde_json::json!({ "job_id": job.id }))).into_response()
+            (
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({ "job_id": job.id })),
+            )
+                .into_response()
         }
         Err(nastra_core::PlanError::Stale) => err(
             StatusCode::CONFLICT,
@@ -473,11 +492,9 @@ async fn apply_plan(
             ErrorCode::InvalidRequest,
             "plan not found",
         ),
-        Err(nastra_core::PlanError::Expired) => err(
-            StatusCode::CONFLICT,
-            ErrorCode::PlanStale,
-            "plan expired",
-        ),
+        Err(nastra_core::PlanError::Expired) => {
+            err(StatusCode::CONFLICT, ErrorCode::PlanStale, "plan expired")
+        }
     }
 }
 
@@ -564,7 +581,10 @@ mod tests {
 
     fn auth_headers(session: &str, csrf: &str) -> Vec<(&'static str, String)> {
         vec![
-            (header::COOKIE.as_str(), format!("{SESSION_COOKIE}={session}")),
+            (
+                header::COOKIE.as_str(),
+                format!("{SESSION_COOKIE}={session}"),
+            ),
             ("x-nastra-csrf", csrf.to_string()),
         ]
     }
@@ -611,9 +631,7 @@ mod tests {
         }
 
         // Logout invalidates the session.
-        let mut req = Request::builder()
-            .method("POST")
-            .uri("/api/v1/auth/logout");
+        let mut req = Request::builder().method("POST").uri("/api/v1/auth/logout");
         for (k, v) in auth_headers(&session, &csrf) {
             req = req.header(k, v);
         }
@@ -638,7 +656,9 @@ mod tests {
             .unwrap();
         let modules: Vec<ModuleSummary> = serde_json::from_slice(&body).unwrap();
         assert_eq!(modules.len(), 4);
-        assert!(modules.iter().any(|m| m.id == "services" && m.state == ModuleState::Active));
+        assert!(modules
+            .iter()
+            .any(|m| m.id == "services" && m.state == ModuleState::Active));
 
         // Missing CSRF header is forbidden.
         let patch = serde_json::to_vec(&ModulePatch { enabled: false }).unwrap();
@@ -734,7 +754,10 @@ mod tests {
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"], "PLAN_REQUIRED");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["code"],
+            "PLAN_REQUIRED"
+        );
 
         let plan = register_plan(&state, "format", "/dev/disk/by-id/test", "current");
         let mut req = Request::builder()

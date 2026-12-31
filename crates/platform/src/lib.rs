@@ -20,7 +20,11 @@ pub enum ProbeKind {
     /// A filesystem path exists.
     Path { path: String },
     /// A command exists in `PATH` and succeeds with `--version` (or given args).
-    Command { command: String, #[serde(default)] args: Vec<String> },
+    Command {
+        command: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
 }
 
 /// Package names by distribution key, used for user-facing hints only.
@@ -343,7 +347,9 @@ mod tests {
         }
         assert_eq!(
             reg.get("container.docker-api").unwrap().probe,
-            ProbeKind::UnixSocket { path: "/run/docker.sock".into() }
+            ProbeKind::UnixSocket {
+                path: "/run/docker.sock".into()
+            }
         );
         assert_eq!(
             reg.get("container.docker-api")
@@ -357,7 +363,11 @@ mod tests {
                 .unwrap()
                 .packages
                 .for_distro("fedora"),
-            &["docker-ce".to_string(), "docker-ce-cli".to_string(), "containerd.io".to_string()]
+            &[
+                "docker-ce".to_string(),
+                "docker-ce-cli".to_string(),
+                "containerd.io".to_string()
+            ]
         );
     }
 

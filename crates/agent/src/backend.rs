@@ -23,9 +23,9 @@ pub enum BackendError {
 pub fn is_valid_unit_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 256
-        && name.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':' | '\\')
-        })
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':' | '\\'))
         && !name.contains("..")
         && !name.starts_with('.')
         && !name.starts_with('-')
@@ -109,8 +109,14 @@ mod tests {
     fn mock_backend_applies_whitelisted_ops() {
         let backend = MockBackend::with_units(["ssh.service"]);
         assert_eq!(backend.apply(UnitOp::Restart, "ssh.service"), Ok(()));
-        assert_eq!(backend.apply(UnitOp::Start, "missing.service"), Err(BackendError::ServiceNotFound("missing.service".into())));
-        assert_eq!(backend.apply(UnitOp::Stop, "../bad"), Err(BackendError::InvalidUnitName("../bad".into())));
+        assert_eq!(
+            backend.apply(UnitOp::Start, "missing.service"),
+            Err(BackendError::ServiceNotFound("missing.service".into()))
+        );
+        assert_eq!(
+            backend.apply(UnitOp::Stop, "../bad"),
+            Err(BackendError::InvalidUnitName("../bad".into()))
+        );
         assert_eq!(
             *backend.applied.lock().unwrap(),
             vec![(UnitOp::Restart, "ssh.service".to_string())]

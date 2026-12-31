@@ -91,7 +91,9 @@ impl UserStore {
         let username = username.into();
         let linux_user = linux_user.into();
         if linux_user == "root" || linux_user.is_empty() {
-            return Err(AuthError::Hash("linux user must be a non-root account".into()));
+            return Err(AuthError::Hash(
+                "linux user must be a non-root account".into(),
+            ));
         }
         let password_hash = hash_password(password)?;
         let mut inner = self.inner.write().expect("user store lock poisoned");
@@ -119,9 +121,7 @@ impl UserStore {
     }
 
     pub fn authenticate(&self, username: &str, password: &str) -> Result<User, AuthError> {
-        let user = self
-            .user(username)
-            .ok_or(AuthError::InvalidCredentials)?;
+        let user = self.user(username).ok_or(AuthError::InvalidCredentials)?;
         match verify_password(password, &user.password_hash) {
             Ok(()) => Ok(user),
             Err(AuthError::InvalidPassword) => Err(AuthError::InvalidCredentials),
@@ -132,7 +132,10 @@ impl UserStore {
     pub fn set_password(&self, username: &str, password: &str) -> Result<(), AuthError> {
         let hash = hash_password(password)?;
         let mut inner = self.inner.write().expect("user store lock poisoned");
-        let user = inner.users.get_mut(username).ok_or(AuthError::UserNotFound)?;
+        let user = inner
+            .users
+            .get_mut(username)
+            .ok_or(AuthError::UserNotFound)?;
         user.password_hash = hash;
         Ok(())
     }
@@ -213,7 +216,9 @@ impl LoginLimiter {
     pub fn check(&self, key: &str, now: SystemTime) -> bool {
         let mut attempts = self.attempts.write().expect("limiter lock poisoned");
         match attempts.get_mut(key) {
-            Some((count, first)) if now.duration_since(*first).unwrap_or_default() < self.window => {
+            Some((count, first))
+                if now.duration_since(*first).unwrap_or_default() < self.window =>
+            {
                 if *count >= self.max_attempts {
                     false
                 } else {
@@ -256,10 +261,15 @@ mod tests {
         let store = UserStore::new();
         assert_eq!(
             store.add_user("admin", "root", "pw"),
-            Err(AuthError::Hash("linux user must be a non-root account".into()))
+            Err(AuthError::Hash(
+                "linux user must be a non-root account".into()
+            ))
         );
         store.add_user("admin", "miaoer", "s3cret").unwrap();
-        assert_eq!(store.authenticate("admin", "s3cret").unwrap().linux_user, "miaoer");
+        assert_eq!(
+            store.authenticate("admin", "s3cret").unwrap().linux_user,
+            "miaoer"
+        );
         assert!(matches!(
             store.authenticate("admin", "nope"),
             Err(AuthError::InvalidCredentials)

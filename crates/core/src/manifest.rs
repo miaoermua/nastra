@@ -138,7 +138,9 @@ impl Manifest {
         }
         for cond in &self.conditions {
             if cond.path_exists.is_none() && cond.requires.is_empty() {
-                return Err(invalid("condition must specify path_exists or requires".into()));
+                return Err(invalid(
+                    "condition must specify path_exists or requires".into(),
+                ));
             }
             if let Some(path) = &cond.path_exists {
                 if !path.starts_with('/') || path.contains("..") {
@@ -228,12 +230,21 @@ height = 640
         assert_eq!(m.conditions.len(), 1);
         assert_eq!(m.conditions[0].requires, vec!["container.docker-api"]);
         assert_eq!(m.window.as_ref().unwrap().width, 960);
-        assert_eq!(m.required_capabilities().collect::<Vec<_>>(), vec!["container.docker-api"]);
+        assert_eq!(
+            m.required_capabilities().collect::<Vec<_>>(),
+            vec!["container.docker-api"]
+        );
     }
 
     #[test]
     fn rejects_invalid_capability_names() {
-        for bad in ["docker", "Container.Docker-Api", "container.", ".docker", "a.b.c"] {
+        for bad in [
+            "docker",
+            "Container.Docker-Api",
+            "container.",
+            ".docker",
+            "a.b.c",
+        ] {
             assert!(!is_capability_name(bad), "should reject {bad}");
         }
         assert!(is_capability_name("container.docker-api"));
@@ -248,13 +259,22 @@ height = 640
         for (old, new) in [
             ("id = \"containers\"", "id = \"Bad_Id\""),
             ("api_version = 1", "api_version = 0"),
-            ("requires = [\"container.docker-api\"]", "requires = [\"docker\"]"),
-            ("path_exists = \"/run/docker.sock\"", "path_exists = \"../etc/passwd\""),
+            (
+                "requires = [\"container.docker-api\"]",
+                "requires = [\"docker\"]",
+            ),
+            (
+                "path_exists = \"/run/docker.sock\"",
+                "path_exists = \"../etc/passwd\"",
+            ),
             ("providers = [\"docker\", \"external\"]", "providers = []"),
             ("width = 960", "width = 0"),
         ] {
             let bad = base.replace(old, new);
-            assert!(Manifest::parse(&bad).is_err(), "should reject replacement {old}");
+            assert!(
+                Manifest::parse(&bad).is_err(),
+                "should reject replacement {old}"
+            );
         }
     }
 
@@ -272,6 +292,9 @@ height = 640
         }
         std::fs::create_dir(dir.path().join("empty")).unwrap();
         let loaded = load_registry(dir.path()).unwrap();
-        assert_eq!(loaded.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["logs", "services"]);
+        assert_eq!(
+            loaded.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["logs", "services"]
+        );
     }
 }

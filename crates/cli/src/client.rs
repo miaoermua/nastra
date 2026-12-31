@@ -89,7 +89,12 @@ impl CurlClient {
         Self { host, token: None }
     }
 
-    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Response, ClientError> {
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Response, ClientError> {
         let url = format!("{}{}", self.host.trim_end_matches('/'), path);
         let mut cmd = std::process::Command::new("curl");
         cmd.arg("--silent")
@@ -102,7 +107,8 @@ impl CurlClient {
             .arg("\n%{http_code}")
             .arg(&url);
         if let Some(token) = &self.token {
-            cmd.arg("--header").arg(format!("Authorization: Bearer {token}"));
+            cmd.arg("--header")
+                .arg(format!("Authorization: Bearer {token}"));
         }
         if let Some(body) = body {
             cmd.arg("--header")

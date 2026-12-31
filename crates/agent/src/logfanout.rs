@@ -57,11 +57,7 @@ impl LogFanout {
     pub fn subscribe(&self) -> (u64, mpsc::Receiver<LogEntry>) {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(SUBSCRIBER_CAPACITY);
-        self.inner
-            .subscribers
-            .lock()
-            .unwrap()
-            .insert(id, tx);
+        self.inner.subscribers.lock().unwrap().insert(id, tx);
         (id, rx)
     }
 
@@ -180,7 +176,10 @@ mod tests {
 
         // Fill the slow subscriber's channel without draining it.
         for n in 0..SUBSCRIBER_CAPACITY {
-            assert_eq!(hub.broadcast(entry(n as u64)).await, DeliverResult::Delivered);
+            assert_eq!(
+                hub.broadcast(entry(n as u64)).await,
+                DeliverResult::Delivered
+            );
         }
         // Next entry overflows the slow subscriber; yielding allows the
         // fastest few queued entries to drain, so a couple are downgraded.

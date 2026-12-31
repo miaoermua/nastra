@@ -85,7 +85,12 @@ impl PlanStore {
     /// Consume a plan only if it exists, is unexpired, and the resource
     /// fingerprint still matches. On failure the plan is left untouched so
     /// clients can inspect or regenerate it.
-    pub fn take(&mut self, id: &str, current_fingerprint: &str, now: SystemTime) -> Result<Plan, PlanError> {
+    pub fn take(
+        &mut self,
+        id: &str,
+        current_fingerprint: &str,
+        now: SystemTime,
+    ) -> Result<Plan, PlanError> {
         let stale = match self.plans.get(id) {
             None => return Err(PlanError::NotFound),
             Some(stored) => stored.is_stale(current_fingerprint, now),
@@ -148,7 +153,10 @@ mod tests {
             Ok(plan.clone())
         );
         // Consumed plans cannot be replayed.
-        assert_eq!(store.take(&plan.id, "serial-AAA", now), Err(PlanError::NotFound));
+        assert_eq!(
+            store.take(&plan.id, "serial-AAA", now),
+            Err(PlanError::NotFound)
+        );
     }
 
     #[test]

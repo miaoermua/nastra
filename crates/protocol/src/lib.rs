@@ -259,8 +259,7 @@ mod tests {
 
     #[test]
     fn api_error_body_shape() {
-        let err = ApiError::new(ErrorCode::PlanRequired, "plan required")
-            .with_request_id("req-1");
+        let err = ApiError::new(ErrorCode::PlanRequired, "plan required").with_request_id("req-1");
         assert_eq!(
             serde_json::to_value(err).unwrap(),
             serde_json::json!({
@@ -273,7 +272,9 @@ mod tests {
 
     #[test]
     fn agent_request_tag_op_shape() {
-        let req = AgentRequest::RestartUnit { name: "ssh.service".into() };
+        let req = AgentRequest::RestartUnit {
+            name: "ssh.service".into(),
+        };
         assert_eq!(
             serde_json::to_value(&req).unwrap(),
             serde_json::json!({"op": "RestartUnit", "args": {"name": "ssh.service"}})

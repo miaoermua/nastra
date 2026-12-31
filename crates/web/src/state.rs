@@ -60,17 +60,38 @@ impl AppState {
         let (log_events, _) = broadcast::channel(1024);
         let mut modules = HashMap::new();
         for (id, zh, en, provider, state) in [
-            ("services", "服务", "Services", "systemd", ModuleState::Active),
+            (
+                "services",
+                "服务",
+                "Services",
+                "systemd",
+                ModuleState::Active,
+            ),
             ("logs", "日志", "Logs", "journald", ModuleState::Active),
-            ("files", "文件", "Files", "builtin", ModuleState::Unavailable),
-            ("settings", "设置", "Settings", "builtin", ModuleState::Active),
+            (
+                "files",
+                "文件",
+                "Files",
+                "builtin",
+                ModuleState::Unavailable,
+            ),
+            (
+                "settings",
+                "设置",
+                "Settings",
+                "builtin",
+                ModuleState::Active,
+            ),
         ] {
             modules.insert(
                 id.to_string(),
                 ModuleSummary {
                     id: id.into(),
                     version: "0.1.0".into(),
-                    name: LocalizedName { zh: zh.into(), en: en.into() },
+                    name: LocalizedName {
+                        zh: zh.into(),
+                        en: en.into(),
+                    },
                     state,
                     provider: provider.into(),
                     reason: if state == ModuleState::Unavailable {
@@ -85,8 +106,20 @@ impl AppState {
         }
         let units = vec![
             Self::unit("ssh.service", "OpenSSH server", "active", "running", true),
-            Self::unit("nginx.service", "nginx web server", "inactive", "dead", false),
-            Self::unit("nastra-agent.service", "Nastra privileged agent", "active", "running", true),
+            Self::unit(
+                "nginx.service",
+                "nginx web server",
+                "inactive",
+                "dead",
+                false,
+            ),
+            Self::unit(
+                "nastra-agent.service",
+                "Nastra privileged agent",
+                "active",
+                "running",
+                true,
+            ),
         ];
         let logs = vec![
             Self::log(1, "ssh.service", 6, "Accepted connection"),
@@ -227,8 +260,10 @@ fn distro_name() -> String {
         std::fs::read_to_string("/etc/os-release")
             .ok()
             .and_then(|s| {
-                s.lines()
-                    .find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))
+                s.lines().find_map(|l| {
+                    l.strip_prefix("PRETTY_NAME=")
+                        .map(|v| v.trim_matches('"').to_string())
+                })
             })
             .unwrap_or_else(|| "Linux".into())
     }

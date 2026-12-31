@@ -76,7 +76,9 @@ pub enum ServiceCommands {
         #[arg(long)]
         failed: bool,
     },
-    Restart { name: String },
+    Restart {
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -86,7 +88,11 @@ pub enum AdminCommands {
 }
 
 /// Output to a writer so tests can assert both table and JSON rendering.
-pub fn run(cli: &Cli, client: &dyn ApiClient, out: &mut impl Write) -> Result<ExitCode, ClientError> {
+pub fn run(
+    cli: &Cli,
+    client: &dyn ApiClient,
+    out: &mut impl Write,
+) -> Result<ExitCode, ClientError> {
     match &cli.command {
         Commands::Status => {
             let data = check_response(client.get(&format!("{API}/system"))?)?;
@@ -95,7 +101,10 @@ pub fn run(cli: &Cli, client: &dyn ApiClient, out: &mut impl Write) -> Result<Ex
                 let _ = writeln!(
                     w,
                     "{}\t{}\t{}\t{}",
-                    cell(&v["hostname"]), cell(&v["distro"]), cell(&v["kernel"]), cell(&v["uptime_seconds"])
+                    cell(&v["hostname"]),
+                    cell(&v["distro"]),
+                    cell(&v["kernel"]),
+                    cell(&v["uptime_seconds"])
                 );
             })
         }
@@ -109,7 +118,10 @@ pub fn run(cli: &Cli, client: &dyn ApiClient, out: &mut impl Write) -> Result<Ex
                             let _ = writeln!(
                                 w,
                                 "{}\t{}\t{}\t{}",
-                                cell(&m["id"]), cell(&m["state"]), cell(&m["provider"]), cell(&m["name"]["en"])
+                                cell(&m["id"]),
+                                cell(&m["state"]),
+                                cell(&m["provider"]),
+                                cell(&m["name"]["en"])
                             );
                         }
                     }
@@ -120,8 +132,7 @@ pub fn run(cli: &Cli, client: &dyn ApiClient, out: &mut impl Write) -> Result<Ex
         },
         Commands::Service { command } => match command {
             ServiceCommands::List { failed } => {
-                let data =
-                    check_response(client.get(&format!("{API}/modules/services/units"))?)?;
+                let data = check_response(client.get(&format!("{API}/modules/services/units"))?)?;
                 let items: Vec<Value> = data
                     .as_array()
                     .map(|v| {
@@ -139,7 +150,10 @@ pub fn run(cli: &Cli, client: &dyn ApiClient, out: &mut impl Write) -> Result<Ex
                             let _ = writeln!(
                                 w,
                                 "{}\t{}\t{}\t{}",
-                                cell(&u["name"]), cell(&u["active_state"]), cell(&u["sub_state"]), cell(&u["enabled"])
+                                cell(&u["name"]),
+                                cell(&u["active_state"]),
+                                cell(&u["sub_state"]),
+                                cell(&u["enabled"])
                             );
                         }
                     }
@@ -153,7 +167,11 @@ pub fn run(cli: &Cli, client: &dyn ApiClient, out: &mut impl Write) -> Result<Ex
                 })
             }
         },
-        Commands::Logs { unit, kernel, follow } => {
+        Commands::Logs {
+            unit,
+            kernel,
+            follow,
+        } => {
             let mut query = Vec::new();
             if let Some(unit) = unit {
                 query.push(format!("unit={unit}"));
@@ -178,7 +196,10 @@ pub fn run(cli: &Cli, client: &dyn ApiClient, out: &mut impl Write) -> Result<Ex
                         let _ = writeln!(
                             w,
                             "{}\t{}\t{}\t{}",
-                            cell(&e["timestamp"]), cell(&e["unit"]), cell(&e["priority"]), cell(&e["message"])
+                            cell(&e["timestamp"]),
+                            cell(&e["unit"]),
+                            cell(&e["priority"]),
+                            cell(&e["message"])
                         );
                     }
                 }
@@ -187,10 +208,14 @@ pub fn run(cli: &Cli, client: &dyn ApiClient, out: &mut impl Write) -> Result<Ex
         Commands::Login { url } => {
             // Persist host selection for subsequent commands.
             let config_dir = dirs_config();
-            std::fs::create_dir_all(&config_dir)
-                .map_err(|e| ClientError::Connection { host: url.clone(), detail: e.to_string() })?;
-            std::fs::write(config_dir.join("host"), url)
-                .map_err(|e| ClientError::Connection { host: url.clone(), detail: e.to_string() })?;
+            std::fs::create_dir_all(&config_dir).map_err(|e| ClientError::Connection {
+                host: url.clone(),
+                detail: e.to_string(),
+            })?;
+            std::fs::write(config_dir.join("host"), url).map_err(|e| ClientError::Connection {
+                host: url.clone(),
+                detail: e.to_string(),
+            })?;
             let _ = writeln!(out, "connected to {url}");
             Ok(ExitCode::Ok)
         }
@@ -278,15 +303,24 @@ mod tests {
     impl ApiClient for FakeClient {
         fn get(&self, path: &str) -> Result<Response, ClientError> {
             self.calls.borrow_mut().push(("GET".into(), path.into()));
-            self.responses.borrow_mut().pop_front().unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
+            self.responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
         }
         fn post(&self, path: &str, _body: Option<&Value>) -> Result<Response, ClientError> {
             self.calls.borrow_mut().push(("POST".into(), path.into()));
-            self.responses.borrow_mut().pop_front().unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
+            self.responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
         }
         fn patch(&self, path: &str, _body: &Value) -> Result<Response, ClientError> {
             self.calls.borrow_mut().push(("PATCH".into(), path.into()));
-            self.responses.borrow_mut().pop_front().unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
+            self.responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err(ClientError::InvalidResponse("no fake response".into())))
         }
     }
 
@@ -305,8 +339,8 @@ mod tests {
 
     #[test]
     fn clap_parses_all_documented_commands_and_flags() {
-        let parsed = Cli::try_parse_from(["nastra", "status", "--json", "--host", "nastra.local"])
-            .unwrap();
+        let parsed =
+            Cli::try_parse_from(["nastra", "status", "--json", "--host", "nastra.local"]).unwrap();
         assert!(parsed.json);
         assert_eq!(parsed.host, "nastra.local");
         assert!(matches!(parsed.command, Commands::Status));
@@ -316,8 +350,12 @@ mod tests {
             Commands::Module { command: ModuleCommands::Enable { id } } if id == "services"
         ));
         assert!(matches!(
-            Cli::try_parse_from(["nastra", "service", "list", "--failed"]).unwrap().command,
-            Commands::Service { command: ServiceCommands::List { failed: true } }
+            Cli::try_parse_from(["nastra", "service", "list", "--failed"])
+                .unwrap()
+                .command,
+            Commands::Service {
+                command: ServiceCommands::List { failed: true }
+            }
         ));
         assert!(matches!(
             Cli::try_parse_from(["nastra", "service", "restart", "ssh.service"]).unwrap().command,
@@ -350,27 +388,45 @@ mod tests {
         assert_eq!(u8::from(ExitCode::ConnectionError), 3);
         assert_eq!(u8::from(ExitCode::PermissionDenied), 4);
         assert_eq!(
-            exit_code_for(&ClientError::Connection { host: "x".into(), detail: "err".into() }),
+            exit_code_for(&ClientError::Connection {
+                host: "x".into(),
+                detail: "err".into()
+            }),
             ExitCode::ConnectionError
         );
         assert_eq!(
-            exit_code_for(&ClientError::Api { code: "FORBIDDEN".into(), message: "no".into() }),
+            exit_code_for(&ClientError::Api {
+                code: "FORBIDDEN".into(),
+                message: "no".into()
+            }),
             ExitCode::PermissionDenied
         );
     }
 
     #[test]
     fn table_and_json_output() {
-        let data = json!({"hostname": "nas", "distro": "Linux", "kernel": "6.1", "uptime_seconds": 12});
+        let data =
+            json!({"hostname": "nas", "distro": "Linux", "kernel": "6.1", "uptime_seconds": 12});
         let mut out = Vec::new();
         let client = FakeClient::new(vec![ok(data.clone())]);
-        assert_eq!(run(&cli(Commands::Status, false), &client, &mut out), Ok(ExitCode::Ok));
-        assert!(String::from_utf8(out).unwrap().contains("nas\tLinux\t6.1\t12"));
-        assert_eq!(client.calls.borrow()[0], ("GET".into(), "/api/v1/system".into()));
+        assert_eq!(
+            run(&cli(Commands::Status, false), &client, &mut out),
+            Ok(ExitCode::Ok)
+        );
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains("nas\tLinux\t6.1\t12"));
+        assert_eq!(
+            client.calls.borrow()[0],
+            ("GET".into(), "/api/v1/system".into())
+        );
 
         let mut out = Vec::new();
         let client = FakeClient::new(vec![ok(data)]);
-        assert_eq!(run(&cli(Commands::Status, true), &client, &mut out), Ok(ExitCode::Ok));
+        assert_eq!(
+            run(&cli(Commands::Status, true), &client, &mut out),
+            Ok(ExitCode::Ok)
+        );
         let rendered: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(rendered["hostname"], "nas");
     }
@@ -381,13 +437,23 @@ mod tests {
         let client = FakeClient::new(vec![ok(json!({"id": "services", "state": "active"}))]);
         assert_eq!(
             run(
-                &cli(Commands::Module { command: ModuleCommands::Enable { id: "services".into() } }, false),
+                &cli(
+                    Commands::Module {
+                        command: ModuleCommands::Enable {
+                            id: "services".into()
+                        }
+                    },
+                    false
+                ),
                 &client,
                 &mut out
             ),
             Ok(ExitCode::Ok)
         );
-        assert_eq!(client.calls.borrow()[0], ("PATCH".into(), "/api/v1/modules/services".into()));
+        assert_eq!(
+            client.calls.borrow()[0],
+            ("PATCH".into(), "/api/v1/modules/services".into())
+        );
         assert!(String::from_utf8(out).unwrap().contains("services\tactive"));
     }
 
@@ -397,7 +463,14 @@ mod tests {
         let client = FakeClient::new(vec![ok(json!({"job_id": "job-1"}))]);
         assert_eq!(
             run(
-                &cli(Commands::Service { command: ServiceCommands::Restart { name: "ssh.service".into() } }, false),
+                &cli(
+                    Commands::Service {
+                        command: ServiceCommands::Restart {
+                            name: "ssh.service".into()
+                        }
+                    },
+                    false
+                ),
                 &client,
                 &mut out
             ),
@@ -405,7 +478,10 @@ mod tests {
         );
         assert_eq!(
             client.calls.borrow()[0],
-            ("POST".into(), "/api/v1/modules/services/units/ssh.service/restart".into())
+            (
+                "POST".into(),
+                "/api/v1/modules/services/units/ssh.service/restart".into()
+            )
         );
         assert!(String::from_utf8(out).unwrap().contains("job-1"));
 
@@ -416,7 +492,10 @@ mod tests {
         })]);
         assert_eq!(
             run(&cli(Commands::Status, false), &client, &mut out),
-            Err(ClientError::Api { code: "MODULE_DISABLED".into(), message: "disabled".into() })
+            Err(ClientError::Api {
+                code: "MODULE_DISABLED".into(),
+                message: "disabled".into()
+            })
         );
     }
 
@@ -426,7 +505,14 @@ mod tests {
         let client = FakeClient::new(vec![ok(json!([]))]);
         assert_eq!(
             run(
-                &cli(Commands::Logs { unit: Some("ssh.service".into()), kernel: true, follow: false }, true),
+                &cli(
+                    Commands::Logs {
+                        unit: Some("ssh.service".into()),
+                        kernel: true,
+                        follow: false
+                    },
+                    true
+                ),
                 &client,
                 &mut out
             ),
@@ -434,7 +520,10 @@ mod tests {
         );
         assert_eq!(
             client.calls.borrow()[0],
-            ("GET".into(), "/api/v1/modules/logs/entries?unit=ssh.service&kernel=true".into())
+            (
+                "GET".into(),
+                "/api/v1/modules/logs/entries?unit=ssh.service&kernel=true".into()
+            )
         );
     }
 }

@@ -66,7 +66,10 @@ impl JobQueue {
 
     /// Pop the oldest pending job, if any.
     pub fn pop_pending(&mut self) -> Option<Job> {
-        let pos = self.jobs.iter().position(|j| j.status == JobStatus::Pending)?;
+        let pos = self
+            .jobs
+            .iter()
+            .position(|j| j.status == JobStatus::Pending)?;
         let job = self.jobs.remove(pos)?;
         self.jobs.push_back(job.clone());
         Some(job)
