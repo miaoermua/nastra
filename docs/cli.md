@@ -12,12 +12,15 @@ nastra module disable <id>
 nastra service list [--failed]
 nastra service restart <name>
 nastra logs [--unit <name>] [--kernel] [--follow]
-nastra login <url>                连接远程主机
+nastra login <url> [--username <name>] [--password <secret>]
+                                  连接远程主机：登录后创建设备令牌，
+                                  与主机地址一起存在 ~/.config/nastra/
+                                  （令牌文件 0600），之后的命令自动带上
 ```
 
 ## 约定
 
-- 默认连接本机 Unix Socket；`--host` 指定远程主机。
+- 默认连接 `nastra login` 保存的主机（未登录过是 `http://127.0.0.1:8080`）；`--host` 指定其他主机，`--token` 显式带设备令牌。
 - 默认输出给人看的表格，`--json` 输出稳定的 JSON，字段与 API 一致。
 - 危险操作先打印计划再询问，`--yes` 跳过询问。
 - 退出码：`0` 成功，`1` 操作失败，`2` 参数错误，`3` 无法连接，`4` 权限不足。
