@@ -252,6 +252,72 @@ v0.1 没有这类操作。流程：
 
 没有 DDNS 端点：Nastra 不做 DDNS（见[设计规范](design.md)）。同步规则沿用上文「拷贝、移动与同步」里的 `/api/v1/modules/sync/rules`。
 
+## 壁纸（v0.3）
+
+桌面壁纸由外壳渲染，选用哪个来源写在客户端设置存储 `settings.desktop.wallpaper.light` / `.dark`（见[设计规范](design.md)「壁纸与桌面装饰」）。服务端负责 Bing 每日图片的抓取与缓存、上传文件的存储与文件服务。以下端点都要求已登录；`POST` 端点校验 `x-nastra-csrf`（与所有写操作相同）。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/system/wallpaper/bing` | 当前 Bing 缓存状态、版权信息与文件地址；`resolution` 查询参数取 `1920x1080`（默认）或 `3840x2160` |
+| POST | `/api/v1/system/wallpaper/bing/refresh` | 立即抓取并更新缓存，返回与 GET 相同的结构；可带 `resolution` |
+| GET | `/api/v1/system/wallpaper/file/{name}` | 读取缓存或上传的壁纸文件，支持单个 `Range` 请求 |
+| POST | `/api/v1/settings/desktop/wallpaper` | `multipart/form-data` 上传图片或视频壁纸 |
+
+### Bing 每日壁纸
+
+`nastra-web` 启动时拉取 `https://cn.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1`，下载 1920x1080 图片到 `/var/lib/nastra/wallpapers/bing-<date>.jpg`，之后每日 04:00（本地时间）自动更新。版权与标题存在同目录的 `bing-<date>.json`；超过 7 天的缓存文件在更新时清理。3840x2160 是单独的缓存文件 `bing-<date>-uhd.jpg`，只在收到带 `resolution=3840x2160` 的刷新请求时抓取。
+
+`GET /api/v1/system/wallpaper/bing` 响应：
+
+```json
+{
+  "date": "2026-12-31",
+  "resolution": "1920x1080",
+  "url": "/api/v1/system/wallpaper/file/bing-2026-12-31.jpg",
+  "title": "再见，2026！",
+  "copyright": "跨年夜午夜的大本钟，伦敦，英格兰 (© oversnap/Getty Images)",
+  "copyright_link": "https://www.bing.com/search?q=…",
+  "source_url": "https://cn.bing.com/th?id=OHR.LondonNYE_ZH-CN5407461757_1920x1080.jpg",
+  "cached": true,
+  "cached_at": 1798718927
+}
+```
+
+- `cached: false` 且 `url: null` 表示当天该分辨率还没有缓存（首次启动尚未抓到或抓取失败），客户端回落到纯色并在稍后重试查询；`copyright`、`title` 可能仍是空串或上一份元数据。
+- `POST …/bing/refresh` 抓取失败返回 `502` + `INTERNAL`（`message` 说明原因），已有缓存不受影响。
+- `resolution` 不是上面两个值时返回 `400` + `INVALID_REQUEST`。
+
+### 壁纸文件
+
+`GET /api/v1/system/wallpaper/file/{name}` 只服务 Nastra 自己生成的文件名（`bing-<date>.jpg`、`bing-<date>-uhd.jpg`、`user-<uuid>.<ext>`、`user-<uuid>.poster.jpg`），其他名字一律 `404` + `SERVICE_NOT_FOUND`。响应带 `Content-Type` 与 `Accept-Ranges: bytes`，支持单个 `bytes=start-end` 区间（`206 Partial Content` + `Content-Range`），供视频背景循环与拖动。
+
+### 上传壁纸
+
+`POST /api/v1/settings/desktop/wallpaper`，`multipart/form-data`，单请求单文件：
+
+| 部分 | 说明 |
+|---|---|
+| `file` | 图片或视频内容；其他命名的部分会被忽略 |
+
+- 格式按文件头识别：图片 jpg／png／webp／avif（单文件 ≤ 50MB），视频 mp4／webm／ogv（单文件 ≤ 200MB）。扩展名只用于展示，存储路径由服务端生成。
+- 服务端按块流式写入同目录临时文件（`.upload-<随机>.part`），边写边校验类型与大小：类型不认识立即 `400` + `INVALID_REQUEST`，超过上限立即中止并返回 `413` + `UPLOAD_TOO_LARGE`，临时文件被删除。校验通过后 `rename` 为 `user-<uuid>.<ext>`。
+- 视频会用 ffmpeg 抓取一帧生成 `user-<uuid>.poster.jpg`；主机没有 ffmpeg 时 `poster_url` 为 `null`，不影响视频本身。
+
+成功返回 `201`：
+
+```json
+{
+  "id": "7451389a7a944861a85463271ba4edc8",
+  "kind": "video",
+  "name": "loop.mp4",
+  "size_bytes": 22298,
+  "url": "/api/v1/system/wallpaper/file/user-7451389a7a944861a85463271ba4edc8.mp4",
+  "poster_url": "/api/v1/system/wallpaper/file/user-7451389a7a944861a85463271ba4edc8.poster.jpg"
+}
+```
+
+`kind` 取 `image` 或 `video`；`name` 是去掉路径与控制字符的原始文件名，仅用于显示。缺少 `file` 部分返回 `400` + `INVALID_REQUEST`。
+
 ## 错误
 
 ```json
