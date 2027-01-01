@@ -22,3 +22,6 @@ dist/
 
 # Local rust configuration overrides
 /.cargo/config.toml
+
+# Local WorkBuddy workspace state (memory notes, scratch files)
+.workbuddy/
