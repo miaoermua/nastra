@@ -163,6 +163,22 @@ export interface CpuUsage {
   temperature_c?: number | null;
 }
 
+/** Kind of an active swap area reported by `/proc/swaps`. */
+export type SwapKind = "file" | "partition" | "zram" | "other";
+
+/** One active swap area, with optional zram compression details from sysfs. */
+export interface SwapDevice {
+  name: string;
+  kind: SwapKind;
+  size_bytes: number;
+  used_bytes: number;
+  priority: number;
+  comp_algorithm?: string | null;
+  orig_data_size?: number | null;
+  compressed_data_size?: number | null;
+  mem_used_total?: number | null;
+}
+
 /** Memory usage in bytes. `available_bytes` is what the kernel reports as
  * reclaimable, not `total - used`. `used_bytes` excludes reclaimable cache and
  * buffers so used + buffers + cached + free equals `total_bytes`. */
@@ -175,6 +191,7 @@ export interface MemoryUsage {
   cached_bytes: number;
   swap_total_bytes: number;
   swap_used_bytes: number;
+  swap_devices?: SwapDevice[];
 }
 
 /** One network interface's throughput counters. */
