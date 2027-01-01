@@ -215,7 +215,9 @@ v0.1 没有这类操作。流程：
 { "id": "...", "title": "任务完成", "body": "system.upgrade 已完成", "created_at": 1798700000, "read": false, "level": "info", "link": "/app/services" }
 ```
 
-`level` 取 `info` / `warning` / `error`，`link` 可选，指向站内页面。客户端在收到 `notification.new` 后把条目插入列表顶部并更新未读数；未读计数以服务端 `unread_count` 为准。
+`level` 取 `info` / `warning` / `error`，`link` 可选，指向站内页面。客户端在收到 `notification.new` 后把条目插入列表顶部并更新未读数；未读计数以服务端 `unread_count` 为准。带 `link` 的条目在抽屉里可点击（标题或「查看」），点击会标记已读并导航到该站内地址（例如硬盘健康告警的 `/app/settings/storage?disk=sda` 会直接打开该盘的 SMART 详情子页）。
+
+**硬盘健康告警**：后端每 30 分钟用 `smartctl -j -n standby -a` 检查所有可访问的物理盘（休眠盘不会被唤醒）；整体健康失败、ATA 属性降到阈值或 `when_failed`、NVMe 严重警告 / 介质错误 / 备用块不足 / 寿命告急、自检失败或 SMART 读取失败时，通过本通知渠道给每个管理员账号各发一条 `error`/`warning` 通知（`link` 指向该盘的 SMART 子页）；问题状态签名变化才再次通知，恢复时发 `info`。状态签名存在 `settings` 表的 `storage.smart_alert_state`，重启后不重复告警；处于 standby/sleep 或没有 `/dev` 设备节点的盘会被跳过（容器只看到宿主 sysfs 时不误报）。
 
 ## 资源快照
 
@@ -232,8 +234,21 @@ v0.1 没有这类操作。流程：
     "free_bytes": 2000000000,
     "buffers_bytes": 500000000,
     "cached_bytes": 10000000000,
-    "swap_total_bytes": 0,
-    "swap_used_bytes": 0
+    "swap_total_bytes": 536870912,
+    "swap_used_bytes": 10485760,
+    "swap_devices": [
+      {
+        "name": "/dev/zram0",
+        "kind": "zram",
+        "size_bytes": 536870912,
+        "used_bytes": 10485760,
+        "priority": 5,
+        "comp_algorithm": "lz4",
+        "orig_data_size": 30408704,
+        "compressed_data_size": 8388608,
+        "mem_used_total": 10485760
+      }
+    ]
   },
   "load_average": [0.42, 0.31, 0.25],
   "process_count": 184,
@@ -266,6 +281,7 @@ v0.1 没有这类操作。流程：
 
 - `processes` 是平铺列表，客户端按 `ppid` 建树；父进程不在列表里的作为根。
 - `memory.used_bytes` = 总量 − 空闲 − 缓冲 − 缓存（缓存含可回收 slab），因此 `used_bytes + buffers_bytes + cached_bytes + free_bytes == total_bytes`；`available_bytes` 仍是内核 `MemAvailable`（可回收内存，不等于 free）供兼容参考。数据来源 `/proc/meminfo`。
+- `memory.swap_devices` 是 `/proc/swaps` 中每项活跃交换空间的明细：`kind` 为 `file`（swap 文件）、`partition`（swap 分区）、`zram` 或 `other`，含 `name`、`size_bytes`、`used_bytes`、`priority`。zram 设备附带 `/sys/block/<name>` 的 `comp_algorithm`（当前生效算法）、`orig_data_size`、`compressed_data_size`、`mem_used_total`（含元数据的实际占用），非 zram 时这些字段省略。
 - `cpu.temperature_c` 为尽力而为的 CPU 封装温度（sysfs hwmon / thermal zone），拿不到时为 `null`。
 - `network` 聚合所有非回环、非虚拟网桥接口的吞吐；速率是相对上一次快照的差值，首次采样为 0。
 - `disks` 每个物理整盘一项（不含 loop/ram/dm/md 等虚拟设备）：`busy_percent` 来自 `/proc/diskstats` 的 `io_ticks` 增量（0–100），读写速率为扇区计数增量；`temperature_c` 来自 sysfs（拿不到为 `null`）；`mountpoints` 是该盘或其分区的挂载点（`/` 即系统盘）。
@@ -279,6 +295,7 @@ v0.1 没有这类操作。流程：
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/v1/storage/disks` | `{ "disks": [{ "id", "path", "model", "serial"?, "size_bytes", "transport"?, "smart": { "health": "passed" \| "failed" \| "unknown", "temperature_c"?, "power_on_hours"? } }] }` |
+| GET | `/api/v1/storage/disks/{name}/smart` | 单块物理盘的完整解析 SMART 报告（见「电源管理与 SMART」）；`name` 为内核设备名（如 `sda`、`nvme0n1`） |
 | GET | `/api/v1/storage/arrays` | `{ "arrays": [{ "id", "name", "kind", "level"?, "state", "members", "size_bytes" }] }`，`kind` 为 `mdadm`／`zfs`／`btrfs` |
 | GET | `/api/v1/storage/filesystems` | `{ "filesystems": [{ "device", "mountpoint", "fstype", "size_bytes", "used_bytes", "mounted" }] }`；合并 `findmnt`（已挂载，含用量）与 `lsblk`（识别出文件系统但未挂载的分区/LVM/整盘，`mounted: false`、`used_bytes: 0`），伪文件系统（proc/tmpfs/overlay/squashfs 等）按 fstype 黑名单过滤 |
 | GET | `/api/v1/network/interfaces` | `{ "interfaces": [{ "name", "state", "mac"?, "addresses": ["192.168.1.10/24"], "vlans": [{ "id", "name" }] }] }` |
@@ -287,6 +304,75 @@ v0.1 没有这类操作。流程：
 | GET | `/api/v1/network/proxy` | `{ "http_proxy"?, "https_proxy"?, "no_proxy": ["localhost", ".lan"] }` |
 
 没有 DDNS 端点：Nastra 不做 DDNS（见[设计规范](design.md)）。同步规则沿用上文「拷贝、移动与同步」里的 `/api/v1/modules/sync/rules`。
+
+## 电源管理与 SMART
+
+权限：读取用 `system.power.read` / `storage.disks.read`（普通用户可读），写入用 `system.power.manage`（仅管理员，需 `x-nastra-csrf`）。CPU 调频直接读写内核 cpufreq sysfs（与 `cpupower` 相同的接口，不需要安装 linux-tools）；磁盘待机状态与休眠通过 `smartctl`。
+
+### CPU 调频（cpupower）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/system/cpupower` | 当前 cpufreq 状态：`available`、`scaling_driver`?、`boost`?（True=开启加速）、`policies[]`（`policy`、`cpus`、`governor`、`available_governors`、`current_freq_khz`、`min_freq_khz`、`max_freq_khz`、`hw_min_freq_khz`、`hw_max_freq_khz`、`available_frequencies_khz`?、`energy_performance_preference`?、`available_epp`?） |
+| PUT | `/api/v1/system/cpupower` | 请求体字段全部可选但至少一个：`governor`、`min_freq_khz`、`max_freq_khz`、`energy_performance_preference`、`boost`；对所有 policy 统一生效，返回更新后的完整状态（同 GET） |
+
+- 校验先行：未知 governor / EPP、频率超出硬件范围（`hw_min_freq_khz..=hw_max_freq_khz`）、`min > max`、主机不支持 boost 或 EPP 都返回 `400 INVALID_REQUEST`，不会写入任何文件；主机没有 cpufreq 返回 `503 UNSUPPORTED`；写 sysfs 失败返回 `502 INTERNAL`。
+- 同时改上下限时按「先抬高上限再抬下限 / 先降下限再降上限」的顺序写，保证中间状态始终满足 `min <= max`。频率单位均为 kHz。
+- 每次修改写一条 `tracing` 审计日志。
+
+### 磁盘休眠
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/storage/sleep` | `{ "enabled", "idle_minutes", "disks": [{ "name", "path", "model", "size_bytes", "rotational", "state": "active" \| "standby" \| "sleep" \| "unknown", "supported" }] }`；`state` 用 `smartctl -n standby` 探测，**不会唤醒休眠盘** |
+| PUT | `/api/v1/storage/sleep` | `{ "enabled": bool, "idle_minutes": 1..=1440 }`（两个字段都必填，未知字段拒绝），保存到 `settings` 表的 `storage.disk_sleep` 并立即生效；返回同 GET |
+| POST | `/api/v1/storage/disks/{name}/sleep` | 立即让一块可休眠盘（`rotational=true` 且有 `/dev/<name>`）进入待机：`smartctl -j -s standby,now /dev/<name>`；成功返回 `{ "ok": true, "name", "state": "standby", "requested_at" }` |
+
+- `enabled=true` 时后台任务每 15 秒读取 `/proc/diskstats` 的整盘读/写扇区计数，按 `idle_minutes` 计算每块 rotational 盘的连续空闲时间；达到阈值后执行 `smartctl -s standby,now`（失败 60 秒后才重试）。有新的读写即重置计时并从待机状态标记为活跃（普通文件访问本身就会唤醒磁盘，无需显式唤醒命令）。
+- 只处理 rotational 盘且要求 `/dev/<name>` 存在；NVMe / SSD 跳过。修改策略会重置所有计时器，不会在刚开启时立即休眠。磁盘按 `smartctl -n standby` 的 JSON 消息判定待机/休眠，避免探测把盘转起来；`GET /api/v1/storage/disks` 与 `/storage/smart` 的 SMART 摘要同样改为 `smartctl -j -n standby -a`，不会因打开设置页而唤醒休眠盘。
+- 错误：未知盘 `404 INVALID_REQUEST`；非 rotational 盘 `409 INVALID_REQUEST`；设备节点缺失 `503 UNSUPPORTED`；`smartctl` 失败 `502 INTERNAL`。
+
+### SMART 详情
+
+`GET /api/v1/storage/disks/{name}/smart` 返回：
+
+```json
+{
+  "name": "sda",
+  "path": "/dev/sda",
+  "model": "ST4000VX015-3CU1",
+  "size_bytes": 4000787030016,
+  "rotational": true,
+  "smart": {
+    "health": "passed",
+    "power_state": "active",
+    "model_name": "ST4000VX015-3CU1",
+    "serial_number": "ZL1ABC",
+    "firmware_version": "CV01",
+    "capacity_bytes": 4000787030016,
+    "rotation_rate_rpm": 5980,
+    "form_factor": "3.5 inches",
+    "protocol": "ATA",
+    "smart_available": true,
+    "smart_enabled": true,
+    "temperature_c": 36,
+    "power_on_hours": 1000,
+    "power_cycle_count": 42,
+    "error_log_count": 0,
+    "attributes": [
+      { "id": 5, "name": "Reallocated_Sector_Ct", "value": 100, "worst": 100, "threshold": 10, "raw_value": 0, "raw": "0", "prefailure": true }
+    ],
+    "self_tests": [],
+    "messages": [],
+    "issues": []
+  }
+}
+```
+
+- `power_state` 为 `active` / `standby` / `sleep` / `unknown`。盘在休眠时（`standby`/`sleep`）不会唤醒，`attributes`、`self_tests` 为空，`messages` 保留 smartctl 的待机提示。
+- ATA 盘带 `attributes`（失败时含 `when_failed`）与 `self_tests`；NVMe 盘带 `critical_warning`、`percentage_used`、`available_spare`、`available_spare_threshold`、`media_errors`、`unsafe_shutdowns`。
+- `issues[]` 是从解析结果推导的问题列表 `{ "code", "severity": "warning" | "error", "message" }`：`health_failed`、`attribute_failing`、`attribute_failed`、`attribute_prefailure`、`critical_warning`、`nvme_media_errors`、`nvme_spare_low`、`nvme_endurance`、`self_test_failed`、`smart_unavailable`、`smart_read_failed`。后端健康监控与通知就是基于同一份解析结果（见「通知」）。
+- 未知盘 `404 INVALID_REQUEST`；设备节点缺失或无法读取 SMART `503 UNSUPPORTED`。
 
 ## 共享
 

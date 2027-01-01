@@ -68,7 +68,7 @@
 - 应用头部下方留 6px，再放主面板（`nui-window-panel`）：圆角 12px、表面色底、无描边无投影，内缩 6px（左、右、下）；从头部到主面板没有任何分隔线。
 - 没有 sidebar 的窗口（服务、文件）：窗口控制点/按钮直接进应用头部（现代模式在左、经典模式在右），应用图标 + 应用名同样在头部，头部下方直接是主面板；没有从标题栏/头部到主面板的线缝。
 - **折叠 sidebar**：头部按钮（`aria-expanded` / `aria-label`「折叠导航栏 / 展开导航栏」）切换 sidebar 收起（宽度 0、淡出，180ms；折叠后窗口控制点自动回到应用头部左侧），按钮本身始终留在应用头部，不在 sidebar 里；每个窗口的折叠状态相互独立。
-- **哪些窗口有 sidebar**：设置（7 节导航，`SettingsNav`）、日志（`LogsNav`：全部日志 / 内核 / 警告及以上 / 错误及以上 / 严重及以上）、资源监视器（`MonitorNav`：资源 / 任务与窗口）。侧栏导航组件由模块以独立子路径导出（`@nastra/settings/nav`、`@nastra/logs/nav`），外壳在 `AppWindow` 的 `nav` 槽位渲染；视图状态由模块内部 store 在导航与页面间共享，主面板只渲染当前视图。
+- **哪些窗口有 sidebar**：设置（7 节导航，`SettingsNav`）、日志（`LogsNav`：全部日志 / 内核 / 警告及以上 / 错误及以上 / 严重及以上）、资源监视器（`MonitorNav`：资源 / 任务与窗口）、快速开始（`QuickStartNav`：欢迎 / 版本变更）。侧栏导航组件由模块以独立子路径导出（`@nastra/settings/nav`、`@nastra/logs/nav`），外壳在 `AppWindow` 的 `nav` 槽位渲染；视图状态由模块内部 store 在导航与页面间共享，主面板只渲染当前视图。
 - 最大化/移动端全屏时去掉外圆角和阴影（`nui-window--flush`），主面板的圆角与内缩保留。
 
 ### 窗口模式（习惯模式）
@@ -153,7 +153,7 @@ macOS Launchpad 风格的应用启动台。
 - **面板**：`fixed inset-0 z-50 flex items-start justify-center pt-20`，遮罩 `bg-black/40 backdrop-blur-sm`，面板 `w-[720px] max-w-full max-h-[80vh] rounded-2xl bg-white/90 dark:bg-zinc-900/90 shadow-2xl backdrop-blur-xl`。四周至少留 60px，不是全屏遮罩。
 - **结构**：
   - 顶部搜索框（自动聚焦，实时过滤应用名与 id，命中片段用 `<mark>` 高亮）；
-  - 分类 Tab：`全部` / `系统` / `存储与网络` / `工具`；映射固定：资源监视器、服务、日志 → 系统，文件 → 存储与网络，设置 → 工具；
+  - 分类 Tab：`全部` / `系统` / `存储与网络` / `工具`；映射固定：资源监视器、服务、日志 → 系统，文件 → 存储与网络，快速开始、设置 → 工具；
   - 大图标网格：5 列（移动端 4 列），gap 20px，56px 色块 + 名称；悬停/选中放大到 1.05x 并加阴影。
 - **键盘**：`↑↓←→` 网格移动（循环），`Enter` 打开选中项，`Esc` 关闭，`Tab` / `Shift+Tab` 在面板内循环焦点（搜索框、关闭按钮、分类 Tab），应用格子不单独进 Tab 序；底部提示行显示键位。
 - **点击**：点遮罩或应用即关闭并可打开窗口。
@@ -303,7 +303,7 @@ macOS Launchpad 风格的应用启动台。
 - **指标卡片**：与常见资源管理器一致的卡片布局，但用 `@nastra/ui` 的 `Card` 与 token 自行实现：
   - 主机：主机名 + 「本次运行」时长（由 `/api/v1/system` 运行时间按秒推进）。
   - CPU：只显示温度（拿不到显示「—」）与 1/5/15 分钟 Load 值，不再显示占用环。
-  - 内存：环形占用率 + 已使用／总量 + 缓存 / 缓冲 / 空闲 / 可用（MemAvailable）细分行（`used + buffers + cached + free = total`）。
+  - 内存：环形占用率 + 已使用／总量 + 缓存 / 缓冲 / 空闲 / 可用（MemAvailable）细分行（`used + buffers + cached + free = total`）；下方「交换空间明细」逐项列出 `/proc/swaps` 的 swap 文件、swap 分区与 zram，显示类型、已用／总量、优先级，zram 另显示压缩算法与原始／压缩／实际占用数据。
   - 网络：发送↑ / 接收↓速率。
   - 硬盘：读取 / 写入速率合计。
 - **时间序列图**：CPU 使用率、内存使用率各一张折线图，只画最近 60 个采样点（2 秒一次 = 2 分钟）。内存使用率 = `used_bytes / total_bytes`。
@@ -323,6 +323,16 @@ macOS Launchpad 风格的应用启动台。
 - 保留原任务管理器能力：已打开窗口列表（状态徽标、关闭）与 Job 列表（占位数据，接口留好）。
 - 取消 Job、筛选以后加。
 
+## 快速开始
+
+快速开始是桌面启动后第一个弹出的独立应用（`quickstart`，路由 `/app/quickstart`），侧栏两个视图：欢迎 / 版本变更。
+
+- **自动弹出**：外壳加载后自动打开一次（每次桌面加载只弹一次）；直达某个应用的深链接（`/app/logs` 之类）不抢焦点，只有落地路由与默认的 `/app/monitor` 才会弹出。欢迎页的「启动时自动打开快速开始」开关关掉后不再自动弹出。
+- **欢迎**：项目口号、一句话简介、「查看版本变更」按钮、主机卡片（`GET /api/v1/system` 的主机名 / 版本 / 发行版 / 内核）、常用入口（资源监视器 / 文件 / 日志 / 桌面与外观）与自动打开开关。
+- **版本变更**：直接读取 GitHub Releases（`GET https://api.github.com/repos/miaoermua/nastra/releases?per_page=20`，不带凭据），只在切到该视图时才请求，结果缓存 5 分钟；展示版本名、tag、发布日期、预发布徽标与更新说明，每条附 GitHub 链接。加载中 / 读取失败（带重试）/ 仓库还没有发布版本三种状态各自有文案与 GitHub 链接。
+- **更新说明渲染**：不引入 Markdown 依赖，内置最小子集（标题、无序列表、围栏代码、段落，行内链接 / 裸链接 / 行内代码 / 加粗），全部渲染成 React 节点，不注入原始 HTML。
+- **持久化**：当前视图与自动打开开关存在 localStorage 键 `nastra.quickstart`；窗口几何照常走 `nastra.windows`。不固定到任务栏（`taskbar.pinned` 默认不变），桌面图标、启动台、窗口标题照常显示。
+
 ## 设置
 
 设置是模块，内容按「节」组织，节写进 URL：`/app/settings/<section>`。左侧二级导航顺序固定，不随语言、模块状态变化：
@@ -330,7 +340,7 @@ macOS Launchpad 风格的应用启动台。
 | 顺序 | 节 | 路由 | 关键内容 |
 |---|---|---|---|
 | 1 | 概览 | `/app/settings/overview` | 系统摘要（主机名、发行版、内核、运行时间）、nastra-web 版本、到其他节的快速入口 |
-| 2 | 存储 | `/app/settings/storage` | 磁盘列表、SMART（健康、温度、通电时间）、阵列、文件系统、同步规则 |
+| 2 | 存储 | `/app/settings/storage` | 磁盘列表、SMART（健康、温度、通电时间）、阵列、文件系统、同步规则；磁盘/SMART 行可打开详情子页（`?disk=<名称>`）查看解析后的完整 SMART 属性与自检记录 |
 | 3 | 网络 | `/app/settings/network` | 接口／地址／VLAN、防火墙／端口、证书（ACME／自动续期）、代理 |
 | 4 | 用户 | `/app/settings/users` | 账号列表、角色、Passkey 管理、2FA、会话、设备令牌 |
 | 5 | 应用 | `/app/settings/apps` | 模块开关、桌面快捷方式（自定义 icon URL）、小组件开关、外部服务 |
@@ -415,7 +425,7 @@ interface PersistedState {
 }
 ```
 
-- `IconState = { id, hidden }`，数组顺序即桌面顺序；默认 5 个内置应用。
+- `IconState = { id, hidden }`，数组顺序即桌面顺序；默认 6 个内置应用（快速开始、资源监视器、服务、日志、文件、设置）；读取旧状态时缺失的应用图标自动补到末尾。
 - `WindowState = { key, x, y, width, height, minimized, maximized, z, section? }`；`section` 只对设置窗口有意义。
 - `taskbar.pinned` / `order` 默认都是 `["files","monitor","services","logs","settings"]`；`position` 保留字段，v0.7 布局固定为左侧。读取旧状态时 `dashboard` 自动迁移为 `monitor`。
 - `ui.theme` 默认 `system`（外观跟随系统）；`desktop.wallpaper` / `ui.wallpaper` 镜像单一的壁纸配置（可编辑配置仍在 `nastra.settings`）。
@@ -434,11 +444,13 @@ Passkey 注册（`navigator.credentials.create`）不在登录页，在「设置
 ## 通知
 
 - **铃铛**：任务栏左下角（与用户头像同一行）；移动端在右上角悬浮胶囊里。未读计数 badge（超过 99 显示 `99+`），无未读时不显示 badge。`aria-expanded` 反映抽屉开合。
-- **抽屉**：点击铃铛从右侧滑出全高抽屉（`fixed right-0 top-0 bottom-0 w-80`），带左侧边框与毛玻璃底；`Esc` 或点遮罩关闭。列表项：标题、正文、时间、未读圆点；未读项有「标记已读」。抽屉头部：「全部已读」「清空」「关闭」。
+- **抽屉**：点击铃铛从右侧滑出全高抽屉（`fixed right-0 top-0 bottom-0 w-80`），带左侧边框与毛玻璃底；`Esc` 或点遮罩关闭。列表项：标题、正文、时间、未读圆点；未读项有「标记已读」。带 `link` 的条目（如硬盘健康告警）标题可点，另有「查看」按钮：点击标记已读、关闭抽屉并跳到对应站内页面（硬盘告警打开 `/app/settings/storage?disk=<名称>` 的 SMART 详情子页）。抽屉头部：「全部已读」「清空」「关闭」。
 - **数据**：`GET /api/v1/notifications?limit=30` 取第一页；`PATCH /api/v1/notifications/{id}/read`、`POST /api/v1/notifications/read-all`、`DELETE /api/v1/notifications` 后重取列表。是否已读和未读计数以服务端为准。
 - **实时**：`GET /api/v1/notifications/stream`（SSE），事件名 `notification.new`，`data` 是单条通知 JSON。收到后插入列表顶部并 +1 未读数；SSE 重连成功时重取一次列表补漏。
 - **浏览器通知**：首次加载时若 `Notification.permission === "default"` 请求一次权限；已授权时收到 `notification.new` 同时弹系统通知。拒绝或浏览器不支持不影响站内通知。
 - **无后端**：铃铛仍在，抽屉里显示「通知暂不可用」。
+
+- **操作反馈（toast）**：服务启停、壁纸上传与刷新、共享计划应用、模块开关、Passkey／2FA／会话／设备令牌等写操作的成功与失败用 sonner 提示，由 `@nastra/ui` 导出 `toast`、外壳挂载 `<Toaster />`；通知抽屉里的标记已读与清空只在失败时提示，避免高频噪弹。sonner 保持默认外观，不接设计系统 token 与主题，样式统一留待后续。
 
 ## 图标库
 

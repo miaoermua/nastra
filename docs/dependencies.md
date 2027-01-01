@@ -17,6 +17,8 @@ Linux 上已有成熟实现的，直接用。只自己写 Nastra 独有的部分
 | 日志 | `journalctl -o json` | 自建日志存储和索引 |
 | 长任务 | `systemd-run` | 自己写守护进程管理 |
 | 磁盘信息 | `lsblk --json`、`findmnt --json`、`smartctl --json` | 自己解析 SMART |
+| CPU 调频 | cpufreq sysfs（内核接口，与 `cpupower` 等价） | 自写 MSR 驱动或直接调 cpupower 文本输出 |
+| 磁盘休眠 / 唤醒探测 | `smartctl -n standby`（探测不唤醒）、`smartctl -s standby,now`（立即休眠） | 自己发 ATA PASS-THROUGH 命令 |
 | 挂载与卸载 | util-linux `mount`/`umount`，`findmnt` 校验 | 自己调用 mount(2) 系统调用 |
 | 文件系统 | `btrfs`、`zfs`、`zpool` 命令 | 直接调用 ioctl |
 | 定时快照与保留策略 | snapper（Btrfs）、sanoid（ZFS） | 自己写调度和清理 |
