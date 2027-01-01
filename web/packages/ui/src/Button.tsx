@@ -10,10 +10,14 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
-  default: "bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-50 dark:text-zinc-900 dark:hover:bg-zinc-200",
-  secondary: "bg-zinc-100 text-zinc-900 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700",
-  danger: "bg-red-600 text-white hover:bg-red-700",
-  ghost: "bg-transparent text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800",
+  default:
+    "bg-[var(--nastra-color-action)] text-[var(--nastra-color-action-contrast)] hover:bg-[var(--nastra-color-action-hover)]",
+  secondary:
+    "border border-nui-border bg-nui-surface-muted text-nui-text hover:border-nui-border-strong",
+  danger:
+    "bg-[var(--nastra-color-danger)] text-white hover:bg-[var(--nastra-color-danger-hover)]",
+  ghost:
+    "bg-transparent text-nui-text-muted hover:bg-[var(--nastra-color-surface-hover)] hover:text-nui-text",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -27,8 +31,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       ref={ref}
       type={type}
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 rounded-md font-medium",
-        "transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400",
+        "nui-interactive nui-pressable inline-flex items-center justify-center gap-1.5 rounded-nui-sm font-medium",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nastra-color-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--nastra-color-surface)]",
         "disabled:pointer-events-none disabled:opacity-50",
         variantClasses[variant],
         sizeClasses[size],

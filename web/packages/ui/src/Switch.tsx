@@ -8,7 +8,7 @@ export interface SwitchProps {
   disabled?: boolean;
 }
 
-/** On/off toggle (role="switch"); same look across settings pages. */
+/** On/off toggle (role="switch"); same look and motion across settings pages. */
 export function Switch({ checked, onChange, label, disabled }: SwitchProps) {
   return (
     <button
@@ -19,15 +19,16 @@ export function Switch({ checked, onChange, label, disabled }: SwitchProps) {
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400",
+        "nui-interactive relative inline-flex h-5 w-9 shrink-0 items-center rounded-full",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nastra-color-accent)] focus-visible:ring-offset-1",
         "disabled:pointer-events-none disabled:opacity-50",
-        checked ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-700",
+        checked ? "bg-[var(--nastra-color-accent)]" : "bg-[var(--nastra-color-idle-control)]",
       )}
     >
       <span
         className={cn(
-          "inline-block h-4 w-4 rounded-full bg-white shadow transition-transform",
+          "inline-block h-4 w-4 rounded-full bg-white shadow-sm",
+          "transition-transform duration-[var(--nastra-duration-base)] ease-nui-emphasized",
           checked ? "translate-x-4" : "translate-x-0.5",
         )}
       />

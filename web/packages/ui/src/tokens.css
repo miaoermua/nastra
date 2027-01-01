@@ -1,0 +1,139 @@
+/*
+ * @nastra/ui design tokens
+ *
+ * The single source of truth for colour, radius, elevation, layout and motion.
+ * Consumers import `@nastra/ui/styles.css` and never hard-code these values.
+ *
+ * Radius rule (concentric): inner radius = outer radius - inset.
+ * Window 18px, inset 6px -> main panel 12px; nav item 10px; controls 8px.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Layout constants — fixed, never derived from viewport width. */
+  --nastra-taskbar-width: 72px;
+  --nastra-mobile-tabbar-height: 56px;
+  --nastra-titlebar-height: 40px;
+  --nastra-window-inset: 6px;
+  --nastra-window-nav-width: 168px;
+  --nastra-panel-padding: 14px;
+
+  /* Radius scale */
+  --nastra-radius-xs: 6px;
+  --nastra-radius-sm: 8px;
+  --nastra-radius-md: 10px;
+  --nastra-radius-lg: 12px;
+  --nastra-radius-xl: 16px;
+  --nastra-radius-window: 18px;
+  --nastra-radius-panel: 12px;
+  --nastra-radius-full: 9999px;
+
+  /* Typography */
+  --nastra-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --nastra-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Surfaces */
+  --nastra-color-chrome: #e7e7eb;
+  --nastra-color-surface: #ffffff;
+  --nastra-color-surface-muted: #f4f4f6;
+  --nastra-color-surface-hover: rgba(24, 24, 27, 0.06);
+  --nastra-color-panel-ring: rgba(24, 24, 27, 0.06);
+  --nastra-color-border: rgba(24, 24, 27, 0.1);
+  --nastra-color-border-strong: rgba(24, 24, 27, 0.18);
+  --nastra-color-text: #18181b;
+  --nastra-color-text-muted: #62626e;
+  --nastra-color-text-subtle: #9b9ba6;
+
+  /* Semantic */
+  --nastra-color-accent: #2563eb;
+  --nastra-color-accent-hover: #1d4ed8;
+  --nastra-color-accent-soft: rgba(37, 99, 235, 0.1);
+  --nastra-color-accent-contrast: #ffffff;
+  --nastra-color-danger: #dc2626;
+  --nastra-color-danger-hover: #b91c1c;
+  --nastra-color-danger-soft: rgba(220, 38, 38, 0.1);
+  --nastra-color-success: #16a34a;
+  --nastra-color-warning: #d97706;
+  --nastra-color-action: #18181b;
+  --nastra-color-action-hover: #2e2e33;
+  --nastra-color-action-contrast: #fafafa;
+  --nastra-color-idle-control: #c9c9d0;
+
+  /* Window controls */
+  --nastra-color-control-close: #ff5f57;
+  --nastra-color-control-minimize: #febc2e;
+  --nastra-color-control-maximize: #28c840;
+
+  /* Glass (taskbar, menus, overlays) */
+  --nastra-glass-bg: rgba(255, 255, 255, 0.72);
+  --nastra-glass-strong-bg: rgba(255, 255, 255, 0.94);
+  --nastra-glass-border: rgba(0, 0, 0, 0.06);
+  --nastra-glass-blur: 20px;
+
+  /* Elevation */
+  --nastra-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --nastra-shadow-window: 0 1px 2px rgba(0, 0, 0, 0.08), 0 12px 32px -12px rgba(0, 0, 0, 0.24);
+  --nastra-shadow-window-focused: 0 2px 6px rgba(0, 0, 0, 0.1),
+    0 28px 64px -18px rgba(0, 0, 0, 0.38);
+  --nastra-shadow-menu: 0 12px 36px -10px rgba(0, 0, 0, 0.26), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  --nastra-shadow-floating: 0 20px 50px -12px rgba(0, 0, 0, 0.35);
+  --nastra-shadow-card-raise: 0 4px 12px -4px rgba(0, 0, 0, 0.14);
+
+  /* Motion */
+  --nastra-duration-instant: 80ms;
+  --nastra-duration-fast: 120ms;
+  --nastra-duration-base: 180ms;
+  --nastra-duration-slow: 240ms;
+  --nastra-duration-slower: 320ms;
+  --nastra-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --nastra-ease-emphasized: cubic-bezier(0.32, 0.72, 0, 1);
+  --nastra-ease-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --nastra-ease-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --nastra-ease-exit: var(--nastra-ease-accelerate);
+
+  /* Stacking order */
+  --nastra-z-workspace: 10;
+  --nastra-z-taskbar: 20;
+  --nastra-z-overlay: 40;
+  --nastra-z-popover: 50;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --nastra-color-chrome: #17171a;
+  --nastra-color-surface: #1e1e23;
+  --nastra-color-surface-muted: #26262c;
+  --nastra-color-surface-hover: rgba(255, 255, 255, 0.07);
+  --nastra-color-panel-ring: rgba(255, 255, 255, 0.07);
+  --nastra-color-border: rgba(255, 255, 255, 0.1);
+  --nastra-color-border-strong: rgba(255, 255, 255, 0.2);
+  --nastra-color-text: #f4f4f5;
+  --nastra-color-text-muted: #a1a1aa;
+  --nastra-color-text-subtle: #71717a;
+
+  --nastra-color-accent: #3b82f6;
+  --nastra-color-accent-hover: #60a5fa;
+  --nastra-color-accent-soft: rgba(59, 130, 246, 0.18);
+  --nastra-color-danger: #ef4444;
+  --nastra-color-danger-hover: #f87171;
+  --nastra-color-danger-soft: rgba(239, 68, 68, 0.16);
+  --nastra-color-action: #fafafa;
+  --nastra-color-action-hover: #e4e4e7;
+  --nastra-color-action-contrast: #18181b;
+  --nastra-color-idle-control: #3f3f46;
+
+  --nastra-glass-bg: rgba(24, 24, 27, 0.72);
+  --nastra-glass-strong-bg: rgba(24, 24, 27, 0.94);
+  --nastra-glass-border: rgba(255, 255, 255, 0.1);
+
+  --nastra-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --nastra-shadow-window: 0 1px 2px rgba(0, 0, 0, 0.5), 0 16px 36px -12px rgba(0, 0, 0, 0.62);
+  --nastra-shadow-window-focused: 0 2px 8px rgba(0, 0, 0, 0.55),
+    0 32px 72px -18px rgba(0, 0, 0, 0.78);
+  --nastra-shadow-menu: 0 16px 44px -10px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --nastra-shadow-floating: 0 24px 60px -12px rgba(0, 0, 0, 0.7);
+  --nastra-shadow-card-raise: 0 4px 14px -4px rgba(0, 0, 0, 0.5);
+}

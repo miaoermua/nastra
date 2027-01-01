@@ -5,7 +5,7 @@ export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>): R
   return (
     <div
       className={cn(
-        "rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900",
+        "rounded-nui-md border border-nui-border bg-nui-surface shadow-nui-card",
         className,
       )}
       {...props}
@@ -16,7 +16,10 @@ export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>): R
 export function CardHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>): ReactNode {
   return (
     <div
-      className={cn("flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800", className)}
+      className={cn(
+        "flex items-center justify-between gap-3 border-b border-nui-border px-4 py-3",
+        className,
+      )}
       {...props}
     />
   );

@@ -8,3 +8,11 @@ export {
   type ContextMenuProps,
   type ContextMenuItem,
 } from "./ContextMenu";
+export { AppWindow, type AppWindowProps } from "./Window";
+export {
+  WindowControls,
+  type WindowControlsProps,
+  type WindowControlLabels,
+  type WindowMode,
+} from "./WindowControls";
+export { SidebarNav, navItemClass } from "./Sidebar";

@@ -1,0 +1,465 @@
+@import "./tokens.css";
+@import "./motion.css";
+
+/*
+ * Tailwind v4 bridge. Tokens stay plain CSS custom properties so the design
+ * system also works without Tailwind; these mappings only expose the same
+ * names as utilities (bg-nui-surface, rounded-nui-lg, shadow-nui-window ...).
+ */
+@theme inline {
+  --color-primary: var(--nastra-color-accent);
+  --color-primary-foreground: var(--nastra-color-accent-contrast);
+
+  --color-nui-chrome: var(--nastra-color-chrome);
+  --color-nui-surface: var(--nastra-color-surface);
+  --color-nui-surface-muted: var(--nastra-color-surface-muted);
+  --color-nui-border: var(--nastra-color-border);
+  --color-nui-border-strong: var(--nastra-color-border-strong);
+  --color-nui-text: var(--nastra-color-text);
+  --color-nui-text-muted: var(--nastra-color-text-muted);
+  --color-nui-text-subtle: var(--nastra-color-text-subtle);
+  --color-nui-accent: var(--nastra-color-accent);
+  --color-nui-accent-soft: var(--nastra-color-accent-soft);
+  --color-nui-danger: var(--nastra-color-danger);
+  --color-nui-action: var(--nastra-color-action);
+  --color-nui-action-contrast: var(--nastra-color-action-contrast);
+
+  --radius-nui-xs: var(--nastra-radius-xs);
+  --radius-nui-sm: var(--nastra-radius-sm);
+  --radius-nui-md: var(--nastra-radius-md);
+  --radius-nui-lg: var(--nastra-radius-lg);
+  --radius-nui-xl: var(--nastra-radius-xl);
+  --radius-nui-window: var(--nastra-radius-window);
+
+  --shadow-nui-card: var(--nastra-shadow-card);
+  --shadow-nui-window: var(--nastra-shadow-window);
+  --shadow-nui-window-focused: var(--nastra-shadow-window-focused);
+  --shadow-nui-menu: var(--nastra-shadow-menu);
+  --shadow-nui-floating: var(--nastra-shadow-floating);
+
+  --ease-nui-standard: var(--nastra-ease-standard);
+  --ease-nui-emphasized: var(--nastra-ease-emphasized);
+  --ease-nui-exit: var(--nastra-ease-exit);
+
+  --font-sans: var(--nastra-font-sans);
+  --font-mono: var(--nastra-font-mono);
+}
+
+@layer components {
+  /* ── Taskbar ─────────────────────────────────────────────────────────── */
+
+  /* Fixed-width rail: the width never depends on the viewport. */
+  .nui-taskbar {
+    width: var(--nastra-taskbar-width);
+    min-width: var(--nastra-taskbar-width);
+    max-width: var(--nastra-taskbar-width);
+    background: var(--nastra-glass-bg);
+    -webkit-backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+    backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+    border-right: 1px solid var(--nastra-glass-border);
+  }
+
+  .nui-glass {
+    background: var(--nastra-glass-bg);
+    -webkit-backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+    backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+  }
+
+  .nui-glass-strong {
+    background: var(--nastra-glass-strong-bg);
+    -webkit-backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+    backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+  }
+
+  /* ── Window ──────────────────────────────────────────────────────────── */
+
+  /*
+   * Chrome container: a full-height sidebar column (window controls + nav)
+   * beside the main column. The main column has its own header (app icon +
+   * name + sidebar toggle) separated from the rounded main panel below by a
+   * 1px line. The panel is inset concentrically (window 18 - inset 6 = 12).
+   */
+  .nui-window {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: var(--nastra-radius-window);
+    background: var(--nastra-color-chrome);
+    color: var(--nastra-color-text);
+    box-shadow: var(--nastra-shadow-window);
+    transition:
+      box-shadow var(--nastra-duration-base) var(--nastra-ease-standard),
+      opacity var(--nastra-duration-base) var(--nastra-ease-standard),
+      transform var(--nastra-duration-base) var(--nastra-ease-standard);
+  }
+
+  .nui-window[data-focused="true"] {
+    box-shadow: var(--nastra-shadow-window-focused);
+  }
+
+  .nui-window[data-minimized="true"] {
+    opacity: 0.3;
+    transform: scale(0.92);
+    pointer-events: none;
+    animation: none;
+  }
+
+  .nui-window--flush {
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .nui-window-layout {
+    display: flex;
+    flex: 1 1 0%;
+    min-width: 0;
+    min-height: 0;
+    padding: 0 var(--nastra-window-inset) var(--nastra-window-inset);
+  }
+
+  /* Left column: full height, chrome background, holds controls + nav. */
+  .nui-window-sidebar {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: var(--nastra-window-nav-width);
+    min-height: 0;
+    margin-right: var(--nastra-window-inset);
+    overflow: hidden;
+    transition:
+      width var(--nastra-duration-base) var(--nastra-ease-standard),
+      margin-right var(--nastra-duration-base) var(--nastra-ease-standard),
+      opacity var(--nastra-duration-fast) var(--nastra-ease-standard);
+  }
+
+  .nui-window-sidebar.is-collapsed {
+    width: 0;
+    margin-right: 0;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .nui-window-sidebar-head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: var(--nastra-titlebar-height);
+    padding: 0 8px;
+  }
+
+  .nui-window-nav {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    overflow: auto;
+    padding-top: 2px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--nastra-color-border-strong) transparent;
+  }
+
+  /* Right column: app header (line below) + rounded main panel. */
+  .nui-window-main {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .nui-window-header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    height: var(--nastra-titlebar-height);
+    padding: 0 8px;
+    color: var(--nastra-color-text);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .nui-window-header--classic {
+    padding-right: 6px;
+  }
+
+  .nui-titlebar-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    color: var(--nastra-color-text-muted);
+  }
+
+  .nui-titlebar-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  .nui-window-actions {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .nui-window-panel {
+    position: relative;
+    flex: 1 1 0%;
+    min-width: 0;
+    min-height: 0;
+    margin-top: var(--nastra-window-inset);
+    overflow: auto;
+    padding: var(--nastra-panel-padding);
+    border-radius: var(--nastra-radius-panel);
+    background: var(--nastra-color-surface);
+    color: var(--nastra-color-text);
+    scrollbar-width: thin;
+    scrollbar-color: var(--nastra-color-border-strong) transparent;
+  }
+
+  /* ── Window controls ─────────────────────────────────────────────────── */
+
+  /* Modern: three traffic-light dots on the left. */
+  .nui-controls {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .nui-control {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--nastra-radius-full);
+    color: rgba(0, 0, 0, 0.56);
+    cursor: default;
+    transition:
+      filter var(--nastra-duration-fast) var(--nastra-ease-standard),
+      transform var(--nastra-duration-fast) var(--nastra-ease-standard),
+      background-color var(--nastra-duration-fast) var(--nastra-ease-standard);
+  }
+
+  .nui-control svg {
+    width: 8px;
+    height: 8px;
+    opacity: 0;
+    transition: opacity var(--nastra-duration-fast) var(--nastra-ease-standard);
+  }
+
+  .nui-controls:hover .nui-control svg,
+  .nui-control:focus-visible svg {
+    opacity: 1;
+  }
+
+  .nui-control:active {
+    transform: scale(0.9);
+  }
+
+  .nui-control:focus-visible {
+    outline: 2px solid var(--nastra-color-accent);
+    outline-offset: 2px;
+  }
+
+  .nui-control[data-action="close"] {
+    background: var(--nastra-color-control-close);
+  }
+
+  .nui-control[data-action="minimize"] {
+    background: var(--nastra-color-control-minimize);
+  }
+
+  .nui-control[data-action="maximize"] {
+    background: var(--nastra-color-control-maximize);
+  }
+
+  .nui-window[data-focused="false"] .nui-control {
+    background: var(--nastra-color-idle-control);
+  }
+
+  .nui-window[data-focused="false"] .nui-controls:hover .nui-control[data-action="close"] {
+    background: var(--nastra-color-control-close);
+  }
+
+  .nui-window[data-focused="false"] .nui-controls:hover .nui-control[data-action="minimize"] {
+    background: var(--nastra-color-control-minimize);
+  }
+
+  .nui-window[data-focused="false"] .nui-controls:hover .nui-control[data-action="maximize"] {
+    background: var(--nastra-color-control-maximize);
+  }
+
+  /* Classic: icon buttons grouped on the right. */
+  .nui-classic-controls {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .nui-winbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--nastra-radius-sm);
+    background: transparent;
+    color: var(--nastra-color-text-muted);
+    cursor: default;
+    transition:
+      background-color var(--nastra-duration-fast) var(--nastra-ease-standard),
+      color var(--nastra-duration-fast) var(--nastra-ease-standard),
+      transform var(--nastra-duration-instant) var(--nastra-ease-standard);
+  }
+
+  .nui-winbtn svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .nui-winbtn:hover {
+    background: var(--nastra-color-surface-hover);
+    color: var(--nastra-color-text);
+  }
+
+  .nui-winbtn:active {
+    transform: scale(0.94);
+  }
+
+  .nui-winbtn:focus-visible {
+    outline: 2px solid var(--nastra-color-accent);
+    outline-offset: 1px;
+  }
+
+  .nui-winbtn[data-action="close"]:hover {
+    background: var(--nastra-color-danger);
+    color: #ffffff;
+  }
+
+  /* Header icon button (sidebar collapse / expand). */
+  .nui-headerbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--nastra-radius-sm);
+    background: transparent;
+    color: var(--nastra-color-text-muted);
+    cursor: default;
+    transition:
+      background-color var(--nastra-duration-fast) var(--nastra-ease-standard),
+      color var(--nastra-duration-fast) var(--nastra-ease-standard),
+      transform var(--nastra-duration-instant) var(--nastra-ease-standard);
+  }
+
+  .nui-headerbtn svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .nui-headerbtn:hover {
+    background: var(--nastra-color-surface-hover);
+    color: var(--nastra-color-text);
+  }
+
+  .nui-headerbtn:active {
+    transform: scale(0.94);
+  }
+
+  .nui-headerbtn:focus-visible {
+    outline: 2px solid var(--nastra-color-accent);
+    outline-offset: 1px;
+  }
+
+  /* ── Sidebar navigation (rendered on the window chrome) ──────────────── */
+
+  .nui-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .nui-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 34px;
+    margin: 0;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--nastra-radius-md);
+    background: transparent;
+    color: var(--nastra-color-text-muted);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    text-align: left;
+    text-decoration: none;
+    outline: none;
+    cursor: default;
+  }
+
+  .nui-nav-item:hover {
+    background: var(--nastra-color-surface-hover);
+    color: var(--nastra-color-text);
+  }
+
+  .nui-nav-item:focus-visible {
+    box-shadow: 0 0 0 2px var(--nastra-color-accent);
+  }
+
+  .nui-nav-item.is-active,
+  .nui-nav-item[aria-current="page"] {
+    background: var(--nastra-color-surface);
+    color: var(--nastra-color-text);
+    box-shadow:
+      inset 0 0 0 1px var(--nastra-color-panel-ring),
+      0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+}
+
+/* Scrollbars inside panels and navigation stay unobtrusive. */
+.nui-window-panel::-webkit-scrollbar,
+.nui-window-nav::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.nui-window-panel::-webkit-scrollbar-thumb,
+.nui-window-nav::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--nastra-radius-full);
+  background: var(--nastra-color-border-strong);
+  background-clip: content-box;
+}
+
+.nui-window-panel::-webkit-scrollbar-track,
+.nui-window-nav::-webkit-scrollbar-track {
+  background: transparent;
+}

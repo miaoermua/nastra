@@ -1,0 +1,138 @@
+/*
+ * @nastra/ui global motion
+ *
+ * One duration scale, one easing family, applied everywhere:
+ *   instant 80ms  — press feedback
+ *   fast    120ms — hover / colour changes
+ *   base    180ms — state changes (focus, expand, panel switch)
+ *   slow    240ms — windows, sheets, launchers
+ *   slower  320ms — large surfaces
+ *
+ * Easing: standard for most states, emphasized for enter/press-release,
+ * accelerate (exit) for leaving. Reduced motion zeroes every duration.
+ */
+
+@keyframes nui-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes nui-window-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes nui-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes nui-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes nui-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nui-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@layer components {
+  /* Shared transition for buttons, links, nav items, inputs. */
+  .nui-interactive {
+    transition:
+      background-color var(--nastra-duration-fast) var(--nastra-ease-standard),
+      color var(--nastra-duration-fast) var(--nastra-ease-standard),
+      border-color var(--nastra-duration-fast) var(--nastra-ease-standard),
+      box-shadow var(--nastra-duration-fast) var(--nastra-ease-standard),
+      opacity var(--nastra-duration-fast) var(--nastra-ease-standard),
+      transform var(--nastra-duration-instant) var(--nastra-ease-standard);
+  }
+
+  /* Press feedback shared by every clickable control. */
+  .nui-pressable:active {
+    transform: scale(0.97);
+  }
+
+  .nui-anim-fade {
+    animation: nui-fade-in var(--nastra-duration-base) var(--nastra-ease-standard) backwards;
+  }
+
+  .nui-anim-window {
+    animation: nui-window-in var(--nastra-duration-slow) var(--nastra-ease-emphasized) backwards;
+  }
+
+  .nui-anim-panel {
+    animation: nui-panel-in var(--nastra-duration-base) var(--nastra-ease-standard) backwards;
+  }
+
+  .nui-anim-pop {
+    animation: nui-pop-in var(--nastra-duration-fast) var(--nastra-ease-standard) backwards;
+  }
+
+  .nui-anim-sheet {
+    animation: nui-sheet-in var(--nastra-duration-slow) var(--nastra-ease-emphasized) backwards;
+  }
+
+  .nui-anim-drawer {
+    animation: nui-drawer-in var(--nastra-duration-slow) var(--nastra-ease-emphasized) backwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --nastra-duration-instant: 0ms;
+    --nastra-duration-fast: 0ms;
+    --nastra-duration-base: 0ms;
+    --nastra-duration-slow: 0ms;
+    --nastra-duration-slower: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}

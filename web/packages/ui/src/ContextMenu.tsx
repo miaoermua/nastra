@@ -48,13 +48,12 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
       role="menu"
       style={{ left, top, width: MENU_WIDTH }}
       className={cn(
-        "fixed z-50 rounded-md border border-zinc-200 bg-white py-1 shadow-lg",
-        "dark:border-zinc-700 dark:bg-zinc-900",
+        "nui-anim-pop nui-glass-strong fixed z-50 origin-top-left rounded-nui-lg border border-nui-border py-1 shadow-nui-menu",
       )}
     >
       {items.map((item, index) =>
         item.type === "separator" ? (
-          <div key={`sep-${index}`} className="my-1 border-t border-zinc-200 dark:border-zinc-700" />
+          <div key={`sep-${index}`} className="my-1 border-t border-nui-border" />
         ) : (
           <button
             key={item.label}
@@ -66,8 +65,9 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
               onClose();
             }}
             className={cn(
-              "block w-full px-3 py-1.5 text-left text-xs",
-              "hover:bg-zinc-100 dark:hover:bg-zinc-800",
+              "nui-interactive block w-full px-3 py-1.5 text-left text-xs text-nui-text",
+              "hover:bg-[var(--nastra-color-surface-hover)]",
+              "focus-visible:outline-none focus-visible:bg-[var(--nastra-color-surface-hover)]",
               "disabled:pointer-events-none disabled:opacity-50",
             )}
           >
