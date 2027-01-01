@@ -1,5 +1,7 @@
 import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
+import { ApiError, useApiClient, type SystemInfo } from "@nastra/api";
 import { AppPropertiesDialog } from "./components/AppPropertiesDialog";
 import { DesktopCanvas } from "./components/DesktopCanvas";
 import { DesktopWallpaper } from "./components/DesktopWallpaper";
@@ -94,6 +96,29 @@ function ShellLayout() {
   );
 }
 
+/**
+ * Auth guard for every /app route: without a live session the shell must not
+ * render (it would show raw UNAUTHORIZED errors inside the desktop). A 401
+ * from the session check sends the browser back to /login instead.
+ */
+function RequireAuth() {
+  const api = useApiClient();
+  const systemQuery = useQuery({
+    queryKey: ["system"],
+    queryFn: ({ signal }) => api.get<SystemInfo>("/api/v1/system", undefined, signal),
+    retry: false,
+  });
+
+  if (systemQuery.isPending) {
+    return <div className="h-[100dvh]" aria-busy="true" />;
+  }
+  const error = systemQuery.error as ApiError | null;
+  if (error && error.code === "UNAUTHORIZED") {
+    return <Navigate to="/login" replace />;
+  }
+  return <Outlet />;
+}
+
 export default function App() {
   useApplyTheme();
 
@@ -101,10 +126,12 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route element={<ShellLayout />}>
-          <Route path="/" element={<Navigate to="/app/dashboard" replace />} />
-          <Route path="/app/:module/:section?" element={<RouteBridge />} />
-          <Route path="*" element={<Navigate to="/app/dashboard" replace />} />
+        <Route element={<RequireAuth />}>
+          <Route element={<ShellLayout />}>
+            <Route path="/" element={<Navigate to="/app/dashboard" replace />} />
+            <Route path="/app/:module/:section?" element={<RouteBridge />} />
+            <Route path="*" element={<Navigate to="/app/dashboard" replace />} />
+          </Route>
         </Route>
       </Routes>
     </BrowserRouter>
