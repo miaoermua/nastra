@@ -714,6 +714,627 @@ pub fn list_arrays(runner: &dyn CommandRunner) -> Vec<ArrayInfo> {
     arrays
 }
 
+// --- detailed SMART view ---------------------------------------------------
+
+/// One ATA SMART attribute row from `ata_smart_attributes.table`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartAttribute {
+    pub id: u64,
+    pub name: String,
+    pub value: i64,
+    pub worst: i64,
+    pub threshold: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when_failed: Option<String>,
+    pub raw_value: i64,
+    pub raw: String,
+    pub prefailure: bool,
+}
+
+/// One entry of the ATA self-test log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartSelfTest {
+    pub kind: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lifetime_hours: Option<u64>,
+}
+
+/// A problem derived from parsed SMART data. `severity` is `warning` or
+/// `error`; `code` is a stable identifier for dedupe and clients.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartIssue {
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+}
+
+/// Full parsed SMART report for one disk (`smartctl -j -n standby -a`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartDetail {
+    pub health: SmartHealth,
+    pub power_state: crate::power::DiskPowerState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serial_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub firmware_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity_bytes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation_rate_rpm: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form_factor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smart_available: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smart_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_c: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_on_hours: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_cycle_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub critical_warning: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percentage_used: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_spare: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_spare_threshold: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_errors: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsafe_shutdowns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_log_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub smartctl_exit_status: Option<i64>,
+    pub attributes: Vec<SmartAttribute>,
+    pub self_tests: Vec<SmartSelfTest>,
+    #[serde(default)]
+    pub messages: Vec<String>,
+    pub issues: Vec<SmartIssue>,
+}
+
+impl Default for SmartDetail {
+    fn default() -> Self {
+        Self {
+            health: SmartHealth::Unknown,
+            power_state: crate::power::DiskPowerState::Unknown,
+            model_name: None,
+            model_family: None,
+            serial_number: None,
+            firmware_version: None,
+            capacity_bytes: None,
+            rotation_rate_rpm: None,
+            form_factor: None,
+            protocol: None,
+            smart_available: None,
+            smart_enabled: None,
+            temperature_c: None,
+            power_on_hours: None,
+            power_cycle_count: None,
+            critical_warning: None,
+            percentage_used: None,
+            available_spare: None,
+            available_spare_threshold: None,
+            media_errors: None,
+            unsafe_shutdowns: None,
+            error_log_count: None,
+            smartctl_exit_status: None,
+            attributes: Vec::new(),
+            self_tests: Vec::new(),
+            messages: Vec::new(),
+            issues: Vec::new(),
+        }
+    }
+}
+
+impl SmartDetail {
+    /// Stable health signature used by the alert monitor: `None` while the
+    /// disk is in standby/sleep (nothing to report), `Some("ok")` when healthy,
+    /// otherwise a sorted list of issue codes/messages plus overall health.
+    pub fn alert_signature(&self) -> Option<String> {
+        use crate::power::DiskPowerState;
+        if matches!(
+            self.power_state,
+            DiskPowerState::Standby | DiskPowerState::Sleep
+        ) {
+            return None;
+        }
+        let mut parts: Vec<String> = self
+            .issues
+            .iter()
+            .map(|issue| format!("{}:{}:{}", issue.severity, issue.code, issue.message))
+            .collect();
+        if self.health == SmartHealth::Failed
+            && !self
+                .issues
+                .iter()
+                .any(|issue| issue.code == "health_failed")
+        {
+            parts.push("error:health_failed:SMART overall-health assessment failed".into());
+        }
+        parts.sort();
+        if parts.is_empty() {
+            Some("ok".into())
+        } else {
+            Some(parts.join(" | "))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawSmartMessage {
+    #[serde(default)]
+    string: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawSmartctlMeta {
+    #[serde(default)]
+    messages: Vec<RawSmartMessage>,
+    #[serde(default)]
+    exit_status: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawSmartDevice {
+    #[serde(default)]
+    protocol: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawUserCapacity {
+    #[serde(default)]
+    bytes: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawFormFactor {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawSmartSupport {
+    #[serde(default)]
+    available: Option<bool>,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawAtaFlags {
+    #[serde(default)]
+    prefailure: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawAtaRaw {
+    #[serde(default)]
+    value: Option<i64>,
+    #[serde(default)]
+    string: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawAtaAttribute {
+    #[serde(default)]
+    id: u64,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    value: i64,
+    #[serde(default)]
+    worst: i64,
+    #[serde(default)]
+    thresh: i64,
+    #[serde(default)]
+    when_failed: Option<String>,
+    #[serde(default)]
+    flags: Option<RawAtaFlags>,
+    #[serde(default)]
+    raw: Option<RawAtaRaw>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawAtaTable {
+    #[serde(default)]
+    table: Vec<RawAtaAttribute>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawNvmeLog {
+    #[serde(default)]
+    critical_warning: Option<u64>,
+    #[serde(default)]
+    temperature: Option<i64>,
+    #[serde(default)]
+    available_spare: Option<u64>,
+    #[serde(default)]
+    available_spare_threshold: Option<u64>,
+    #[serde(default)]
+    percentage_used: Option<u64>,
+    #[serde(default)]
+    power_cycles: Option<u64>,
+    #[serde(default)]
+    power_on_hours: Option<u64>,
+    #[serde(default)]
+    unsafe_shutdowns: Option<u64>,
+    #[serde(default)]
+    media_errors: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawErrorSummary {
+    #[serde(default)]
+    count: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawErrorLog {
+    #[serde(default)]
+    summary: Option<RawErrorSummary>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawNamed {
+    #[serde(default)]
+    string: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawSelfTestStatus {
+    #[serde(default)]
+    string: Option<String>,
+    #[serde(default)]
+    passed: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSelfTestEntry {
+    #[serde(rename = "type", default)]
+    kind: Option<RawNamed>,
+    #[serde(default)]
+    status: Option<RawSelfTestStatus>,
+    #[serde(default)]
+    lifetime_hours: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawSelfTestStandard {
+    #[serde(default)]
+    table: Vec<RawSelfTestEntry>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawSelfTestLog {
+    #[serde(default)]
+    standard: Option<RawSelfTestStandard>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct SmartctlDetailOutput {
+    #[serde(default)]
+    smartctl: Option<RawSmartctlMeta>,
+    #[serde(default)]
+    device: Option<RawSmartDevice>,
+    #[serde(default)]
+    model_name: Option<String>,
+    #[serde(default)]
+    model_family: Option<String>,
+    #[serde(default)]
+    serial_number: Option<String>,
+    #[serde(default)]
+    firmware_version: Option<String>,
+    #[serde(default)]
+    user_capacity: Option<RawUserCapacity>,
+    #[serde(default)]
+    rotation_rate: Option<u32>,
+    #[serde(default)]
+    form_factor: Option<RawFormFactor>,
+    #[serde(default)]
+    smart_support: Option<RawSmartSupport>,
+    #[serde(default)]
+    smart_status: Option<SmartStatus>,
+    #[serde(default)]
+    temperature: Option<SmartTemperature>,
+    #[serde(default)]
+    power_on_time: Option<SmartPowerOnTime>,
+    #[serde(default)]
+    power_cycle_count: Option<u64>,
+    #[serde(default)]
+    ata_smart_attributes: Option<RawAtaTable>,
+    #[serde(default)]
+    nvme_smart_health_information_log: Option<RawNvmeLog>,
+    #[serde(default)]
+    ata_smart_error_log: Option<RawErrorLog>,
+    #[serde(default)]
+    ata_smart_self_test_log: Option<RawSelfTestLog>,
+}
+
+fn smart_issue(code: &str, severity: &str, message: String) -> SmartIssue {
+    SmartIssue {
+        code: code.to_string(),
+        severity: severity.to_string(),
+        message,
+    }
+}
+
+/// Parse detailed `smartctl -j -n standby -a` JSON into [`SmartDetail`],
+/// deriving issues (health failure, attribute prefailure, NVMe warnings,
+/// failed self-tests, unavailable/failed SMART reads). Returns `None` only
+/// when the output is not valid JSON.
+pub fn parse_smartctl_detail_with_status(
+    text: &str,
+    exit_status: Option<i32>,
+) -> Option<SmartDetail> {
+    use crate::power::DiskPowerState;
+    let raw: SmartctlDetailOutput = serde_json::from_str(text).ok()?;
+    let messages: Vec<String> = raw
+        .smartctl
+        .as_ref()
+        .map(|meta| {
+            meta.messages
+                .iter()
+                .filter_map(|message| message.string.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let upper: Vec<String> = messages.iter().map(|m| m.to_ascii_uppercase()).collect();
+    let status = raw
+        .smartctl
+        .as_ref()
+        .and_then(|meta| meta.exit_status)
+        .or_else(|| exit_status.map(i64::from));
+    let standby = upper
+        .iter()
+        .any(|message| message.contains("STANDBY") || message.contains("SLEEP"));
+    if standby {
+        let power_state = if upper.iter().any(|message| message.contains("SLEEP")) {
+            DiskPowerState::Sleep
+        } else {
+            DiskPowerState::Standby
+        };
+        return Some(SmartDetail {
+            power_state,
+            messages,
+            smartctl_exit_status: status,
+            ..SmartDetail::default()
+        });
+    }
+    let read_failed = upper.iter().any(|message| {
+        message.contains("FAILED")
+            || message.contains("DENIED")
+            || message.contains("NO SUCH DEVICE")
+    });
+    let nvme = raw.nvme_smart_health_information_log.unwrap_or_default();
+    let health = match raw.smart_status.as_ref().and_then(|status| status.passed) {
+        Some(true) => SmartHealth::Passed,
+        Some(false) => SmartHealth::Failed,
+        None => SmartHealth::Unknown,
+    };
+    let mut detail = SmartDetail {
+        health,
+        power_state: if read_failed {
+            DiskPowerState::Unknown
+        } else {
+            DiskPowerState::Active
+        },
+        model_name: raw.model_name,
+        model_family: raw.model_family,
+        serial_number: raw.serial_number,
+        firmware_version: raw.firmware_version,
+        capacity_bytes: raw.user_capacity.and_then(|capacity| capacity.bytes),
+        rotation_rate_rpm: raw.rotation_rate,
+        form_factor: raw.form_factor.and_then(|factor| factor.name),
+        protocol: raw.device.and_then(|device| device.protocol),
+        smart_available: raw
+            .smart_support
+            .as_ref()
+            .and_then(|support| support.available),
+        smart_enabled: raw
+            .smart_support
+            .as_ref()
+            .and_then(|support| support.enabled),
+        temperature_c: raw
+            .temperature
+            .and_then(|temperature| temperature.current)
+            .or(nvme.temperature),
+        power_on_hours: raw
+            .power_on_time
+            .and_then(|time| time.hours)
+            .or(nvme.power_on_hours),
+        power_cycle_count: raw.power_cycle_count.or(nvme.power_cycles),
+        critical_warning: nvme.critical_warning,
+        percentage_used: nvme.percentage_used,
+        available_spare: nvme.available_spare,
+        available_spare_threshold: nvme.available_spare_threshold,
+        media_errors: nvme.media_errors,
+        unsafe_shutdowns: nvme.unsafe_shutdowns,
+        error_log_count: raw
+            .ata_smart_error_log
+            .and_then(|log| log.summary)
+            .and_then(|summary| summary.count),
+        smartctl_exit_status: status,
+        messages,
+        ..SmartDetail::default()
+    };
+    if read_failed {
+        detail.issues.push(smart_issue(
+            "smart_read_failed",
+            "warning",
+            detail.messages.join("; "),
+        ));
+        return Some(detail);
+    }
+    if health == SmartHealth::Failed {
+        detail.issues.push(smart_issue(
+            "health_failed",
+            "error",
+            "SMART overall-health self-assessment failed".into(),
+        ));
+    }
+    if detail.smart_available == Some(false) {
+        detail.issues.push(smart_issue(
+            "smart_unavailable",
+            "warning",
+            "SMART support is not available for this device".into(),
+        ));
+    }
+    if let Some(warning) = nvme.critical_warning
+        && warning != 0
+    {
+        detail.issues.push(smart_issue(
+            "critical_warning",
+            "error",
+            format!("NVMe critical warning 0x{warning:x}"),
+        ));
+    }
+    if let Some(errors) = nvme.media_errors
+        && errors > 0
+    {
+        detail.issues.push(smart_issue(
+            "nvme_media_errors",
+            "warning",
+            format!("{errors} NVMe media error(s)"),
+        ));
+    }
+    if let (Some(spare), Some(threshold)) = (nvme.available_spare, nvme.available_spare_threshold)
+        && spare < threshold
+    {
+        detail.issues.push(smart_issue(
+            "nvme_spare_low",
+            "error",
+            format!("NVMe available spare {spare}% below threshold {threshold}%"),
+        ));
+    }
+    if let Some(used) = nvme.percentage_used
+        && used >= 90
+    {
+        detail.issues.push(smart_issue(
+            "nvme_endurance",
+            "warning",
+            format!("NVMe endurance used {used}%"),
+        ));
+    }
+    if let Some(table) = raw.ata_smart_attributes.map(|attributes| attributes.table) {
+        for attribute in table {
+            let name = attribute
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("attribute_{}", attribute.id));
+            let when_failed = attribute
+                .when_failed
+                .clone()
+                .filter(|value| !value.trim().is_empty());
+            let raw_value = attribute
+                .raw
+                .as_ref()
+                .and_then(|raw| raw.value)
+                .unwrap_or(0);
+            let raw_string = attribute
+                .raw
+                .as_ref()
+                .and_then(|raw| raw.string.clone())
+                .unwrap_or_default();
+            let prefailure = attribute
+                .flags
+                .as_ref()
+                .and_then(|flags| flags.prefailure)
+                .unwrap_or(false);
+            if let Some(when) = &when_failed {
+                let failing_now = when.to_ascii_uppercase().contains("FAILING_NOW");
+                detail.issues.push(smart_issue(
+                    if failing_now {
+                        "attribute_failing"
+                    } else {
+                        "attribute_failed"
+                    },
+                    if failing_now { "error" } else { "warning" },
+                    format!(
+                        "{name}: {when} (value {}, worst {}, threshold {})",
+                        attribute.value, attribute.worst, attribute.thresh
+                    ),
+                ));
+            } else if prefailure && attribute.thresh > 0 && attribute.value <= attribute.thresh {
+                detail.issues.push(smart_issue(
+                    "attribute_prefailure",
+                    "warning",
+                    format!(
+                        "{name}: value {} at or below threshold {}",
+                        attribute.value, attribute.thresh
+                    ),
+                ));
+            }
+            detail.attributes.push(SmartAttribute {
+                id: attribute.id,
+                name,
+                value: attribute.value,
+                worst: attribute.worst,
+                threshold: attribute.thresh,
+                when_failed,
+                raw_value,
+                raw: raw_string,
+                prefailure,
+            });
+        }
+    }
+    if let Some(table) = raw
+        .ata_smart_self_test_log
+        .and_then(|log| log.standard)
+        .map(|standard| standard.table)
+    {
+        for entry in table {
+            let kind = entry.kind.and_then(|kind| kind.string).unwrap_or_default();
+            let status = entry.status.unwrap_or_default();
+            let status_text = status.string.unwrap_or_default();
+            if status.passed == Some(false) {
+                detail.issues.push(smart_issue(
+                    "self_test_failed",
+                    "warning",
+                    format!("{kind}: {status_text}"),
+                ));
+            }
+            detail.self_tests.push(SmartSelfTest {
+                kind,
+                status: status_text,
+                passed: status.passed,
+                lifetime_hours: entry.lifetime_hours,
+            });
+        }
+    }
+    Some(detail)
+}
+
+/// Probe detailed SMART data without waking a standby disk
+/// (`smartctl -j -n standby -a`). `None` when smartctl is missing or its
+/// output is not JSON.
+pub fn smart_detail_for(runner: &dyn CommandRunner, device: &str) -> Option<SmartDetail> {
+    let args: Vec<String> = vec![
+        "-j".into(),
+        "-n".into(),
+        "standby".into(),
+        "-a".into(),
+        device.into(),
+    ];
+    let out = runner.run_output("smartctl", &args, STORAGE_COMMAND_TIMEOUT);
+    if out.timed_out || out.stdout.is_empty() {
+        return None;
+    }
+    parse_smartctl_detail_with_status(&String::from_utf8_lossy(&out.stdout), out.code)
+}
+
 /// Device paths smartctl knows about (`smartctl --scan`).
 pub fn smart_devices(runner: &dyn CommandRunner) -> Vec<String> {
     run(runner, &["smartctl", "--scan"])
@@ -721,11 +1342,22 @@ pub fn smart_devices(runner: &dyn CommandRunner) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Read the SMART summary for one device; unknown on any failure.
+/// Read the SMART summary for one device; unknown on any failure. Uses
+/// `-n standby` so a sleeping disk is not spun up just to read its SMART data
+/// (smartctl then exits with a status-only JSON body and no attributes).
 pub fn smart_for(runner: &dyn CommandRunner, device: &str) -> SmartInfo {
-    run(runner, &["smartctl", "-j", "-a", device])
-        .map(|text| parse_smartctl(&text))
-        .unwrap_or_default()
+    let args: Vec<String> = vec![
+        "-j".into(),
+        "-n".into(),
+        "standby".into(),
+        "-a".into(),
+        device.into(),
+    ];
+    let out = runner.run_output("smartctl", &args, STORAGE_COMMAND_TIMEOUT);
+    if out.timed_out || out.stdout.is_empty() {
+        return SmartInfo::default();
+    }
+    parse_smartctl(&String::from_utf8_lossy(&out.stdout))
 }
 
 #[cfg(test)]
@@ -1108,7 +1740,7 @@ mod tests {
                 ),
                 ("smartctl --scan", "/dev/sda -d sat\n"),
                 (
-                    "smartctl -j -a /dev/sda",
+                    "smartctl -j -n standby -a /dev/sda",
                     r#"{"smart_status":{"passed":true}}"#,
                 ),
                 ("mdadm --detail --scan", "ARRAY /dev/md0 metadata=1.2\n"),
@@ -1162,5 +1794,138 @@ cd+++++++++ newdir/";
         assert!(list_arrays(&runner).is_empty());
         assert!(smart_devices(&runner).is_empty());
         assert_eq!(smart_for(&runner, "/dev/sda"), SmartInfo::default());
+    }
+
+    #[test]
+    fn parses_detailed_ata_smart_and_derives_issues() {
+        let json = r#"{
+            "smartctl": {"exit_status": 0},
+            "model_name": "ST4000VX015",
+            "serial_number": "ZL1ABC",
+            "firmware_version": "CV01",
+            "user_capacity": {"bytes": 4000787030016},
+            "rotation_rate": 5980,
+            "form_factor": {"name": "3.5 inches"},
+            "device": {"protocol": "ATA"},
+            "smart_support": {"available": true, "enabled": true},
+            "smart_status": {"passed": true},
+            "temperature": {"current": 36},
+            "power_on_time": {"hours": 1000},
+            "power_cycle_count": 42,
+            "ata_smart_attributes": {"table": [
+                {"id": 5, "name": "Reallocated_Sector_Ct", "value": 100, "worst": 100, "thresh": 10, "when_failed": "", "flags": {"prefailure": true}, "raw": {"value": 0, "string": "0"}},
+                {"id": 197, "name": "Current_Pending_Sector", "value": 99, "worst": 99, "thresh": 100, "when_failed": "FAILING_NOW", "flags": {"prefailure": true}, "raw": {"value": 3, "string": "3"}},
+                {"id": 198, "name": "Offline_Uncorrectable", "value": 50, "worst": 50, "thresh": 50, "when_failed": "", "flags": {"prefailure": true}, "raw": {"value": 1, "string": "1"}}
+            ]},
+            "ata_smart_error_log": {"summary": {"count": 2}},
+            "ata_smart_self_test_log": {"standard": {"table": [
+                {"type": {"string": "Short offline"}, "status": {"string": "Completed without error", "passed": true}, "lifetime_hours": 900},
+                {"type": {"string": "Extended offline"}, "status": {"string": "Completed: read failure", "passed": false}, "lifetime_hours": 950}
+            ]}}
+        }"#;
+        let detail = parse_smartctl_detail_with_status(json, Some(0)).unwrap();
+        assert_eq!(detail.health, SmartHealth::Passed);
+        assert_eq!(detail.power_state, crate::power::DiskPowerState::Active);
+        assert_eq!(detail.model_name.as_deref(), Some("ST4000VX015"));
+        assert_eq!(detail.serial_number.as_deref(), Some("ZL1ABC"));
+        assert_eq!(detail.capacity_bytes, Some(4_000_787_030_016));
+        assert_eq!(detail.rotation_rate_rpm, Some(5980));
+        assert_eq!(detail.form_factor.as_deref(), Some("3.5 inches"));
+        assert_eq!(detail.protocol.as_deref(), Some("ATA"));
+        assert_eq!(detail.temperature_c, Some(36));
+        assert_eq!(detail.power_on_hours, Some(1000));
+        assert_eq!(detail.power_cycle_count, Some(42));
+        assert_eq!(detail.error_log_count, Some(2));
+        assert_eq!(detail.attributes.len(), 3);
+        assert_eq!(detail.attributes[0].name, "Reallocated_Sector_Ct");
+        assert!(detail.attributes[0].prefailure);
+        assert_eq!(
+            detail.attributes[1].when_failed.as_deref(),
+            Some("FAILING_NOW")
+        );
+        assert_eq!(detail.attributes[1].raw, "3");
+        assert_eq!(detail.self_tests.len(), 2);
+        assert_eq!(detail.self_tests[1].passed, Some(false));
+        let codes: Vec<&str> = detail.issues.iter().map(|i| i.code.as_str()).collect();
+        assert!(codes.contains(&"attribute_failing"), "{codes:?}");
+        assert!(codes.contains(&"attribute_prefailure"), "{codes:?}");
+        assert!(codes.contains(&"self_test_failed"), "{codes:?}");
+        let signature = detail.alert_signature().unwrap();
+        assert_ne!(signature, "ok");
+        assert!(signature.contains("attribute_failing"));
+        assert!(signature.contains("self_test_failed"));
+    }
+
+    #[test]
+    fn parses_failed_health_and_nvme_summary() {
+        let failed = r#"{"smart_status":{"passed":false}}"#;
+        let detail = parse_smartctl_detail_with_status(failed, Some(8)).unwrap();
+        assert_eq!(detail.health, SmartHealth::Failed);
+        assert!(
+            detail
+                .issues
+                .iter()
+                .any(|i| i.code == "health_failed" && i.severity == "error")
+        );
+        assert_eq!(detail.power_state, crate::power::DiskPowerState::Active);
+
+        let nvme = r#"{
+            "smart_status": {"passed": true},
+            "device": {"protocol": "NVMe"},
+            "nvme_smart_health_information_log": {
+                "critical_warning": 0, "temperature": 40, "percentage_used": 12,
+                "media_errors": 2, "available_spare": 100, "available_spare_threshold": 10,
+                "power_cycles": 5, "power_on_hours": 120
+            }
+        }"#;
+        let detail = parse_smartctl_detail_with_status(nvme, Some(0)).unwrap();
+        assert_eq!(detail.health, SmartHealth::Passed);
+        assert_eq!(detail.protocol.as_deref(), Some("NVMe"));
+        assert_eq!(detail.temperature_c, Some(40));
+        assert_eq!(detail.power_on_hours, Some(120));
+        assert_eq!(detail.power_cycle_count, Some(5));
+        assert_eq!(detail.media_errors, Some(2));
+        assert!(detail.issues.iter().any(|i| i.code == "nvme_media_errors"));
+        assert!(
+            detail
+                .alert_signature()
+                .unwrap()
+                .contains("nvme_media_errors")
+        );
+    }
+
+    #[test]
+    fn standby_and_read_failures_are_classified() {
+        let standby = r#"{"smartctl":{"messages":[{"string":"Device is in STANDBY mode, exit(2)"}],"exit_status":2},"device":{"name":"/dev/sdb"}}"#;
+        let detail = parse_smartctl_detail_with_status(standby, Some(2)).unwrap();
+        assert_eq!(detail.power_state, crate::power::DiskPowerState::Standby);
+        assert!(detail.issues.is_empty());
+        assert_eq!(detail.alert_signature(), None);
+
+        let missing = r#"{"smartctl":{"messages":[{"string":"Smartctl open device: /dev/sda failed: No such device"}],"exit_status":2}}"#;
+        let detail = parse_smartctl_detail_with_status(missing, Some(2)).unwrap();
+        assert_eq!(detail.power_state, crate::power::DiskPowerState::Unknown);
+        assert!(detail.issues.iter().any(|i| i.code == "smart_read_failed"));
+        assert!(detail.alert_signature().is_some_and(|sig| sig != "ok"));
+    }
+
+    #[test]
+    fn smart_detail_for_uses_no_spin_probe() {
+        let runner = MockRunner {
+            answers: vec![(
+                "smartctl -j -n standby -a /dev/sda",
+                r#"{"smart_status":{"passed":true},"model_name":"Test Drive","temperature":{"current":31}}"#,
+            )],
+            calls: RefCell::new(Vec::new()),
+        };
+        let detail = smart_detail_for(&runner, "/dev/sda").unwrap();
+        assert_eq!(detail.health, SmartHealth::Passed);
+        assert_eq!(detail.model_name.as_deref(), Some("Test Drive"));
+        assert_eq!(detail.alert_signature().as_deref(), Some("ok"));
+        let missing = MockRunner {
+            answers: Vec::new(),
+            calls: RefCell::new(Vec::new()),
+        };
+        assert!(smart_detail_for(&missing, "/dev/sda").is_none());
     }
 }

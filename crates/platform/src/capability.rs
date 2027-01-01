@@ -101,9 +101,46 @@ pub enum CommandResult {
     TimedOut,
 }
 
+/// Full outcome of one command run. Unlike [`CommandResult`] this keeps the
+/// stdout and exit code even when the command exits non-zero, which tools like
+/// `smartctl` rely on to report conditions (a standby disk exits 2 while still
+/// printing a JSON body).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CommandOutput {
+    pub stdout: Vec<u8>,
+    /// Process exit code, or `None` when the command could not be spawned or
+    /// was killed after timing out.
+    pub code: Option<i32>,
+    pub timed_out: bool,
+}
+
 /// Runs probe commands. Injected in tests to mock command output.
 pub trait CommandRunner {
     fn run(&self, command: &str, args: &[String], timeout: std::time::Duration) -> CommandResult;
+
+    /// Run a command and keep stdout plus the exit code regardless of success.
+    /// The default derives from [`CommandRunner::run`], so simple test mocks
+    /// only need to implement `run`.
+    fn run_output(
+        &self,
+        command: &str,
+        args: &[String],
+        timeout: std::time::Duration,
+    ) -> CommandOutput {
+        match self.run(command, args, timeout) {
+            CommandResult::Succeeded(stdout) => CommandOutput {
+                stdout,
+                code: Some(0),
+                timed_out: false,
+            },
+            CommandResult::Failed => CommandOutput::default(),
+            CommandResult::TimedOut => CommandOutput {
+                stdout: Vec::new(),
+                code: None,
+                timed_out: true,
+            },
+        }
+    }
 }
 
 /// Real runner: spawns the command, captures stdout, enforces the timeout.
@@ -112,6 +149,22 @@ pub struct SystemRunner;
 
 impl CommandRunner for SystemRunner {
     fn run(&self, command: &str, args: &[String], timeout: std::time::Duration) -> CommandResult {
+        let out = self.run_output(command, args, timeout);
+        if out.timed_out {
+            CommandResult::TimedOut
+        } else if out.code == Some(0) {
+            CommandResult::Succeeded(out.stdout)
+        } else {
+            CommandResult::Failed
+        }
+    }
+
+    fn run_output(
+        &self,
+        command: &str,
+        args: &[String],
+        timeout: std::time::Duration,
+    ) -> CommandOutput {
         let spawned = std::process::Command::new(command)
             .args(args)
             .stdout(std::process::Stdio::piped())
@@ -119,7 +172,7 @@ impl CommandRunner for SystemRunner {
             .spawn();
         let child = match spawned {
             Ok(child) => child,
-            Err(_) => return CommandResult::Failed,
+            Err(_) => return CommandOutput::default(),
         };
         let pid = child.id();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -127,12 +180,19 @@ impl CommandRunner for SystemRunner {
             let _ = tx.send(child.wait_with_output());
         });
         match rx.recv_timeout(timeout) {
-            Ok(Ok(out)) if out.status.success() => CommandResult::Succeeded(out.stdout),
-            Ok(Ok(_)) => CommandResult::Failed,
-            Ok(Err(_)) => CommandResult::Failed,
+            Ok(Ok(out)) => CommandOutput {
+                stdout: out.stdout,
+                code: out.status.code(),
+                timed_out: false,
+            },
+            Ok(Err(_)) => CommandOutput::default(),
             Err(_) => {
                 kill_pid(pid);
-                CommandResult::TimedOut
+                CommandOutput {
+                    stdout: Vec::new(),
+                    code: None,
+                    timed_out: true,
+                }
             }
         }
     }

@@ -9,10 +9,12 @@
 
 pub mod capability;
 pub mod mounts;
+pub mod power;
 pub mod shares;
 pub mod storage;
 
 pub use capability::*;
 pub use mounts::*;
+pub use power::*;
 pub use shares::*;
 pub use storage::*;
