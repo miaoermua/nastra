@@ -1,6 +1,6 @@
 # 设计规范
 
-> 当前版本：v0.6（最终极简 UI 定稿：只有三大核心组件——左侧 Win11 风格垂直任务栏、桌面画布、macOS Launchpad 风格启动台；移除顶栏）。
+> 当前版本：v0.7（`@nastra/ui` 设计系统 + 窗口模式经典/现代双标题栏；三大核心组件不变：固定宽度垂直任务栏、桌面画布、启动台）。
 
 外壳与模块页面的交互规则。实现约束见 [Web 桌面](web.md)，模块前端形态见[模块与 Provider](modules.md)，本篇只定决策。
 
@@ -9,7 +9,7 @@
 - 全局地址只有一种：`/app/<module>`，URL 是唯一事实来源，指向**当前聚焦窗口**。
 - 设置是唯一带路径分段的模块：`/app/settings/<section>`，`section` 取 `overview`／`storage`／`network`／`users`／`apps`／`desktop`，顺序固定（见「设置」）。
 - 登录页独立于桌面：`/login`。
-- 模块内部状态放**查询参数**，不做路径分段：日志筛选 `/app/logs?unit=ssh&severity=4`，文件路径 `/app/files?path=/photos`。参数微调用 `replace`，不撑爆历史。
+- 模块内部状态放**查询参数**，不做路径分段：日志筛选 `/app/logs?unit=ssh&severity=4`，文件路径 `/app/files?path=/photos`。参数微调用 `replace`，不撑爆历史。日志的视图预设（全部日志 / 内核 / 警告及以上 / 错误及以上 / 严重及以上）放在窗口侧栏的 `LogsNav`，由模块内 `viewState` 在导航与页面间共享；主面板头部只保留「单元过滤」输入框与连接状态。
 - **刷新**：`nastra.windows` 里保存的窗口几何与开关全部恢复；URL 里的模块窗口获得焦点（不存在则按默认级联位置打开），最小化的窗口恢复显示，设置窗口回到 URL 里的那一节。
 - **分享**：URL 自包含，发出去就是那个视图。
 - **后退**：聚焦窗口切换进历史；参数微调不进。
@@ -41,23 +41,68 @@
 
 | 组件 | 位置 | 关键特性 |
 |------|------|----------|
-| **任务栏** | 左侧垂直、288px、全高 | Win11 风格单图标、横线指示器、悬停 Tooltip、固定+运行中混排、底部通知+用户 |
+| **任务栏** | 左侧垂直、固定 72px、全高 | 图标轨单图标、横线指示器、悬停 Tooltip、固定+运行中混排、底部通知+用户；任何屏幕宽度都不变宽 |
 | **桌面画布** | 右侧剩余空间 | 100dvh、壁纸 fixed、图标网格（随机色块）、窗口管理 |
 | **启动台** | 居中浮层 | 点击任务栏顶部 🚀 或 ⌘K 唤起，macOS Launchpad 风格 |
 
 - 壁纸是最底层（`position: fixed; inset: 0`），上面依次是任务栏、桌面画布（图标网格 + 浮动窗口）、抽屉与浮层。
 - 任务栏 `fixed left-0 top-0 bottom-0` 占满左侧全高；工作区从任务栏右侧开始（`padding-left` 与任务栏等宽），窗口坐标系以工作区为原点，所以最大化窗口天然只占「任务栏右侧」。
-- 浮层层级：任务栏 `z-20`，工作区 `z-10`（窗口叠放序在工作区内部），通知抽屉 / 资源监视器 / 启动台 / 属性对话框 `z-40`–`z-50`。
+- 浮层层级：任务栏 `z-20`，工作区 `z-10`（窗口叠放序在工作区内部），通知抽屉 / 启动台 / 属性对话框 `z-40`–`z-50`；资源监视器是普通应用窗口，不再占浮层。
+
+## 设计系统（@nastra/ui）
+
+所有颜色、圆角、阴影、布局常量和动效都来自 `web/packages/ui/src/tokens.css`，动效类在 `motion.css`，组件样式与 Tailwind 映射在 `styles.css`；外壳在 `index.css` 里一次引入，模块只消费 token 与组件，不散落写死数值。后续整套 UI 可把 `@nastra/ui` 单独抽出。
+
+### Token 与圆角
+
+- 圆角用**同心圆角**：内圆角 = 外圆角 − 间距。窗口外圆角 18px，窗框内缩 6px，主面板圆角因此是 12px；导航项 10px、卡片 10px、控件 8px、小标签 6px，胶囊/圆点走全圆。
+- 颜色用语义 token：`--nastra-color-chrome`（窗框/标题栏/侧栏底）、`--nastra-color-surface`（主面板/卡片）、`--nastra-color-border`、`--nastra-color-text` / `-muted` / `-subtle`、`--nastra-color-accent`（主色 `#2563eb`，深色 `#3b82f6`）、`--nastra-color-action`（主按钮）。`.dark` 上整体换一套深色值，组件不用写两套类。
+- 布局常量：`--nastra-taskbar-width: 72px`、`--nastra-titlebar-height: 40px`、`--nastra-window-inset: 6px`、`--nastra-window-nav-width: 168px`、`--nastra-panel-padding: 14px`。任务栏宽度是固定值，**不随视口宽度缩放**，宽屏不出现超大任务栏；工作区让出的 `padding-left` 也读同一个值。
+- Tailwind v4 通过 `@theme inline` 暴露同名 token 工具类：`bg-nui-surface`、`text-nui-text-muted`、`border-nui-border`、`rounded-nui-lg`、`shadow-nui-window`、`ease-nui-standard` 等。
+
+### 窗口结构
+
+- 窗口是一个圆角 chrome 容器（`AppWindow`，`nui-window`）：外圆角 18px、chrome 底、聚焦/失焦两档阴影；内部左右两列（`nui-window-layout`，左右下各内缩 6px）。
+- **左列是 sidebar（可选，`nui-window-sidebar`）**：通高 chrome 列，宽 168px；顶部 40px 是窗口控制区（现代模式的红黄绿控制点放在这里），下面才是导航列表（`nui-window-nav`，现用于设置，`SettingsNav`），当前项是白色圆角片。
+- **右列是 main 列（`nui-window-main`）**：顶部 40px 是应用头部（`nui-window-header`）——应用图标 + 应用名放在这里，**在 sidebar 安全区之外、主面板安全区上方**；头部右侧放操作按钮（折叠 sidebar 的按钮 `nui-headerbtn`，经典模式还放窗口按钮组）。**头部与 chrome 同底色，没有下边框线**。
+- 应用头部下方留 6px，再放主面板（`nui-window-panel`）：圆角 12px、表面色底、无描边无投影，内缩 6px（左、右、下）；从头部到主面板没有任何分隔线。
+- 没有 sidebar 的窗口（服务、文件）：窗口控制点/按钮直接进应用头部（现代模式在左、经典模式在右），应用图标 + 应用名同样在头部，头部下方直接是主面板；没有从标题栏/头部到主面板的线缝。
+- **折叠 sidebar**：头部按钮（`aria-expanded` / `aria-label`「折叠导航栏 / 展开导航栏」）切换 sidebar 收起（宽度 0、淡出，180ms；折叠后窗口控制点自动回到应用头部左侧），按钮本身始终留在应用头部，不在 sidebar 里；每个窗口的折叠状态相互独立。
+- **哪些窗口有 sidebar**：设置（7 节导航，`SettingsNav`）、日志（`LogsNav`：全部日志 / 内核 / 警告及以上 / 错误及以上 / 严重及以上）、资源监视器（`MonitorNav`：资源 / 任务与窗口）。侧栏导航组件由模块以独立子路径导出（`@nastra/settings/nav`、`@nastra/logs/nav`），外壳在 `AppWindow` 的 `nav` 槽位渲染；视图状态由模块内部 store 在导航与页面间共享，主面板只渲染当前视图。
+- 最大化/移动端全屏时去掉外圆角和阴影（`nui-window--flush`），主面板的圆角与内缩保留。
+
+### 窗口模式（习惯模式）
+
+- `settings.desktop.windowMode` 取 `classic` 或 `modern`，默认 `modern`；设置 → 桌面 → 窗口模式与用户菜单都能即时切换，保存在 `nastra.settings`。
+- 两种模式是并列的「习惯布局」，**主题类型完全一样**（颜色、圆角、面板、动效共用同一套 token），只有窗口控制的位置/样式不同：
+  - **经典**（`classic`）：窗口按钮（最小化 / 最大化 / 关闭）图标按钮组放在应用头部右侧。
+  - **现代**（`modern`）：红黄绿三颗控制点（关闭 / 最小化 / 最大化，悬停时显出符号）放在左列：有 sidebar 时在 sidebar 顶部，没有 sidebar（或 sidebar 已折叠）时在应用头部最左侧。
+- 命名不用任何操作系统品牌：产品文案只写「经典 / 现代」，说明用位置描述（「窗口按钮在右」「左侧红黄绿控制点」）。Linux 主题生态里常见直接叫 Windows / macOS 风格或「按钮在左/右」，这里取中性说法避免品牌混淆。
+- 实现上两者共用 `AppWindow` 与 `WindowControls`，只是 `mode` 决定控制点的顺序与位置（`data-mode` 落在窗口根上）。
+
+### 全局动效
+
+- 时长一档到底：`instant 80ms`（按压）、`fast 120ms`（悬停/颜色）、`base 180ms`（状态变化、面板切换）、`slow 240ms`（窗口、启动台、抽屉）、`slower 320ms`（大块面）。缓动：`standard`（大多数状态）、`emphasized`（进入/回弹）、`decelerate`（进入）、`accelerate/exit`（离开）。
+- 统一入口 `.nui-interactive`（按钮、导航项、菜单项、可点卡片共享同一组过渡属性）和 `.nui-pressable:active`（按压缩放 0.97）。
+- 场景动画：窗口打开 `nui-window-in`（0.97 → 1 + 上移 6px + 淡入，240ms emphasized，`backwards` 填充不压住最小化过渡）；面板/设置切节 `nui-panel-in`（上移 4px + 淡入 180ms）；菜单/右键 `nui-anim-pop`（0.96 → 1，120ms）；启动台/对话框 `nui-anim-sheet`（上移 10px + 0.98 → 1，240ms）；通知/资源抽屉 `nui-anim-drawer`（右移 16px 进入，240ms）；遮罩 `nui-anim-fade`。
+- 窗口最小化/还原走 `transform` + `opacity` 过渡（0.92 ↔ 1、0.3 ↔ 1，180ms standard）。
+- `prefers-reduced-motion: reduce` 时把所有时长 token 归零，并统一禁用动画/过渡。
+
+### 组件清单
+
+- 基础：`Button`、`Card`（`CardHeader`/`CardBody`）、`Badge`、`Switch`、`ContextMenu`。
+- 桌面外壳：`AppWindow`（chrome + 标题栏 + 可选导航槽 + 内嵌圆角主面板）、`WindowControls`（经典/现代）、`SidebarNav` / `navItemClass`。
+- 样式常量与动效类：`nui-window*`、`nui-taskbar`、`nui-glass`、`nui-glass-strong`、`nui-nav*`、`nui-interactive`、`nui-anim-*`。
 
 ## 任务栏
 
-左侧垂直任务栏，Windows 11 风格（docs/design.md v0.6「任务栏」）。从上到下：
+左侧垂直固定宽度任务栏（docs/design.md v0.7「任务栏」）。从上到下：
 
 ```text
 ┌──────────────────┐
 │  🚀 启动台按钮    │  ← 点击/⌘K 唤起启动台
 ├──────────────────┤
-│  固定应用（5个）  │  文件、概览、服务、日志、设置
+│  固定应用（5个）  │  文件、资源监视器、服务、日志、设置
 ├──────────────────┤
 │ ┊ 细竖线分隔符    │
 ├──────────────────┤
@@ -71,14 +116,14 @@
 
 ### 容器规格
 
-- `w-72`（288px）、`h-full`、`fixed left-0 top-0 bottom-0`。
-- 毛玻璃底：`bg-white/[0.72]` + `backdrop-blur-[12px]`，暗色 `dark:bg-zinc-900/[0.72]`；右边 `border-r` 1px `rgba(0,0,0,0.06)`（暗色 `rgba(255,255,255,0.10)`）。
-- 内边距 `p-4`，项间距 4px（`gap-1`）。
-- 768–1023px 收缩为 64px 图标轨（`w-16 p-2`），文字省略、只有图标；<768px 隐藏（见「响应式降级」）。
+- 固定宽 72px（`--nastra-taskbar-width` / `nui-taskbar`）、`h-full`、`fixed left-0 top-0 bottom-0`。**任何桌面视口宽度都是这一档**：不再有 288px 与 64px 两档，宽屏不会把任务栏拉大。
+- 毛玻璃底读 token：`--nastra-glass-bg` + `--nastra-glass-blur`，右侧 1px `--nastra-glass-border`；浅/深色由 token 自动切换。
+- 内边距 `p-2`，项间距 4px（`gap-1`），整列居中；启动台按钮是 44px 圆角方块。
+- <768px 隐藏（见「响应式降级」）；768px 以上始终是图标轨（只有图标、无文字、带 Tooltip）。
 
 ### 图标规格（Win11 风格）
 
-- **单列单图标**，**不显示应用名称**；48px 圆角方块（`rounded-xl`）内放 36px 图标，整列居中对齐。
+- **单列单图标**，**不显示应用名称**；48px 圆角方块（`rounded-nui-lg`）内放 36px 图标，整列居中对齐。
 - 有图标应用：lucide 字形（见「图标策略」）；无图标应用：16 色调色板按 id 哈希稳定取色的色块 + 首字母。
 - **运行态指示器**：图标下方一条细横线（`h-0.5 rounded-full bg-primary`，primary = `#2563eb`）：
   - 运行中：短横线 `w-2`；
@@ -89,7 +134,7 @@
 ### 结构与交互
 
 1. **启动台按钮**（顶部）：Rocket 图标 + 「启动台」+ `⌘K` 提示（紧凑模式只有图标），点击或 `⌘K` 唤起启动台。
-2. **固定应用**：默认 5 个——文件、概览、服务、日志、设置（`taskbar.pinned` / `taskbar.order`），只显示图标。
+2. **固定应用**：默认 5 个——文件、资源监视器、服务、日志、设置（`taskbar.pinned` / `taskbar.order`），只显示图标。旧的内置「概览」入口已取消（设置里仍有自己的「概览」节）。
 3. **细竖线分隔符**：`w-px h-6 mx-auto` 竖线，只在固定应用与运行中未固定之间（以及最小化组之前）出现。
 4. **运行中未固定**：有窗口但没固定的模块，动态列出，同款单图标 + 横线指示器；与固定应用混排在同一列图标里。
 5. **最小化窗口（可选）**：分隔线之后的一组单图标（`opacity-60`，短横线淡化），Tooltip 带「已最小化」，点击恢复。
@@ -108,7 +153,7 @@ macOS Launchpad 风格的应用启动台。
 - **面板**：`fixed inset-0 z-50 flex items-start justify-center pt-20`，遮罩 `bg-black/40 backdrop-blur-sm`，面板 `w-[720px] max-w-full max-h-[80vh] rounded-2xl bg-white/90 dark:bg-zinc-900/90 shadow-2xl backdrop-blur-xl`。四周至少留 60px，不是全屏遮罩。
 - **结构**：
   - 顶部搜索框（自动聚焦，实时过滤应用名与 id，命中片段用 `<mark>` 高亮）；
-  - 分类 Tab：`全部` / `系统` / `存储与网络` / `工具`；映射固定：概览、服务、日志 → 系统，文件 → 存储与网络，设置 → 工具；
+  - 分类 Tab：`全部` / `系统` / `存储与网络` / `工具`；映射固定：资源监视器、服务、日志 → 系统，文件 → 存储与网络，设置 → 工具；
   - 大图标网格：5 列（移动端 4 列），gap 20px，56px 色块 + 名称；悬停/选中放大到 1.05x 并加阴影。
 - **键盘**：`↑↓←→` 网格移动（循环），`Enter` 打开选中项，`Esc` 关闭，`Tab` / `Shift+Tab` 在面板内循环焦点（搜索框、关闭按钮、分类 Tab），应用格子不单独进 Tab 序；底部提示行显示键位。
 - **点击**：点遮罩或应用即关闭并可打开窗口。
@@ -123,7 +168,7 @@ macOS Launchpad 风格的应用启动台。
   `#e57373` `#f06292` `#ba68c8` `#9575cd` `#7986cb` `#64b5f6` `#4fc3f7` `#4dd0e1` `#4db6ac` `#81c784` `#aed581` `#dce775` `#fff176` `#ffd54f` `#ffb74d` `#ff8a65`
 
 - **自定义图标 URL**（`settings.desktop.customIcons[appId]`）仍最优先：设置且能加载时直接渲染图片，代替色块底板；加载失败回落色块。
-- 尺寸：任务栏 36px（紧凑 32px）、桌面 44px、Launcher 56px、属性对话框 36px、Tooltip 预览 20px、窗口标题栏只画字形不画底板（18px）。
+- 尺寸：任务栏 36px、桌面 44px、Launcher 56px、属性对话框 36px、Tooltip 预览 20px、窗口标题栏只画字形不画底板（16px）。
 - 图标跟随模块开关：被用户禁用（`disabled`）的模块不显示；主机条件不满足（`unavailable`）的模块仍显示图标，让页面自己解释缺什么；拿不到模块列表时全部回退显示。
 
 ## 桌面画布
@@ -135,15 +180,15 @@ macOS Launchpad 风格的应用启动台。
 - `100dvh`；宽度 = `100vw` 减去任务栏宽度（任务栏 `fixed`，工作区用等宽 `padding-left` 让出）。
 - `overflow: hidden`，**无滚动条**（图标网格也不滚动）。
 - 壁纸图层 `position: fixed; inset: 0`，等效 `background-attachment: fixed`、`background-size: cover`、`background-position: center`。
-- 默认 **Bing 每日壁纸**；支持用户图片 / 视频 / 纯色渐变 / **内置 CSS 壁纸**（暖灰纸纹、浅雾渐变、深炭极简，带模糊 / 暗角开关）/ 动态装饰，详见「壁纸与桌面装饰」。
+- 默认 **Bing 每日壁纸**；支持自定义 URL 或上传的图片 / 视频 / **内置 CSS 壁纸**（暖灰纸纹、浅雾渐变、深炭极简，带模糊 / 暗角开关）/ 动态装饰；同一张壁纸同时用于浅色与深色主题，详见「壁纸与桌面装饰」。
 
 ### 图标网格
 
 - 按列自动排列：每列 8 行，左起向右（`grid-auto-flow: column; grid-template-rows: repeat(8, minmax(0, 1fr)); auto-cols: 96px`），gap 横 20px 竖 12px，从左上角排。
-- 每个图标 = 96px 单元的**毛玻璃底板**（`rounded-2xl`、`bg-white/15 backdrop-blur-md`、白描边）+ 44px 色块图标 + 文字：
+- 每个图标 = 96px 单元：静止时**没有底板和边框**，只有 44px 色块图标 + 文字；**悬停或选中时**才出现透明边框毛玻璃底板（`rounded-2xl`、`border-white/20`–`/25`、`bg-white/15`–`/25`、`backdrop-blur-md`），禁止蓝色描边环：
   - 文字最多两行（`line-clamp-2`）截断，白色 + `text-shadow` 保证可读性（或半透明胶囊底）。
   - 无图标应用：随机色块填充（同任务栏策略）。
-- **单击选中**：`ring-2 ring-primary` 蓝环高亮 + 底板提亮；双击打开窗口；`Enter` 打开选中项，`Esc` 取消选中，方向键循环选中；拖拽到另一图标上交换顺序（写回 `desktop.icons`）。
+- **单击选中**：底板提亮（同悬停的透明边框样式，不再使用蓝环）；双击打开窗口；`Enter` 打开选中项，`Esc` 取消选中，方向键循环选中；拖拽到另一图标上交换顺序（写回 `desktop.icons`）。
 - `desktop.showIcons: false` 时整片图标网格隐藏；模块列表查询失败也保留桌面可用。
 - 小组件列仍钉在桌面右侧（`hidden lg:flex`，见「小组件」）。
 - **图标右键菜单**：打开 · 固定到任务栏/从任务栏取消固定 · 在新标签页打开（记到该图标的 `openMode`）· 关闭该窗口（若已打开）· 属性 · 从桌面隐藏。
@@ -155,11 +200,10 @@ macOS Launchpad 风格的应用启动台。
 
 ### 视觉
 
-- 边框：`1px solid rgba(0,0,0,0.06)`（暗色 `rgba(255,255,255,0.08)`）。
-- 圆角：`rounded-xl`（12px；最大化/移动端全屏时去掉圆角）。
-- 投影：聚焦窗口 `0 8px 32px rgba(0,0,0,0.18)`；失焦窗口 `0 2px 8px rgba(0,0,0,0.08)`。
-- 标题栏：`h-9`（36px）、`backdrop-filter: blur(16px)`、半透明底（`bg-white/70`，暗色 `bg-zinc-900/70`），左侧应用字形 + 标题，右侧最大化/还原、最小化、关闭三个按钮。内容区不透明底色（白 / `zinc-950`）。
-- 最小化过渡：`scale(0.92→1) + opacity(0.3→1)`，`180ms`、`cubic-bezier(0.2,0,0,1)`；窗口保留挂载（状态不丢），最小化后 `pointer-events` 失效。
+- 窗口由 `@nastra/ui` 的 `AppWindow` 渲染（见「设计系统（@nastra/ui）」）：chrome 外框圆角 18px、无描边，聚焦/失焦两档投影读 `--nastra-shadow-window[-focused]`；最大化/移动端全屏去掉外圆角与阴影（`nui-window--flush`）。
+- 结构：左列 sidebar（可选，通高，顶部窗口控制区 + 导航）与右列 main（应用头部 + 主面板）。应用图标 + 应用名 + 折叠 sidebar 按钮都在 main 列的头部，不在 sidebar 安全区内。
+- 应用头部：高 40px，与 chrome 同底色，无下边框线；主面板（`nui-window-panel`）在头部下方留 6px，圆角 12px、表面色、无描边，模块内容渲染在面板里。
+- 打开动画：`nui-window-in`（0.97 → 1、上移 6px、淡入，240ms）；最小化/还原过渡 `scale(0.92↔1) + opacity(0.3↔1)`，180ms、`cubic-bezier(0.2,0,0,1)`；sidebar 折叠宽度 0 ↔ 168px，180ms standard；窗口保留挂载（状态不丢），最小化后 `pointer-events` 失效。
 
 ### 交互
 
@@ -182,11 +226,11 @@ macOS Launchpad 风格的应用启动台。
 
 | 断点 | 行为 |
 |---|---|
-| **≥1024px** | 完整布局：288px 左侧任务栏 + 桌面画布 + 多窗口浮动 + 最大化/缩放 |
-| **768–1023px** | 任务栏收缩为 64px 图标轨（只有图标、无文字、带 Tooltip），窗口仍可浮动/缩放 |
+| **≥1024px** | 完整布局：固定 72px 左侧任务栏 + 桌面画布 + 多窗口浮动 + 最大化/缩放 |
+| **768–1023px** | 同一 72px 任务栏（宽度不变、无文字、带 Tooltip），窗口仍可浮动/缩放 |
 | **<768px** | 隐藏左侧任务栏；单窗全屏；底部 4 Tab 简化导航；启动台全屏；通知铃铛 + 用户菜单收进右上角悬浮胶囊（无顶栏） |
 
-- 移动端底部 4 Tab：**桌面**（最小化全部窗口，露出桌面）· **应用**（打开 Launcher）· **资源**（打开资源监视器）· **设置**（聚焦/打开设置窗口）。当前状态用 `aria-current="page"` 标记。
+- 移动端底部 4 Tab：**桌面**（最小化全部窗口，露出桌面）· **应用**（打开 Launcher）· **资源**（聚焦/打开资源监视器窗口）· **设置**（聚焦/打开设置窗口）。当前状态用 `aria-current="page"` 标记。
 - 右上角悬浮胶囊：毛玻璃底，内含通知铃铛 + 用户头像菜单（与任务栏底部同款组件），仅 `<768px` 显示。
 - 断点通过 `useBreakpoint()`（resize 订阅）实时切换，不刷新即生效。
 
@@ -204,69 +248,77 @@ macOS Launchpad 风格的应用启动台。
 
 「在新标签页打开」会把选择记到该图标的 `openMode`（`window` 嵌入浮动窗口 / `tab` 新标签页）。
 
-## 小组件
+## 小组件（桌面小组件 / 状态信息栏）
 
-- 定义：桌面上**常驻的只读小卡片**，只展示数据，不管理窗口、不可关闭。
-- 首批：系统信息（`GET /api/v1/system`）、模块状态（`GET /api/v1/modules` 的状态徽标）。
-- 布局：桌面右侧独立一列，固定宽度 288px，`lg` 以上显示，纵向堆叠。
-- **独立开关**：`settings.widgets.enabled[]`（`system`、`modules`，默认全部启用），在「设置 → 应用 → 小组件」切换；全部关闭时整列不显示。
-- 移动：拖到另一个组件上交换位置，本会话有效。缩放不做。
+- 定义：悬浮在桌面右侧、常驻右上角的**只读卡片集合**（Desktop Widgets），只展示数据，不管理窗口、不可关闭；结构与常见桌面系统的「状态信息栏」一致，但视觉和代码均按 `@nastra/ui` 自行实现。
+- 组件清单（`WIDGET_IDS`）：`status` 运行状态（主机 + CPU/内存占用条 + 内存缓存/缓冲/空闲 + 运行时间）、`network` 网络吞吐（发送/接收）、`disk_io` 存储读写（读写速率 + 各盘繁忙度）、`space` 存储空间（`/api/v1/storage/filesystems` 的已用/总量进度条）、`system` 系统信息、`modules` 模块状态；默认全部启用。
+- **同一来源**：资源类卡片（`status` / `network` / `disk_io`）与资源监视器共用外壳唯一的 `useResourceFeed` 轮询源和 `useResourcesStore` 快照，不重复请求；存储空间卡片读 `/api/v1/storage/filesystems`（15 秒刷新），系统信息读 `/api/v1/system`。
+- **自己拼**：在「设置 → 应用 → 小组件」逐项开关（`settings.widgets.enabled[]`）；小组件头部有齿轮按钮直达该设置节；卡片可拖拽互换顺序（本会话有效）；全部关闭时整列不显示。
+- **展开收缩**：头部胶囊按钮切换 `settings.widgets.collapsed`（持久化）；收起后只保留右上角的展开按钮，同时暂停资源轮询；展开后按当前顺序恢复卡片。
+- 布局：桌面右侧透明列（`lg` 以上显示），宽 320px，卡片纵向堆叠、可滚动；卡片用 `Card` + `shadow-nui-card`，悬浮在壁纸上。
 - 和窗口的关系：小组件不是窗口，不进任务栏；浮动窗口可以盖在它上面。
 
 ## 壁纸与桌面装饰
 
-壁纸是外壳最底层的**固定**图层（`position: fixed; inset: 0`、`pointer-events: none`、`aria-hidden`），铺满整个视口（含任务栏背后），盖在页面背景之上、任务栏/窗口/桌面图标之下。默认壁纸是 **Bing 每日**，也可换成内置 CSS 壁纸、用户图片／视频、纯色或渐变、以及 Canvas 粒子的动态装饰。
+壁纸是外壳最底层的**固定**图层（`position: fixed; inset: 0`、`pointer-events: none`、`aria-hidden`），铺满整个视口（含任务栏背后），盖在页面背景之上、任务栏/窗口/桌面图标之下。默认壁纸是 **Bing 每日**，也可换成自定义 URL 或上传的图片／视频、内置 CSS 壁纸、以及 Canvas 粒子的动态装饰。**壁纸只有一份配置，不区分浅色/深色**（外观默认跟随系统主题）；纯色与渐变来源已取消。
 
 | 壁纸源 | 行为 | 备注 |
 |--------|------|------|
 | **Bing 每日** | **默认**。启动时拉取 `https://cn.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1`，下载 1920x1080 图片缓存到 `/var/lib/nastra/wallpapers/bing-<date>.jpg`，每日 04:00 自动更新 | 可选 3840x2160（`bing-<date>-uhd.jpg`，设置页手动刷新时抓取）；版权信息存 `bing-<date>.json`；失败回落纯色；缓存 7 天自动清理 |
 | **内置壁纸** | 三张纯 CSS 壁纸：暖灰纸纹（`paper`）、浅雾渐变（`mist`）、深炭极简（`charcoal`），不加载图片资源 | `{ type: "preset", preset, blur, vignette }`；`blur` 模糊背景层、`vignette` 叠加暗角 |
-| **用户上传图片** | 拖拽或选择文件（jpg/png/webp/avif），预览、fit 选择（`cover`／`contain`／`fill`／`tile`／`center`），存到 `/var/lib/nastra/wallpapers/user-<uuid>.<ext>` | 单文件 ≤ 50MB；格式按文件头识别，不看扩展名 |
-| **用户上传视频** | 支持 mp4/webm/ogv，静音循环播放、可选封面帧、fit 选择，存到 `/var/lib/nastra/wallpapers/user-<uuid>.<ext>` | 单文件 ≤ 200MB；服务端用 ffmpeg 抓一帧作 poster（`user-<uuid>.poster.jpg`），没有 ffmpeg 时无 poster 但不影响播放；离开视口自动暂停以省电 |
-| **纯色／渐变** | 颜色选择器、CSS gradient 字符串，配置形如 `{ type: "color", value: "linear-gradient(135deg,#667eea 0%,#764ba2 100%)" }` | 零依赖、秒切；纯色与渐变是同一个 `color` 类型的两种编辑方式 |
+| **图片（URL 或上传）** | 在「图片 URL」输入框填写自定义地址，或拖拽/选择文件上传（jpg/png/webp/avif）；预览、fit 选择（`cover`／`contain`／`fill`／`tile`／`center`）；上传文件存到 `/var/lib/nastra/wallpapers/user-<uuid>.<ext>` | 单文件 ≤ 50MB；格式按文件头识别，不看扩展名；URL 原样使用（`http(s)` / `data:` / `blob:`） |
+| **视频（URL 或上传）** | 填写「视频 URL」或上传 mp4/webm/ogv 文件，静音循环播放、fit 选择；上传文件存到 `/var/lib/nastra/wallpapers/user-<uuid>.<ext>` | 单文件 ≤ 200MB；服务端用 ffmpeg 抓一帧作 poster（`user-<uuid>.poster.jpg`），没有 ffmpeg 时无 poster 但不影响播放；离开视口自动暂停以省电 |
 | **动态装饰** | Canvas 2D 粒子：`snow`／`blossom`／`ginkgo`／`maple`／`redPaper`，可配 `intensity`（密度倍率）、`color`（`auto` 或任意 CSS 颜色）、`speed`（速度倍率），可关闭，`backdrop` 是画布下方的 CSS 背景 | Canvas 2D，纯矢量绘制不加载图片；`intensity`／`speed` 取 0.2–3；`prefers-reduced-motion` 下不启动动画 |
-| **主题联动** | 浅／深色模式各自可独立设置壁纸源与参数，跟随生效主题自动切换 | `settings.desktop.wallpaper.light` / `.dark`；生效主题 = 用户菜单里的主题偏好（浅色／深色／跟随系统 `prefers-color-scheme`） |
+| **主题** | 一张壁纸同时用于浅色与深色；外观默认跟随系统主题 | `settings.desktop.wallpaper` 为单一 `WallpaperConfig`；旧版 `{ light, dark }` 槽位与 `color` 配置在读取时自动迁移（按当前系统主题选一栏，不再支持的来源回落 Bing 每日） |
 
 - **失败回落**：Bing 当天没有缓存（首次启动还没抓到、或抓取失败）时，桌面回落到纯色（浅色 `#e7e5e4`、深色 `#1c1917`），并在后台继续轮询直到缓存就绪；上传的图片／视频地址失效时同样回落纯色。
 - **图片／视频的 fit**：`cover`／`contain`／`fill` 直接映射到 `<img>` / `<video>` 的 `object-fit`；`tile`（平铺）和 `center`（原始尺寸居中）用 CSS `background-image` 实现。
 - **视频播放**：`<video autoPlay loop muted playsInline poster={…}>`；用 `IntersectionObserver` 监听视频是否在视口内——离开视口暂停、回到视口恢复播放，页面切到后台也暂停。
-- **层级与可读性**：窗口内容区不透明，壁纸只在任务栏、窗口、桌面图标之间的空隙里可见；桌面图标用毛玻璃底板 + 白字阴影压住壁纸。
+- **层级与可读性**：窗口内容区不透明，壁纸只在任务栏、窗口、桌面图标之间的空隙里可见；桌面图标用白字阴影压住壁纸，悬停/选中时才出现毛玻璃底板。
 - **设置入口**：设置页第 6 节「桌面」（`/app/settings/desktop`）；桌面空白处右键「更换壁纸」、用户菜单「壁纸…」直达该页。
-- **持久化**：可编辑的浅/深色槽位属于客户端设置存储的 `settings.desktop.wallpaper`（见「设置 → 客户端设置与持久化」）；上传的文件存服务端目录，配置里只记 URL。外壳持久状态 `nastra.windows` 的 `desktop.wallpaper` 与 `ui.wallpaper` 镜像当前生效的那份配置。
+- **持久化**：单一壁纸配置存在客户端设置存储的 `settings.desktop.wallpaper`（见「设置 → 客户端设置与持久化」）；上传的文件存服务端目录，配置里只记 URL。外壳持久状态 `nastra.windows` 的 `desktop.wallpaper` 与 `ui.wallpaper` 镜像这份配置。
 - **接口**：Bing 信息与手动刷新、文件服务、上传见 [api.md](api.md)「壁纸」。
 
 ### 壁纸设置页
 
-- 左侧二级导航第 6 节「桌面」，内容区分两栏：**浅色模式** 与 **深色模式**，每栏是一套完整的壁纸来源编辑器（主题联动就是两栏各自独立配置）。
-- 来源单选：Bing 每日／图片／视频／内置／纯色／渐变／动态装饰。
+- 二级导航第 6 节「桌面」，主面板顶部先是**窗口模式**卡片（经典 / 现代 两个带标题栏小预览的单选片，立即生效），下方是一张**壁纸**卡片：只有一套来源编辑器，不再分浅色/深色两栏。
+- 来源单选：Bing 每日／图片／视频／内置／动态装饰（纯色、渐变已取消）。
 - **Bing**：显示当前缓存图片缩略图、标题与版权信息、缓存日期；分辨率下拉（1920x1080／3840x2160）与「立即刷新」按钮。
-- **图片／视频**：拖拽区 + 文件选择；上传前在客户端校验格式与大小，服务端再校验一次；成功后显示预览与文件名，fit 下拉切换即时生效。
+- **图片／视频**：顶部是「图片 URL / 视频 URL」输入框 +「应用」按钮（回车也可应用，直接使用自定义地址）；下方保留拖拽区 + 文件选择上传，上传前在客户端校验格式与大小，服务端再校验一次；成功后显示预览与文件名，fit 下拉切换即时生效。
 - **内置**：三张预设壁纸卡片（暖灰纸纹／浅雾渐变／深炭极简）+「模糊背景」「暗角」两个开关。
-- **纯色／渐变**：预设色板 + 原生颜色选择器 + CSS 值输入框；渐变模式另给预设渐变按钮与预览条。
 - **动态装饰**：启用开关、效果下拉、密度／速度滑块、粒子颜色（跟随主题或自定义）、底部背景 CSS 输入框与预览条。
-- 所有修改写入 `settings.desktop.wallpaper.<slot>` 后立即生效，无「保存」按钮；切换来源时用该来源的默认配置替换当前槽位。
+- 所有修改写入 `settings.desktop.wallpaper` 后立即生效，无「保存」按钮；切换来源时用该来源的默认配置替换当前配置。
 
 ## 资源监视器
 
-资源监视器是主机资源的只读视图，同时保留窗口与 Job 列表。
+资源监视器是主机资源的只读视图，同时保留窗口与 Job 列表。它是**独立应用**（`monitor`，路由 `/app/monitor`），和文件、服务、日志、设置一样出现在任务栏、桌面图标与启动台里；原「概览」（`dashboard`）应用入口已取消（系统摘要仍在设置 → 概览与桌面小组件里）。
 
-- **入口**：桌面或任务栏空白处右键菜单、移动端底部「资源」Tab。
-- **形态**：全屏浮层上的右侧抽屉（`fixed inset-0 z-40`，`bg-black/20`），宽 42rem；不占地址；`Esc`/点遮罩/关闭按钮关闭。
-- **分页**：「资源」（默认）与「任务与窗口」。
+- **入口**：任务栏图标、桌面图标、启动台、桌面/任务栏空白处右键菜单、移动端底部「资源」Tab；登录后默认进入 `/app/monitor`。
+- **形态**：普通浮动窗口（`WindowManager`），左侧是 `MonitorNav` 侧栏（「运行状态」默认 /「进程管理」/「任务与窗口」），右侧主面板按当前侧栏项渲染；窗口按钮、最小化/最大化/关闭、侧栏折叠由窗口 chrome 提供；不再使用右侧抽屉浮层，也不再有 `resourceMonitorOpen` 状态。
+- **持久化迁移**：旧版 `nastra.windows` 里的 `dashboard` 窗口、固定项、桌面图标在读取时自动改名为 `monitor`，布局不丢。
+- **数据来源**：与桌面小组件共用外壳的单一资源轮询源 `useResourceFeed`（引用计数：任一消费者存在时按 2 秒轮询 `GET /api/v1/system/resources`，最后一个消费者卸载才停止并清空历史）。快照除 CPU/内存/进程外，还包含内存细分（已使用 / 缓存 / 缓冲 / 空闲）、CPU 温度、网络上下行吞吐和每块物理硬盘的繁忙度 / 温度 / 读写速度 / 挂载点。
 
-### 资源分页
+### 运行状态（总览）
 
-- **时间序列图**：CPU 使用率、内存使用率各一张折线图（0–100% 纵轴，中点有参考线），只画最近 60 个采样点（2 秒一次 = 2 分钟）。内存使用率 = `used_bytes / total_bytes`。
-- **摘要行**：已用／总内存、1/5/15 分钟负载、进程总数。
+- **指标卡片**：与常见资源管理器一致的卡片布局，但用 `@nastra/ui` 的 `Card` 与 token 自行实现：
+  - 主机：主机名 + 「本次运行」时长（由 `/api/v1/system` 运行时间按秒推进）。
+  - CPU：只显示温度（拿不到显示「—」）与 1/5/15 分钟 Load 值，不再显示占用环。
+  - 内存：环形占用率 + 已使用／总量 + 缓存 / 缓冲 / 空闲 / 可用（MemAvailable）细分行（`used + buffers + cached + free = total`）。
+  - 网络：发送↑ / 接收↓速率。
+  - 硬盘：读取 / 写入速率合计。
+- **时间序列图**：CPU 使用率、内存使用率各一张折线图，只画最近 60 个采样点（2 秒一次 = 2 分钟）。内存使用率 = `used_bytes / total_bytes`。
+- **硬盘信息表**：序号、硬盘（型号与容量）、温度、繁忙度、读取速度、写入速度、用途（挂载点为 `/` 显示「系统安装」，其它挂载点列出路径，无挂载显示「未挂载」）；无物理盘时显示空状态。
+- **错误**：轮询失败且还没有数据时显示「无法获取资源数据 — <code>: <message>」；已有数据时继续显示最后一次快照。
+
+### 进程管理
+
 - **进程树**：后端返回平铺进程列表，前端按 `ppid` 建树；父进程不在快照里（内核线程、父进程刚退出）的作为根节点，不丢进程。
   - 字段：`pid`、`ppid`、`name`、`user`、`cpu_percent`、`memory_bytes`、`state`。
   - **可排序**：CPU、内存、PID、名称，排序作用于每一层兄弟节点。
   - **可搜索**：匹配进程名、用户、PID（不区分大小写）；保留命中节点的祖先以维持树结构，搜索时强制展开，清空搜索恢复折叠状态。
   - **可展开折叠**：有子节点的行显示箭头，折叠状态只在本次打开期间有效，不持久化。
-- **采样来源**：服务端 `GET /api/v1/system/resources` 采集 `ps`（或等价读取 `/proc`、cgroup 统计）得到快照；前端每 2 秒轮询一次。面板关闭即停止轮询、abort 未完成请求并释放定时器（[web.md](web.md) 约束）；再次打开从空历史开始。
-- **错误**：轮询失败且还没有数据时显示「无法获取资源数据 — <code>: <message>」；已有数据时继续显示最后一次快照。
 
-### 任务与窗口分页
+### 任务与窗口
 
 - 保留原任务管理器能力：已打开窗口列表（状态徽标、关闭）与 Job 列表（占位数据，接口留好）。
 - 取消 Job、筛选以后加。
@@ -282,9 +334,9 @@ macOS Launchpad 风格的应用启动台。
 | 3 | 网络 | `/app/settings/network` | 接口／地址／VLAN、防火墙／端口、证书（ACME／自动续期）、代理 |
 | 4 | 用户 | `/app/settings/users` | 账号列表、角色、Passkey 管理、2FA、会话、设备令牌 |
 | 5 | 应用 | `/app/settings/apps` | 模块开关、桌面快捷方式（自定义 icon URL）、小组件开关、外部服务 |
-| 6 | 桌面 | `/app/settings/desktop` | 壁纸与桌面装饰（见「壁纸与桌面装饰」）：Bing 每日／图片／视频／内置／纯色／渐变／动态装饰，浅色与深色模式分栏配置 |
+| 6 | 桌面 | `/app/settings/desktop` | 窗口模式（经典／现代，见「设计系统」）；壁纸与桌面装饰（见「壁纸与桌面装饰」）：Bing 每日／自定义 URL 或上传的图片与视频／内置／动态装饰，单一配置同时用于浅色与深色 |
 
-- **布局**：左侧二级导航（`sticky`，宽约 9rem，图标 + 文案，当前节高亮，`aria-current="page"`），右侧内容区纵向堆叠卡片。每张卡片有标题、可选说明和表格／列表；等待中、失败、空三种状态各自有固定文案。
+- **布局**：二级导航不放在内容区里，而是渲染在窗口 chrome 左侧通高 sidebar 列的 `nui-window-nav` 槽位（`SettingsNav`，宽 168px，图标 + 文案，当前节白色圆角片高亮，`aria-current="page"`，可从主列头部按钮折叠）；右侧是应用头部（图标 + 标题「设置」）与圆角主面板（`nui-window-panel`），面板内纵向堆叠卡片。每张卡片有标题、可选说明和表格／列表；等待中、失败、空三种状态各自有固定文案。切换节时内容重放 `nui-anim-panel`（上移 4px + 淡入，180ms）。
 - **懒加载**：每节一个页面组件，各自一个 chunk，只加载当前节。无 `section` 或节名不认识时重定向到 `/app/settings/overview`。
 - **URL 优先**：切换节只改路径（React Router `Link`），不新增窗口；刷新/分享按 URL 复原；后台的设置窗口保留自己的 `section` 继续渲染，不被其它模块的路由影响。
 - **网络节不做 DDNS**：动态域名交给专门的工具或在路由器上做。这是明确决定。
@@ -321,11 +373,12 @@ macOS Launchpad 风格的应用启动台。
 
 ### 客户端设置与持久化
 
-界面自己维护的三类值放在客户端设置存储（由设置模块导出、外壳消费）：
+界面自己维护的几类值放在客户端设置存储（由设置模块导出、外壳消费）：
 
 - `settings.widgets.enabled[]`：启用的小组件 id。
 - `settings.desktop.customIcons[appId] = url`：桌面图标的自定义 URL。
-- `settings.desktop.wallpaper.light` / `.dark`：浅色、深色模式下各自的壁纸配置（见「壁纸与桌面装饰」）。默认两栏都是 `{ "type": "bing", "resolution": "1920x1080" }`。
+- `settings.desktop.wallpaper`：单一壁纸配置（见「壁纸与桌面装饰」），默认 `{ "type": "bing", "resolution": "1920x1080" }`；不再区分浅色/深色，也没有 `color` 类型。
+- `settings.desktop.windowMode`：窗口标题栏模式，`"modern"`（默认，左侧控制点）或 `"classic"`（右侧按钮组）。
 
 它们存在 localStorage，键 `nastra.settings`，由 zustand persist 包装成 `{ "state": { "widgets": ..., "desktop": ... }, "version": 0 }`；`state` 里的字段名与服务端 `settings.*` 命名空间一致：
 
@@ -336,11 +389,9 @@ macOS Launchpad 风格的应用启动台。
     "desktop": {
       "customIcons": { "files": "https://example.net/files.svg" },
       "wallpaper": {
-        "light": { "type": "bing", "resolution": "1920x1080" },
-        "dark": {
-          "type": "color",
-          "value": "linear-gradient(135deg,#667eea 0%,#764ba2 100%)"
-        }
+        "type": "image",
+        "url": "https://example.com/wallpaper.jpg",
+        "fit": "cover"
       }
     }
   },
@@ -366,15 +417,15 @@ interface PersistedState {
 
 - `IconState = { id, hidden }`，数组顺序即桌面顺序；默认 5 个内置应用。
 - `WindowState = { key, x, y, width, height, minimized, maximized, z, section? }`；`section` 只对设置窗口有意义。
-- `taskbar.pinned` / `order` 默认都是 `["files","dashboard","services","logs","settings"]`；`position` 保留字段，v0.6 布局固定为左侧。
-- `ui.theme` 默认 `system`；`desktop.wallpaper` / `ui.wallpaper` 镜像当前生效的壁纸配置（可编辑槽位仍在 `nastra.settings`）。
-- 不持久化：聚焦窗口（由 URL 决定）、`openModes`、小组件顺序、资源监视器与对话框开合、启动台状态。
+- `taskbar.pinned` / `order` 默认都是 `["files","monitor","services","logs","settings"]`；`position` 保留字段，v0.7 布局固定为左侧。读取旧状态时 `dashboard` 自动迁移为 `monitor`。
+- `ui.theme` 默认 `system`（外观跟随系统）；`desktop.wallpaper` / `ui.wallpaper` 镜像单一的壁纸配置（可编辑配置仍在 `nastra.settings`）。
+- 不持久化：聚焦窗口（由 URL 决定）、`openModes`、小组件顺序、属性对话框开合、启动台状态。
 
 ## 登录
 
 登录页 `/login`，独立于桌面外壳（没有任务栏、桌面画布）。中间一张卡片，自上而下三段：
 
-1. **用户名 + 密码**：提交 `POST /api/v1/auth/login`，成功后进 `/app/dashboard`。
+1. **用户名 + 密码**：提交 `POST /api/v1/auth/login`，成功后进 `/app/monitor`（资源监视器）。
 2. **2FA 验证码**：只有服务端回答 `two_factor_required`（或 `TWO_FACTOR_REQUIRED`）时才出现；`autocomplete="one-time-code"`，可填 TOTP 6 位码或备用码，随下次登录请求带上 `code`。
 3. **使用 Passkey**：浏览器不支持 WebAuthn 时按钮禁用并给出提示。点击走 `navigator.credentials.get`（`/api/v1/auth/passkey/authenticate/start|finish`）；用户取消浏览器弹窗只提示「已取消 Passkey 验证」，不算失败。
 

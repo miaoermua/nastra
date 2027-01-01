@@ -224,19 +224,53 @@ v0.1 没有这类操作。流程：
 ```json
 {
   "timestamp": 1798700000,
-  "cpu": { "total_percent": 12.5, "per_core": [10.0, 15.0] },
-  "memory": { "total_bytes": 16777216000, "used_bytes": 4194304000, "available_bytes": 12000000000, "swap_total_bytes": 0, "swap_used_bytes": 0 },
+  "cpu": { "total_percent": 12.5, "per_core": [10.0, 15.0], "temperature_c": 45.0 },
+  "memory": {
+    "total_bytes": 16777216000,
+    "used_bytes": 4194304000,
+    "available_bytes": 12000000000,
+    "free_bytes": 2000000000,
+    "buffers_bytes": 500000000,
+    "cached_bytes": 10000000000,
+    "swap_total_bytes": 0,
+    "swap_used_bytes": 0
+  },
   "load_average": [0.42, 0.31, 0.25],
   "process_count": 184,
   "processes": [
     { "pid": 1, "ppid": 0, "name": "systemd", "user": "root", "cpu_percent": 0.0, "memory_bytes": 12582912, "state": "S" }
+  ],
+  "network": {
+    "rx_bytes_per_sec": 60.0,
+    "tx_bytes_per_sec": 0.0,
+    "rx_total_bytes": 123456789,
+    "tx_total_bytes": 9876543,
+    "interfaces": [
+      { "name": "eth0", "rx_bytes_per_sec": 60.0, "tx_bytes_per_sec": 0.0, "rx_total_bytes": 123456789, "tx_total_bytes": 9876543 }
+    ]
+  },
+  "disks": [
+    {
+      "name": "sda",
+      "model": "QEMU HARDDISK",
+      "size_bytes": 34359738368,
+      "temperature_c": null,
+      "busy_percent": 3.5,
+      "read_bytes_per_sec": 0.0,
+      "write_bytes_per_sec": 0.0,
+      "mountpoints": ["/"]
+    }
   ]
 }
 ```
 
 - `processes` 是平铺列表，客户端按 `ppid` 建树；父进程不在列表里的作为根。
-- 数据来源是 `ps`（或等价的 `/proc`、cgroup 统计），是快照而不是精确的瞬间利用率。
-- 端点只读，不要求计划流程。
+- `memory.used_bytes` = 总量 − 空闲 − 缓冲 − 缓存（缓存含可回收 slab），因此 `used_bytes + buffers_bytes + cached_bytes + free_bytes == total_bytes`；`available_bytes` 仍是内核 `MemAvailable`（可回收内存，不等于 free）供兼容参考。数据来源 `/proc/meminfo`。
+- `cpu.temperature_c` 为尽力而为的 CPU 封装温度（sysfs hwmon / thermal zone），拿不到时为 `null`。
+- `network` 聚合所有非回环、非虚拟网桥接口的吞吐；速率是相对上一次快照的差值，首次采样为 0。
+- `disks` 每个物理整盘一项（不含 loop/ram/dm/md 等虚拟设备）：`busy_percent` 来自 `/proc/diskstats` 的 `io_ticks` 增量（0–100），读写速率为扇区计数增量；`temperature_c` 来自 sysfs（拿不到为 `null`）；`mountpoints` 是该盘或其分区的挂载点（`/` 即系统盘）。
+- 数据来源是 `sysinfo` 加 `/proc`、`/sys` 读取，是快照而不是精确的瞬间利用率。
+- 端点只读，不要求计划流程。资源监视器与桌面小组件共用同一个前端轮询源（`useResourceFeed`）读取此端点。
 
 ## 设置页端点（v0.2 预留）
 

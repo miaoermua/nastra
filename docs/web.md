@@ -13,7 +13,7 @@
 | 用途 | 选型 |
 |---|---|
 | 框架 | React + TypeScript + Vite |
-| 样式 | Tailwind CSS，公共组件在 `@nastra/ui` |
+| 样式 | Tailwind CSS v4 + `@nastra/ui` 设计系统（token、动效、窗口/面板组件，样式入口 `packages/ui/src/styles.css`） |
 | 服务端数据 | TanStack Query |
 | 窗口状态 | Zustand |
 | 多语言 | i18next（中文、英文） |
@@ -34,7 +34,7 @@
 ```text
 web/
   apps/shell/      桌面与小屏外壳
-  packages/ui/     公共组件与主题
+  packages/ui/     @nastra/ui 设计系统：tokens / motion / 窗口与基础组件
   packages/api/    生成的 API 客户端
   modules/         services、logs、files、settings
 ```
