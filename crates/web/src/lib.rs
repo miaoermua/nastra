@@ -735,12 +735,11 @@ fn parse_resolution(query: &WallpaperQuery) -> Result<Resolution, Response> {
 /// `GET /api/v1/system/wallpaper/bing` — current cached Bing daily image.
 async fn wallpaper_bing(
     State(state): State<AppState>,
-    headers: HeaderMap,
     Query(query): Query<WallpaperQuery>,
 ) -> Response {
-    if let Err(resp) = require_auth(&headers, &state).await {
-        return resp;
-    }
+    // Public on purpose: the login screen shows the wallpaper before any
+    // session exists, and the response is a public Internet image reference
+    // with nothing sensitive in it. Uploads and refreshes stay authenticated.
     let resolution = match parse_resolution(&query) {
         Ok(resolution) => resolution,
         Err(resp) => return resp,
@@ -926,9 +925,10 @@ async fn wallpaper_file(
     headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Response {
-    if let Err(resp) = require_auth(&headers, &state).await {
-        return resp;
-    }
+    // Public like the Bing info endpoint: the login screen renders the
+    // wallpaper before authentication. `resolve_file` confines the lookup to
+    // the wallpaper store directory, which only holds wallpapers; write
+    // operations stay authenticated.
     let Some(path) = state.wallpaper.resolve_file(&name) else {
         return err(
             StatusCode::NOT_FOUND,
@@ -1513,8 +1513,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wallpaper_bing_requires_auth_and_reports_cache_state() {
+    async fn wallpaper_bing_is_public_and_reports_cache_state() {
         let t = app().await;
+        // Public endpoint: the login screen renders the wallpaper without a
+        // session, so no auth is required.
         let resp = send(
             &t.app,
             Request::builder()
@@ -1523,7 +1525,7 @@ mod tests {
                 .unwrap(),
         )
         .await;
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(resp.status(), StatusCode::OK);
 
         let (session, csrf) = login(&t.app, &t.state).await;
 
