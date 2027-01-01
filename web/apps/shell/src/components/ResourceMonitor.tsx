@@ -401,6 +401,7 @@ function MemoryDetail() {
   const history = useResourcesStore((state) => state.history);
   if (!latest) return null;
   const memory = latest.memory;
+  const swapDevices = memory.swap_devices ?? [];
   const rows: Array<[string, string]> = [
     [t("resourcemonitor.memoryUsed"), `${formatBytes(memory.used_bytes)} / ${formatBytes(memory.total_bytes)}`],
     [t("resourcemonitor.memoryCached"), formatBytes(memory.cached_bytes)],
@@ -430,6 +431,59 @@ function MemoryDetail() {
               </div>
             ))}
           </dl>
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader>
+          <h3 className="text-sm font-semibold">{t("resourcemonitor.swapDevices")}</h3>
+        </CardHeader>
+        <CardBody className="p-3 text-xs">
+          {swapDevices.length === 0 ? (
+            <p className="text-nui-text-muted">{t("resourcemonitor.swapNoDevices")}</p>
+          ) : (
+            <div className="divide-y divide-nui-border">
+              {swapDevices.map((device) => (
+                <div key={device.name} className="py-2 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Badge tone={device.kind === "zram" ? "default" : "muted"}>
+                        {t(`resourcemonitor.swapKind.${device.kind}`)}
+                      </Badge>
+                      <span className="truncate font-mono">{device.name}</span>
+                    </div>
+                    <span className="font-mono">
+                      {formatBytes(device.used_bytes)} / {formatBytes(device.size_bytes)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-nui-text-muted">
+                    <span>
+                      {t("resourcemonitor.swapPriority")}: {device.priority}
+                    </span>
+                    {device.comp_algorithm && (
+                      <span>
+                        {t("resourcemonitor.swapCompression")}: {device.comp_algorithm}
+                      </span>
+                    )}
+                    {device.orig_data_size != null && (
+                      <span>
+                        {t("resourcemonitor.swapOrigData")}: {formatBytes(device.orig_data_size)}
+                      </span>
+                    )}
+                    {device.compressed_data_size != null && (
+                      <span>
+                        {t("resourcemonitor.swapCompressedData")}: {formatBytes(device.compressed_data_size)}
+                      </span>
+                    )}
+                    {device.mem_used_total != null && (
+                      <span>
+                        {t("resourcemonitor.swapMemUsed")}: {formatBytes(device.mem_used_total)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </CardBody>
       </Card>
     </div>

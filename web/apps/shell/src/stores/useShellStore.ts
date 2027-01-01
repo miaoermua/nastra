@@ -378,8 +378,12 @@ export const useShellStore = create<ShellState>()(
           const id = migrateId(icon.id);
           return { ...icon, id };
         });
-        if (validKey("monitor") && !icons.some((icon) => icon.id === "monitor")) {
-          icons.unshift({ id: "monitor", hidden: false });
+        // Apps added after this layout was stored (the standalone resource
+        // monitor, quick start) get a visible desktop icon.
+        for (const key of MODULE_KEYS) {
+          if (!icons.some((icon) => icon.id === key)) {
+            icons.push({ id: key, hidden: false });
+          }
         }
         return {
           ...current,

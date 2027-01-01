@@ -9,14 +9,22 @@ import type { WallpaperConfig } from "@nastra/settings/store";
 export const SHELL_STORAGE_KEY = "nastra.windows";
 export const PERSIST_VERSION = 2;
 
-export type ModuleKey = "monitor" | "services" | "logs" | "files" | "settings";
+export type ModuleKey =
+  | "quickstart"
+  | "monitor"
+  | "services"
+  | "logs"
+  | "files"
+  | "settings";
 
 /**
- * Built-in shell apps, in desktop order. The resource monitor is a standalone
- * app; the old "dashboard" (概览) entry is gone (settings still has its own
- * overview section).
+ * Built-in shell apps, in desktop order. Quick start is the first entry and
+ * opens by itself when the desktop loads; the resource monitor is a
+ * standalone app and the old "dashboard" (概览) entry is gone (settings still
+ * has its own overview section).
  */
 export const MODULE_KEYS: ModuleKey[] = [
+  "quickstart",
   "monitor",
   "services",
   "logs",
@@ -45,6 +53,7 @@ export type ThemePreference = "light" | "dark" | "system";
 export type AppCategory = "system" | "storage" | "tools";
 
 export const APP_CATEGORIES: Record<ModuleKey, AppCategory> = {
+  quickstart: "tools",
   monitor: "system",
   services: "system",
   logs: "system",

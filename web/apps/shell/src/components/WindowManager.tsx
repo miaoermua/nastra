@@ -21,6 +21,7 @@ import {
 } from "../stores/persist";
 import { AppIcon } from "./AppIcon";
 import { isModuleKey, ModuleErrorBoundary, ModuleFallback, modulePage } from "./modulePages";
+import { QuickStartNav } from "./QuickStart";
 import { MonitorNav } from "./ResourceMonitor";
 
 type ResizeDir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -65,6 +66,8 @@ function WindowFrame({
       <LogsNav />
     ) : win.key === "monitor" ? (
       <MonitorNav />
+    ) : win.key === "quickstart" ? (
+      <QuickStartNav />
     ) : undefined;
   const navLabel =
     win.key === "settings"
@@ -73,7 +76,9 @@ function WindowFrame({
         ? t("nav.logs")
         : win.key === "monitor"
           ? t("nav.monitor")
-          : undefined;
+          : win.key === "quickstart"
+            ? t("nav.quickstart")
+            : undefined;
 
   function startDrag(event: ReactPointerEvent<HTMLElement>) {
     if (mobile || win.maximized || event.button !== 0) return;

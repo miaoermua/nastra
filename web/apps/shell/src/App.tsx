@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
 import { ApiError, useApiClient, type SystemInfo } from "@nastra/api";
+import { Toaster } from "@nastra/ui";
 import { AppPropertiesDialog } from "./components/AppPropertiesDialog";
 import { DesktopCanvas } from "./components/DesktopCanvas";
 import { DesktopWallpaper } from "./components/DesktopWallpaper";
@@ -16,6 +17,7 @@ import { useAppActions } from "./hooks/useAppActions";
 import { useBreakpoint } from "./hooks/useBreakpoint";
 import { useHotkeys } from "./hooks/useHotkeys";
 import { useApplyTheme, useWallpaperMirror } from "./hooks/useTheme";
+import { useQuickStartStore } from "./stores/useQuickStartStore";
 import { useShellStore } from "./stores/useShellStore";
 import { useTopBarStore } from "./stores/useTopBarStore";
 
@@ -62,8 +64,22 @@ function ShellLayout() {
   const breakpoint = useBreakpoint();
   const mobile = breakpoint === "mobile";
   const { propertiesApp } = useTopBarStore();
+  const { openApp } = useAppActions();
+  const quickStartAutoOpen = useQuickStartStore((state) => state.autoOpen);
+  const quickStartOpened = useRef(false);
   useWallpaperMirror();
   useHotkeys();
+
+  // Quick start is the first window the desktop opens by itself (docs/design.md
+  // "快速开始"), once per desktop load. A deep link to another app is left
+  // alone: only the landing route and the default monitor route pop it up.
+  useEffect(() => {
+    if (!quickStartAutoOpen || quickStartOpened.current) return;
+    quickStartOpened.current = true;
+    const path = window.location.pathname;
+    if (path.startsWith("/app/") && !/^\/app\/monitor(\/|$)/.test(path)) return;
+    openApp("quickstart");
+  }, [quickStartAutoOpen, openApp]);
 
   // The taskbar is a fixed-width rail at every desktop viewport size
   // (--nastra-taskbar-width); the workspace always clears exactly that width.
@@ -93,6 +109,7 @@ function ShellLayout() {
       )}
       <Launcher />
       {propertiesApp && <AppPropertiesDialog appId={propertiesApp} />}
+      <Toaster />
     </div>
   );
 }

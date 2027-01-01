@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bell, X } from "lucide-react";
@@ -10,7 +11,7 @@ import {
   type NotificationItem,
   type NotificationList,
 } from "@nastra/api";
-import { Button } from "@nastra/ui";
+import { Button, toast } from "@nastra/ui";
 
 const NOTIFICATION_LIMIT = 30;
 
@@ -38,6 +39,7 @@ function isNotificationItem(value: unknown): value is NotificationItem {
  */
 export function NotificationBell() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const api = useApiClient();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -55,16 +57,19 @@ export function NotificationBell() {
   const markRead = useMutation({
     mutationFn: (id: string) =>
       api.patch<NotificationItem>(`/api/v1/notifications/${id}/read`),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
   const markAllRead = useMutation({
     mutationFn: () => api.post<{ unread_count: number }>("/api/v1/notifications/read-all"),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
   const clearAll = useMutation({
     mutationFn: () => api.delete<void>("/api/v1/notifications"),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
@@ -125,6 +130,15 @@ export function NotificationBell() {
   const items = query.data?.items ?? [];
   const unread = query.data?.unread_count ?? items.filter((item) => !item.read).length;
   const error = query.error ?? markRead.error ?? markAllRead.error ?? clearAll.error;
+
+  /** Open a notification's in-app link (e.g. a disk's SMART subpage) and
+   * mark the item read. Without a link only the read state changes. */
+  function openItem(item: NotificationItem) {
+    if (!item.read) markRead.mutate(item.id);
+    if (!item.link) return;
+    setOpen(false);
+    navigate(item.link);
+  }
 
   return (
     <div className="relative">
@@ -215,7 +229,17 @@ export function NotificationBell() {
                           />
                         )}
                         <div className="min-w-0 flex-1">
-                          <p className="font-medium">{item.title}</p>
+                          {item.link ? (
+                            <button
+                              type="button"
+                              onClick={() => openItem(item)}
+                              className="block w-full text-left font-medium hover:underline"
+                            >
+                              {item.title}
+                            </button>
+                          ) : (
+                            <p className="font-medium">{item.title}</p>
+                          )}
                           <p className="mt-0.5 whitespace-pre-wrap text-zinc-600 dark:text-zinc-400">
                             {item.body}
                           </p>
@@ -223,6 +247,15 @@ export function NotificationBell() {
                             <time dateTime={new Date(item.created_at * 1000).toISOString()}>
                               {formatTime(item.created_at)}
                             </time>
+                            {item.link && (
+                              <button
+                                type="button"
+                                className="text-sky-600 hover:underline dark:text-sky-400"
+                                onClick={() => openItem(item)}
+                              >
+                                {t("notifications.open")}
+                              </button>
+                            )}
                             {!item.read && (
                               <button
                                 type="button"
