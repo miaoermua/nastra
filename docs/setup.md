@@ -70,7 +70,7 @@ journalctl -u nastra-web -b | grep nastra
 
 | 档位 | 命令 | 效果 |
 |---|---|---|
-| 保留数据 | `nastra admin purge` 或卸载前执行 `nastra admin backup` | 删除程序与 unit，保留 `/etc/nastra` 与 `/var/lib/nastra` |
+| 保留数据 | 卸载前执行 `nastra admin backup` | 删除程序与 unit，保留 `/etc/nastra` 与 `/var/lib/nastra` |
 | 清除数据 | 卸载后手动删除两个目录 | 彻底清理 |
 
 卸载后系统照常运行，Nastra 改过的服务配置以 drop-in 形式保留，文件头注明来源，可按需手动删除。
@@ -78,5 +78,17 @@ journalctl -u nastra-web -b | grep nastra
 ## 备份与恢复
 
 Nastra 只备份自己的东西：数据库、`/etc/nastra`、导入的证书。系统数据、用户文件和模块管理的对象（快照、容器等）不属于 Nastra 的备份范围，由用户自己负责。
+
+数据库备份统一用 `VACUUM INTO` 快照并验证后入库，按类别保留：`backups/daily/` 最近 7 份（每天自动一份，手动 `nastra admin backup` 也写入这里）、`backups/pre-migration/` 最近 10 份（升级迁移前自动）、`backups/pre-restore/` 最近 5 份（恢复前自动）。手动备份与离线恢复用 [CLI](cli.md) 救急命令：
+
+```bash
+nastra admin backup [path]        # 不带参数写入 backups/daily/，带参数导出到指定路径
+nastra admin export <path>        # 导出到任意路径
+nastra admin restore plan <file>  # 预检备份文件，计划存入数据目录
+nastra admin restore apply        # 需先停 nastra-web 并带 --yes；恢复前自动备份当前库，
+                                  # 原子替换，失败换回旧库，成功后启动 nastra-web
+```
+
+备份文件是标准 SQLite 文件，可直接拷到另一台 Nastra 恢复。旧 schema 版本的备份在 plan 阶段被拒绝，不自动向前迁移。
 
 恢复 = 停止 `nastra-web` → 放回数据库与配置 → 启动。`nastra-web` 运行时数据库被独占，恢复操作必须在停止后进行。

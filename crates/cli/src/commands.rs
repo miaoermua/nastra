@@ -2,8 +2,11 @@
 
 use crate::client::{ApiClient, ClientError, ExitCode, check_response};
 use clap::{Parser, Subcommand};
+use nastra_core::db::backup::BackupKind;
 use serde_json::{Value, json};
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 const API: &str = "/api/v1";
 /// Sentinel default that means "not set on the command line".
@@ -96,8 +99,33 @@ pub enum ServiceCommands {
 
 #[derive(Debug, Subcommand)]
 pub enum AdminCommands {
-    ResetPassword { user: String },
-    DisableModule { id: String },
+    ResetPassword {
+        user: String,
+    },
+    DisableModule {
+        id: String,
+    },
+    /// Write a manual backup into backups/daily/, or export to <path>.
+    Backup {
+        path: Option<PathBuf>,
+    },
+    /// Export a standalone backup file to an arbitrary path.
+    Export {
+        path: PathBuf,
+    },
+    /// Offline database restore (docs/backup-plan.md).
+    Restore {
+        #[command(subcommand)]
+        command: RestoreCommands,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RestoreCommands {
+    /// Pre-check a backup file and store the plan next to the database.
+    Plan { file: PathBuf },
+    /// Re-check the stored plan and swap the backup in.
+    Apply,
 }
 
 /// Output to a writer so tests can assert both table and JSON rendering.
@@ -323,8 +351,237 @@ fn login_command(
 
 /// Recovery commands (docs/cli.md): root, direct database access, and only
 /// while nastra-web is stopped. These are the one documented exception to
-/// "the CLI never bypasses the API".
+/// "the CLI never bypasses the API". Backup and export are non-destructive
+/// and skip the `--yes` gate; restoring is destructive and needs it.
 fn admin_command(
+    command: &AdminCommands,
+    cli: &Cli,
+    out: &mut impl Write,
+) -> Result<ExitCode, ClientError> {
+    match command {
+        AdminCommands::Backup { path } => backup_admin_command(path.as_deref(), out),
+        AdminCommands::Export { path } => backup_admin_command(Some(path), out),
+        AdminCommands::Restore { command } => restore_admin_command(command, cli, out),
+        AdminCommands::ResetPassword { .. } | AdminCommands::DisableModule { .. } => {
+            mutating_admin_command(command, cli, out)
+        }
+    }
+}
+
+/// Database path and its data directory (`NASTRA_DB_PATH` or the default
+/// location from docs/config.md).
+fn admin_db_paths() -> (PathBuf, PathBuf) {
+    let db_path = std::env::var_os("NASTRA_DB_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(nastra_core::db::DEFAULT_DB_PATH));
+    let data_dir = db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    (db_path, data_dir)
+}
+
+/// A current_thread runtime for the direct database commands.
+fn admin_runtime() -> Result<tokio::runtime::Runtime, ClientError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| ClientError::InvalidResponse(e.to_string()))
+}
+
+fn db_error(e: nastra_core::db::DbError) -> ClientError {
+    ClientError::InvalidResponse(e.to_string())
+}
+
+/// Refuse to touch the database while nastra-web holds it (single writer,
+/// docs/dependencies.md).
+fn web_stopped_or_fail(out: &mut impl Write) -> bool {
+    if check_web_stopped() {
+        return true;
+    }
+    let _ = writeln!(
+        out,
+        "refusing: nastra-web appears to be running; stop it first"
+    );
+    false
+}
+
+/// `nastra admin backup [path]` / `nastra admin export <path>`: snapshot the
+/// database with VACUUM INTO and verify it. Without a path the backup lands
+/// in `backups/daily/` under the manual prefix; with a path it is exported
+/// to the given file. Neither mutates the live database.
+fn backup_admin_command(
+    path: Option<&Path>,
+    out: &mut impl Write,
+) -> Result<ExitCode, ClientError> {
+    let (db_path, data_dir) = admin_db_paths();
+    if !db_path.exists() {
+        let _ = writeln!(out, "database not found: {}", db_path.display());
+        return Ok(ExitCode::OperationFailed);
+    }
+    if !web_stopped_or_fail(out) {
+        return Ok(ExitCode::OperationFailed);
+    }
+    let runtime = admin_runtime()?;
+    let result: Result<String, ClientError> = runtime.block_on(async {
+        let db = nastra_core::db::Db::open(&db_path)
+            .await
+            .map_err(db_error)?;
+        match path {
+            Some(dest) => {
+                nastra_core::db::export_backup(&db, dest)
+                    .await
+                    .map_err(db_error)?;
+                Ok(format!("backup exported to {}", dest.display()))
+            }
+            None => {
+                let backup = nastra_core::db::backup_db(
+                    &db,
+                    &data_dir,
+                    BackupKind::Manual,
+                    SystemTime::now(),
+                )
+                .await
+                .map_err(db_error)?;
+                Ok(format!("backup written to {}", backup.display()))
+            }
+        }
+    });
+    match result {
+        Ok(message) => {
+            let _ = writeln!(out, "{message}");
+            Ok(ExitCode::Ok)
+        }
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            Ok(ExitCode::OperationFailed)
+        }
+    }
+}
+
+/// `nastra admin restore plan <file>` / `nastra admin restore apply`:
+/// offline restore (docs/backup-plan.md). Plan pre-checks the backup file
+/// and stores the plan next to the database; apply re-checks the fingerprint,
+/// backs the current database up as `pre-restore-*`, swaps the backup in
+/// atomically, health-checks the result, and puts the old database back on
+/// failure. nastra-web is started again after a successful apply.
+fn restore_admin_command(
+    command: &RestoreCommands,
+    cli: &Cli,
+    out: &mut impl Write,
+) -> Result<ExitCode, ClientError> {
+    let (db_path, _) = admin_db_paths();
+    match command {
+        RestoreCommands::Plan { file } => {
+            if !file.exists() {
+                let _ = writeln!(out, "backup file not found: {}", file.display());
+                return Ok(ExitCode::OperationFailed);
+            }
+            let runtime = admin_runtime()?;
+            let result: Result<nastra_core::db::restore::RestorePlan, ClientError> = runtime
+                .block_on(async {
+                    let plan = nastra_core::db::restore::plan_restore(&db_path, file)
+                        .await
+                        .map_err(db_error)?;
+                    nastra_core::db::restore::save_plan(&db_path, &plan).map_err(db_error)?;
+                    Ok(plan)
+                });
+            let plan = match result {
+                Ok(plan) => plan,
+                Err(e) => {
+                    let _ = writeln!(out, "error: {e}");
+                    return Ok(ExitCode::OperationFailed);
+                }
+            };
+            let _ = writeln!(out, "backup file: {}", plan.file.display());
+            let _ = writeln!(out, "size: {} bytes", plan.size);
+            let _ = writeln!(out, "sha256: {}", plan.fingerprint);
+            let _ = writeln!(out, "schema version: {} (supported)", plan.schema_version);
+            let target = if plan.target_schema_version == 0 {
+                "not found".to_string()
+            } else {
+                format!("schema version {}", plan.target_schema_version)
+            };
+            let _ = writeln!(out, "target database: {}", target);
+            let _ = writeln!(
+                out,
+                "plan saved; stop nastra-web, then run `nastra admin restore apply --yes`"
+            );
+            Ok(ExitCode::Ok)
+        }
+        RestoreCommands::Apply => {
+            if !cli.yes {
+                let _ = writeln!(
+                    out,
+                    "restore replaces the database: pass --yes to confirm (requires root and stopped nastra-web)"
+                );
+                return Ok(ExitCode::OperationFailed);
+            }
+            if !db_path.exists() {
+                let _ = writeln!(out, "database not found: {}", db_path.display());
+                return Ok(ExitCode::OperationFailed);
+            }
+            if !web_stopped_or_fail(out) {
+                return Ok(ExitCode::OperationFailed);
+            }
+            let plan = match nastra_core::db::restore::load_plan(&db_path) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    let _ = writeln!(
+                        out,
+                        "error: {e}; run `nastra admin restore plan <file>` first"
+                    );
+                    return Ok(ExitCode::OperationFailed);
+                }
+            };
+            let _ = writeln!(
+                out,
+                "restoring from {} (sha256 {})",
+                plan.file.display(),
+                plan.fingerprint
+            );
+            let runtime = admin_runtime()?;
+            let result = runtime
+                .block_on(nastra_core::db::restore::apply_restore(&db_path, &plan))
+                .map_err(db_error);
+            let pre_restore = match result {
+                Ok(pre_restore) => pre_restore,
+                Err(e) => {
+                    let _ = writeln!(out, "error: {e}");
+                    return Ok(ExitCode::OperationFailed);
+                }
+            };
+            let _ = writeln!(
+                out,
+                "database restored; previous database saved as {}",
+                pre_restore.display()
+            );
+            // The database itself already passed its health check; a failed
+            // service start only means the operator must bring it up by hand.
+            match std::process::Command::new("systemctl")
+                .args(["start", "nastra-web.service"])
+                .status()
+            {
+                Ok(status) if status.success() => {
+                    let _ = writeln!(out, "nastra-web started");
+                }
+                _ => {
+                    let _ = writeln!(
+                        out,
+                        "warning: could not start nastra-web; start it manually: systemctl start nastra-web.service"
+                    );
+                }
+            }
+            Ok(ExitCode::Ok)
+        }
+    }
+}
+
+/// The destructive admin commands: password reset and module disabling.
+/// These keep mutating the live database, so they still require `--yes` and
+/// migrate the database on open.
+fn mutating_admin_command(
     command: &AdminCommands,
     cli: &Cli,
     out: &mut impl Write,
@@ -336,34 +593,20 @@ fn admin_command(
         );
         return Ok(ExitCode::OperationFailed);
     }
-    // The database must exist at the standard location; a stopped nastra-web
-    // is the caller's responsibility (docs/dependencies.md: single writer).
-    let db_path = std::env::var_os("NASTRA_DB_PATH")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(nastra_core::db::DEFAULT_DB_PATH));
+    let (db_path, _) = admin_db_paths();
     if !db_path.exists() {
         let _ = writeln!(out, "database not found: {}", db_path.display());
         return Ok(ExitCode::OperationFailed);
     }
-    let guard = check_web_stopped();
-    if !guard {
-        let _ = writeln!(
-            out,
-            "refusing: nastra-web appears to be running; stop it first"
-        );
+    if !web_stopped_or_fail(out) {
         return Ok(ExitCode::OperationFailed);
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+    let runtime = admin_runtime()?;
     let result = runtime.block_on(async {
         let db = nastra_core::db::Db::open(&db_path)
             .await
-            .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
-        db.migrate()
-            .await
-            .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+            .map_err(db_error)?;
+        db.migrate().await.map_err(db_error)?;
         match command {
             AdminCommands::ResetPassword { user } => {
                 let password = rpassword::prompt_password("new password: ")
@@ -375,10 +618,7 @@ fn admin_command(
                 }
                 let hash = nastra_core::hash_password(&password)
                     .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
-                let changed = db
-                    .set_password_hash(user, &hash)
-                    .await
-                    .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+                let changed = db.set_password_hash(user, &hash).await.map_err(db_error)?;
                 if changed {
                     Ok(format!("password reset for {user}"))
                 } else {
@@ -388,11 +628,10 @@ fn admin_command(
                 }
             }
             AdminCommands::DisableModule { id } => {
-                db.set_module_enabled(id, false)
-                    .await
-                    .map_err(|e| ClientError::InvalidResponse(e.to_string()))?;
+                db.set_module_enabled(id, false).await.map_err(db_error)?;
                 Ok(format!("module {id} disabled"))
             }
+            _ => unreachable!("only mutating admin commands reach here"),
         }
     });
     match result {
@@ -568,6 +807,40 @@ mod tests {
                 .unwrap()
                 .command,
             Commands::Admin { command: AdminCommands::ResetPassword { user } } if user == "alice"
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "admin", "backup"])
+                .unwrap()
+                .command,
+            Commands::Admin {
+                command: AdminCommands::Backup { path: None }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "admin", "backup", "/var/backups/snap.db"]).unwrap().command,
+            Commands::Admin { command: AdminCommands::Backup { path: Some(p) } }
+                if p == Path::new("/var/backups/snap.db")
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "admin", "export", "/tmp/out.db"]).unwrap().command,
+            Commands::Admin { command: AdminCommands::Export { path } }
+                if path == Path::new("/tmp/out.db")
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "admin", "restore", "plan", "/tmp/b.db"]).unwrap().command,
+            Commands::Admin {
+                command: AdminCommands::Restore { command: RestoreCommands::Plan { file } }
+            } if file == Path::new("/tmp/b.db")
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["nastra", "admin", "restore", "apply"])
+                .unwrap()
+                .command,
+            Commands::Admin {
+                command: AdminCommands::Restore {
+                    command: RestoreCommands::Apply
+                }
+            }
         ));
         assert!(Cli::try_parse_from(["nastra", "unknown"]).is_err());
     }

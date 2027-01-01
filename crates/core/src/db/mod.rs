@@ -9,6 +9,7 @@ pub mod backup;
 pub mod jobs;
 pub mod migrations;
 pub mod notifications;
+pub mod restore;
 pub mod sessions;
 pub mod settings;
 pub mod sync;
@@ -20,7 +21,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, MutexGuard};
 
-pub use backup::{BackupKind, backup_before_migration, backup_db, daily_backup};
+pub use backup::{
+    BackupKind, backup_before_migration, backup_before_restore, backup_db, daily_backup,
+    export_backup, file_fingerprint, verify_backup_file,
+};
 pub use jobs::JobRecord;
 pub use migrations::{MIGRATIONS, Migration};
 pub use notifications::NotificationRecord;
@@ -51,6 +55,8 @@ pub enum DbError {
     },
     #[error("unsupported schema version {version}: {detail}")]
     Schema { version: u32, detail: String },
+    #[error("restore failed: {0}")]
+    Restore(String),
 }
 
 /// Outcome of opening and migrating a database.
