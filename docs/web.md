@@ -17,8 +17,9 @@
 | 服务端数据 | TanStack Query |
 | 窗口状态 | Zustand |
 | 多语言 | i18next（中文、英文） |
-| API 客户端 | `@nastra/api`，类型与 `docs/api.md` 对齐 |
+| API 客户端 | `@nastra/api`，类型与 `docs/api.md` 对齐，含全量错误码解析（`errors.ts`） |
 | 操作反馈 | sonner（成功／失败 toast，由 `@nastra/ui` 导出，外壳挂载 `<Toaster />`） |
+| 加载与错误状态 | `@nastra/ui` 的 `LoadingState` / `ErrorState` / `EmptyState`，文案由外壳 `StateTranslatorProvider` 注入 |
 
 sonner 目前保持默认外观，不接设计系统 token 与深浅主题，样式统一以后再考虑。窗口拖拽缩放目前是外壳内置实现，暂未引入 react-rnd；长列表虚拟化（TanStack Virtual）和终端（xterm.js）随对应模块需要再引入。
 

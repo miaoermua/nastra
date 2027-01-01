@@ -452,6 +452,12 @@ Passkey 注册（`navigator.credentials.create`）不在登录页，在「设置
 
 - **操作反馈（toast）**：服务启停、壁纸上传与刷新、共享计划应用、模块开关、Passkey／2FA／会话／设备令牌等写操作的成功与失败用 sonner 提示，由 `@nastra/ui` 导出 `toast`、外壳挂载 `<Toaster />`；通知抽屉里的标记已读与清空只在失败时提示，避免高频噪弹。sonner 保持默认外观，不接设计系统 token 与主题，样式统一留待后续。
 
+## 加载、空态与错误
+
+- `@nastra/ui` 提供 `LoadingState`、`ErrorState`、`EmptyState`，外壳通过 `StateTranslatorProvider` 注入 `t` 让标签跟随语言，不额外引入 i18next 依赖。所有应用、设置各节、小组件、通知抽屉与模块懒加载兜底统一使用这组状态；查询失败提供「重试」，日志的历史记录加载失败可单独重试而不中断实时流。
+- `@nastra/api` 的 `ERROR_CODES` 与协议和 `docs/api.md` 完全对齐（17 个码，含 `INTERNAL`、`TWO_FACTOR_REQUIRED`、`NOT_IMPLEMENTED`、`PATH_NOT_ALLOWED`、`FILE_NOT_FOUND`、`TARGET_EXISTS`）。`apiErrorTitle` / `apiErrorDetail` / `apiErrorText` 只按 `code` 选中文案，不解析服务端 `message`；未知码保留原始 `code` 并显示服务端详情，HTTP 无 JSON 时按状态码兜底到对应码，网络异常显示「无法连接到服务器」。
+- 所有查询遇到 `UNAUTHORIZED` / `TWO_FACTOR_REQUIRED` 时由查询缓存统一跳回 `/login`；`RATE_LIMITED`、`PLAN_STALE`、`MODULE_UNAVAILABLE` 等各自显示对应的可操作文案。资源监视器与桌面小组件共用的轮询把错误存成 `{ code, message }`，按码翻译后展示。
+
 ## 图标库
 
 选 **lucide-react**。理由：MIT；与 shadcn/ui 同生态，风格一致；ESM 按需 tree-shaking；自带 TS 类型。
