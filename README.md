@@ -32,6 +32,7 @@ Nastra = NAS + Strata（层）。
 - [权限与角色](docs/access.md)
 - [安装、升级与卸载](docs/setup.md)
 - [配置布局](docs/config.md)
+- [致谢与参考来源](docs/acknowledgments.md)
 - [路线图](docs/roadmap.md)
 - [协作方式](CONTRIBUTING.md)
 

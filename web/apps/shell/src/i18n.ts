@@ -105,6 +105,10 @@ const resources = {
         wallpaper: "壁纸…",
         resetLayout: "重置布局",
         logout: "锁定 / 退出登录",
+        about: "关于 Nastra",
+        aboutBody:
+          "Nastra v0.1.0-dev，以 GPL-3.0 发布。\n\n在 systemd/journald 接入、存储挂载与共享等实现上参考了以下开源项目的公开实践，特此致谢：\n· RyNAS（github.com/rylos/rynas，AGPL-3.0）\n· DebNAS（github.com/kekylin/debnas，GPL-3.0）\n\n界面形态另参考了 CasaOS、OS.js 的公开设计语言，未复制其代码。",
+        close: "关闭",
       },
       resourcemonitor: {
         title: "资源监视器",
@@ -551,6 +555,10 @@ const resources = {
         wallpaper: "Wallpaper…",
         resetLayout: "Reset layout",
         logout: "Lock / sign out",
+        about: "About Nastra",
+        aboutBody:
+          "Nastra v0.1.0-dev, released under GPL-3.0.\n\nThe systemd/journald integration, storage mounting and share handling reference the public practices of the following open-source projects, with thanks:\n· RyNAS (github.com/rylos/rynas, AGPL-3.0)\n· DebNAS (github.com/kekylin/debnas, GPL-3.0)\n\nThe interface additionally draws on the public design language of CasaOS and OS.js; no code was copied from them.",
+        close: "Close",
       },
       resourcemonitor: {
         title: "Resource monitor",

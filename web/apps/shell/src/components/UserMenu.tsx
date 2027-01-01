@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Check, Languages, LogOut, Palette, RotateCcw, User } from "lucide-react";
+import { Check, Info, Languages, LogOut, Palette, RotateCcw, User } from "lucide-react";
 import { useApiClient } from "@nastra/api";
 import { cn } from "@nastra/ui";
 import { useAppActions } from "../hooks/useAppActions";
@@ -32,6 +32,7 @@ export function UserMenu({
   const { theme, setTheme } = useTopBarStore();
   const resetLayout = useShellStore((state) => state.resetLayout);
   const [open, setOpen] = useState(false);
+  const [about, setAbout] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<{
     left: number;
@@ -184,6 +185,22 @@ export function UserMenu({
             </button>
 
             <hr className="my-1 border-black/10 dark:border-white/10" />
+
+            <button
+              type="button"
+              role="menuitem"
+              aria-expanded={about}
+              onClick={() => setAbout((value) => !value)}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+            >
+              <Info size={14} className="text-zinc-500" />
+              {t("userMenu.about")}
+            </button>
+            {about && (
+              <div className="mx-1 mb-1 rounded-lg bg-black/[0.04] p-2 leading-relaxed whitespace-pre-wrap text-[10px] text-zinc-600 dark:bg-white/[0.06] dark:text-zinc-300">
+                {t("userMenu.aboutBody")}
+              </div>
+            )}
 
             <button
               type="button"
