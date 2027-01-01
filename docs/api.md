@@ -47,7 +47,7 @@ Web、CLI 和独立的客户端都只使用这套 API，没有私有接口。
 
 以下操作必须走计划流程，其他操作直接执行：
 
-- 格式化、分区、创建或修改存储池
+- 格式化（v0.2 已实现，见「格式化」）、分区、创建或修改存储池
 - 回滚或删除快照
 - 系统升级
 - 从备份恢复
@@ -298,7 +298,7 @@ v0.1 没有这类操作。流程：
 | GET | `/api/v1/storage/disks/{name}/smart` | 单块物理盘的完整解析 SMART 报告（见「电源管理与 SMART」）；`name` 为内核设备名（如 `sda`、`nvme0n1`） |
 | GET | `/api/v1/storage/arrays` | `{ "arrays": [{ "id", "name", "kind", "level"?, "state", "members", "size_bytes" }] }`，`kind` 为 `mdadm`／`zfs`／`btrfs` |
 | GET | `/api/v1/storage/filesystems` | `{ "filesystems": [{ "device", "mountpoint", "fstype", "size_bytes", "used_bytes", "mounted" }] }`；合并 `findmnt`（已挂载，含用量）与 `lsblk`（识别出文件系统但未挂载的分区/LVM/整盘，`mounted: false`、`used_bytes: 0`），伪文件系统（proc/tmpfs/overlay/squashfs 等）按 fstype 黑名单过滤 |
-| GET | `/api/v1/network/interfaces` | `{ "interfaces": [{ "name", "state", "mac"?, "addresses": ["192.168.1.10/24"], "vlans": [{ "id", "name" }] }] }` |
+| GET | `/api/v1/network/interfaces` | `{ "interfaces": [{ "name", "state", "mac"?, "addresses": ["192.168.1.10/24"], "ipv4": ["192.168.1.10/24"], "ipv6": ["fe80::1/64"], "vlans": [{ "id", "name" }] }] }`；`addresses` 是 v4+v6 平铺列表（v4 在前），`ipv4`/`ipv6` 按 `ip -j addr show` 的 `addr_info[].family`（`inet`/`inet6`）分类；数据来自 `ip -j -d addr show`（`-d` 才带 `linkinfo`，VLAN id 取自 `linkinfo.info_data.id`，VLAN 子接口同时出现在自己的行和父接口的 `vlans` 里） |
 | GET | `/api/v1/network/firewall` | `{ "backend", "rules": [{ "name", "port"?, "protocol"?, "allowed" }] }` |
 | GET | `/api/v1/network/certificates` | `{ "certificates": [{ "domain", "issuer", "expires_at", "auto_renew", "acme" }] }` |
 | GET | `/api/v1/network/proxy` | `{ "http_proxy"?, "https_proxy"?, "no_proxy": ["localhost", ".lan"] }` |
@@ -433,6 +433,39 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 - 错误映射：`mount`/`umount` 非零退出或超时 → `502` + `INTERNAL`（卸载的 message 提示挂载点可能正被占用），Job 记失败并带上原因；`lsblk`/`findmnt` 不可用或输出不可解析 → `503` + `UNSUPPORTED`；请求体非法 → `400` + `INVALID_REQUEST`。
 - **已记录的决定：只做临时挂载。** 不写 `/etc/fstab`，不持久化，卸载或重启后挂载消失；需要开机自动挂载时由用户自行配置 fstab。
 
+## 格式化
+
+块设备的格式化（v0.2 已实现）。格式化是破坏性操作，走计划流程（见「危险操作」），权限 `storage.disks.write`（仅管理员），写操作校验 `x-nastra-csrf`。格式化必然经过 `wipefs -a` 清除旧签名，再经过 `mkfs.<fstype>` 创建文件系统；Nastra 不自己写裸设备镜像。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/storage/format/status` | `{ "status": "ready" \| "unmanaged", "privileged": true \| false, "supported_types": ["ext4", …], "reason"? }` |
+| POST | `/api/v1/storage/format/plan` | `{ "device": "/dev/sdb1", "fstype": "ext4", "label"?, "confirm": "sdb1" }` → `{ "plan_id", "expires_at", "action": "storage.format", "device", "fstype", "label", "steps", "impact", "fingerprint" }` |
+| POST | `/api/v1/storage/format/apply` | `{ "plan_id", "device", "fstype", "label"?, "confirm": "sdb1" }` → `{ "ok": true, "job_id", "device", "fstype", "formatted": true }` |
+
+状态词汇（与「挂载与卸载」一致）：
+
+- `ready`：进程是 root，且至少一个 `mkfs` 命令可用（`mkfs.ext4` / `mkfs.xfs` / `mkfs.btrfs` / `mkfs.vfat`）。
+- `unmanaged`：**已记录的状态，不是错误**。权限不足时 `reason` 写明 `nastra-web is not running as root`；没有任何 mkfs 时 `reason` 写明 `no mkfs command is available`。GET 始终返回 200；plan/apply 返回 `409` + `UNSUPPORTED`。
+
+格式化策略（兜底规则，参考公开实践，见 docs/acknowledgments.md）：
+
+- **二次确认**：`confirm` 必须等于设备名（如 `sdb1`），不匹配返回 `400 INVALID_REQUEST`。plan 与 apply 都要求，apply 重新校验。
+- **只读设备拒绝**：内核 ro 标志（`/sys/block/<dev>/ro` 为 1）或写保护的 USB 设备返回 `409 INVALID_REQUEST`（`device is read-only or write-protected`）。只读文件系统上的 mkfs 会半途失败或损坏设备，绝不尝试。
+- **USB 设备额外规则**（外接设备策略）：容量低于 1 GB 拒绝（`device is smaller than the minimum format size`）；USB 且容量低于最小值视为仍在初始化（`device is still initializing`）。
+- **休眠盘不唤醒**：电源状态用 `smartctl -n standby` 探测（退出码 2 表示待机），待机/睡眠盘拒绝（`device is asleep; formatting must not wake it`），绝不为了格式化而 spin-up。
+- **系统盘拒绝**：设备挂载了 `/`（或与根文件系统源相同）返回 `409`（`device carries the system filesystem`）。
+- **已挂载拒绝**：设备或其分区有挂载点返回 `409`（`device is mounted; unmount it before formatting`）。
+- **设备身份防漂移**：plan 时记录序列号与容量，apply 时重新读取并比对；设备重新编号（`/dev/sdb` → `/dev/sdc`）或序列号/容量变化会让指纹不同，返回 `409` + `PLAN_STALE`。
+
+计划 → 确认（TTL 10 分钟）：
+
+- plan 把 `device`、`fstype`、`label` 与实时状态（序列号、容量、挂载、ro 标志）一起放进指纹（`format:<device>:<size>:<serial>:<fstype>:<label>:<mounted|unmounted>:<ro|rw|unknown>`），响应原样带出 `device`/`fstype`/`label`/`fingerprint`。
+- apply 重新提交同一份 payload 并重新校验：设备、类型、标签或实时状态任一变化都会让指纹不同，返回 `409` + `PLAN_STALE`；未知或已消费的 plan 返回 `404 INVALID_REQUEST`；action 或 target 与 plan 不符返回 `400 INVALID_REQUEST`。
+- 执行 `wipefs -a -- <device>` 然后 `mkfs.<fstype> [-L <label>] -- <device>`；结果记入 Job（`storage.format` 的目标是设备）。wipefs 或 mkfs 非零退出/超时 → `502` + `INTERNAL`（`format failed`），Job 记失败并带上原因。
+- 标签校验：可打印 ASCII、无控制字符、最多 32 字符；不合法返回 `400`。
+- 支持的文件系统类型白名单：`ext4`、`xfs`、`btrfs`、`vfat`；其它类型返回 `400`（`unsupported filesystem type`），不盲目转发给 mkfs。
+
 ## 壁纸（v0.3）
 
 桌面壁纸由外壳渲染，选用哪个来源写在客户端设置存储 `settings.desktop.wallpaper.light` / `.dark`（见[设计规范](design.md)「壁纸与桌面装饰」）。服务端负责 Bing 每日图片的抓取与缓存、上传文件的存储与文件服务。以下端点都要求已登录；`POST` 端点校验 `x-nastra-csrf`（与所有写操作相同）。
@@ -516,6 +549,7 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 | `SERVICE_NOT_FOUND` | 模块、服务或任务不存在 |
 | `UNAUTHORIZED` / `FORBIDDEN` | 未认证 / 权限不足 |
 | `INVALID_REQUEST` | 请求体或参数非法 |
+| `INTERNAL` | 服务器内部错误（无 JSON `code` 的非正常响应兜底） |
 | `UNSUPPORTED` | 该主机不具备此能力 |
 | `RATE_LIMITED` | 认证尝试过于频繁 |
 | `TWO_FACTOR_REQUIRED` | 账号启用了 2FA，请求缺少或带错了 `code`（登录响应用 `status: "two_factor_required"` 表达第一步，不抛错） |
