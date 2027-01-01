@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Fingerprint } from "lucide-react";
 import { Button, Card, CardBody, CardHeader } from "@nastra/ui";
+import { DesktopWallpaper } from "./DesktopWallpaper";
 import {
   ApiError,
   authenticateWithPasskey,
@@ -88,8 +89,13 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex h-full items-center justify-center bg-zinc-50 p-4 dark:bg-zinc-950">
-      <Card className="w-full max-w-sm">
+    <div className="relative flex h-full items-center justify-center p-4">
+      {/* Same wallpaper as the desktop (public endpoints); the card floats
+          on top, desktop-OS style. */}
+      <div className="absolute inset-0 -z-10">
+        <DesktopWallpaper />
+      </div>
+      <Card className="w-full max-w-sm border-black/[0.06] bg-white/85 shadow-xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/85">
         <CardHeader>
           <h1 className="text-sm font-semibold">{t("login.title")}</h1>
         </CardHeader>
