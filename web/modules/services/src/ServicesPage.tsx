@@ -6,7 +6,7 @@ import {
   type ServiceUnit,
   type UnitAction,
 } from "@nastra/api";
-import { Badge, Button, Card, CardBody, CardHeader } from "@nastra/ui";
+import { Badge, Button, Card, CardBody, CardHeader, toast } from "@nastra/ui";
 
 const ACTIONS: UnitAction[] = ["start", "stop", "restart", "enable", "disable"];
 
@@ -53,7 +53,11 @@ export function ServicesPage() {
   const actionMutation = useMutation({
     mutationFn: ({ name, action }: { name: string; action: UnitAction }) =>
       api.post<unknown>(`/api/v1/modules/services/units/${encodeURIComponent(name)}/${action}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["services", "units"] }),
+    onSuccess: () => {
+      toast.success(t("toast.success"));
+      void queryClient.invalidateQueries({ queryKey: ["services", "units"] });
+    },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const units = unitsQuery.data ?? [];
