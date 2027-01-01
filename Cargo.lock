@@ -1708,7 +1708,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nastra-agent"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "libc",
  "nastra-protocol",
@@ -1723,7 +1723,7 @@ dependencies = [
 
 [[package]]
 name = "nastra-cli"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "clap",
  "nastra-core",
@@ -1735,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "nastra-core"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "argon2",
  "base64",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "nastra-files"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "clap",
  "libc",
@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "nastra-module-hello"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "axum",
  "hyper",
@@ -1782,7 +1782,7 @@ dependencies = [
 
 [[package]]
 name = "nastra-module-sdk"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "serde",
  "tempfile",
@@ -1792,7 +1792,7 @@ dependencies = [
 
 [[package]]
 name = "nastra-platform"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "nastra-core",
  "serde",
@@ -1803,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "nastra-protocol"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "serde",
  "serde_json",
@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "nastra-web"
-version = "0.2.7"
+version = "0.2.20"
 dependencies = [
  "axum",
  "base64",
