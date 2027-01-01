@@ -17,7 +17,7 @@ use nastra_core::db::{Db, DbError, JobRecord, SessionRecord};
 use nastra_core::{LoginLimiter, PlanStore};
 use nastra_module_sdk::{Manifest, ManifestError};
 use nastra_platform::capability::{CapabilityRegistry, HostProbe, ProbeEvaluator};
-use nastra_platform::{MountHost, SystemMountHost};
+use nastra_platform::{FormatHost, MountHost, SystemFormatHost, SystemMountHost};
 use nastra_protocol::{
     Event, Job, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState, ModuleSummary,
     ServiceUnit, SystemInfo,
@@ -215,6 +215,9 @@ pub struct AppState {
     /// state — and every clone of it, the router included — share the inner
     /// Arc.
     pub mounts: Arc<RwLock<Arc<dyn MountHost>>>,
+    /// Format host (wipefs/mkfs on a real host, a mock in tests). Same
+    /// nesting as `mounts` so tests can swap it after the state is built.
+    pub formats: Arc<RwLock<Arc<dyn FormatHost>>>,
     /// Desktop wallpaper cache and uploads (Bing daily image, user files).
     pub wallpaper: WallpaperService,
 }
@@ -369,6 +372,9 @@ impl AppState {
             module_sock_dir: std::env::var_os(crate::modules_proxy::MODULE_SOCK_DIR_ENV)
                 .map(std::path::PathBuf::from),
             mounts: Arc::new(RwLock::new(Arc::new(SystemMountHost) as Arc<dyn MountHost>)),
+            formats: Arc::new(RwLock::new(
+                Arc::new(SystemFormatHost) as Arc<dyn FormatHost>
+            )),
             wallpaper: WallpaperService::new(wallpaper::default_dir()),
         };
         state.load_module_intent().await?;
@@ -500,6 +506,17 @@ impl AppState {
     /// Swap the mount host (tests install a mock so no real `mount` runs).
     pub fn set_mount_host(&self, host: Arc<dyn MountHost>) {
         *self.mounts.write().unwrap() = host;
+    }
+
+    /// Snapshot of the format host (shared by every clone of this state).
+    pub fn format_host(&self) -> Arc<dyn FormatHost> {
+        self.formats.read().unwrap().clone()
+    }
+
+    /// Swap the format host (tests install a mock so no real `wipefs`/`mkfs`
+    /// runs).
+    pub fn set_format_host(&self, host: Arc<dyn FormatHost>) {
+        *self.formats.write().unwrap() = host;
     }
 
     fn log(timestamp: u64, unit: &str, priority: u8, message: &str) -> LogEntry {

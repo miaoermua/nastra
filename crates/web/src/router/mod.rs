@@ -7,7 +7,9 @@
 
 pub mod auth_tokens;
 pub mod files;
+pub mod format;
 pub mod mounts;
+pub mod network;
 pub mod notifications;
 pub mod power;
 pub mod resources;
@@ -39,6 +41,8 @@ pub const PERM_POWER_READ: &str = "system.power.read";
 pub const PERM_POWER_MANAGE: &str = "system.power.manage";
 pub const PERM_STORAGE_READ: &str = "storage.disks.read";
 pub const PERM_STORAGE_WRITE: &str = "storage.disks.write";
+/// Network status (interfaces/addresses): readable by ordinary users.
+pub const PERM_NETWORK_READ: &str = "system.network.read";
 pub const PERM_NOTIFICATIONS_READ: &str = "notifications.read";
 pub const PERM_NOTIFICATIONS_WRITE: &str = "notifications.write";
 pub const PERM_FILES_READ: &str = "files.read";
@@ -62,6 +66,8 @@ pub fn routes() -> Router<AppState> {
         .merge(storage::routes())
         .merge(shares::routes())
         .merge(mounts::routes())
+        .merge(format::routes())
+        .merge(network::routes())
 }
 
 /// Map a database failure onto the shared error body.

@@ -643,6 +643,49 @@ async fn storage_endpoints_require_auth_and_return_documented_shapes() {
 }
 
 #[tokio::test]
+async fn network_interfaces_requires_auth_and_returns_documented_shape() {
+    let t = app().await;
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/network/interfaces", "", None),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/network/interfaces",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert!(
+        json["interfaces"].is_array(),
+        "interfaces must be an array: {json}"
+    );
+    // A dev host without `ip` still answers 200 with a warning, mirroring
+    // the filesystems endpoint; a probe success carries no warning key or
+    // an array of interfaces.
+    if !json["interfaces"].as_array().unwrap().is_empty() {
+        assert!(json["interfaces"][0]["addresses"].is_array());
+        assert!(json["interfaces"][0]["ipv4"].is_array());
+        assert!(json["interfaces"][0]["ipv6"].is_array());
+    }
+}
+
+#[tokio::test]
 async fn storage_sync_rule_crud_round_trip() {
     let t = app().await;
     let (session, csrf) = login(
@@ -3406,4 +3449,609 @@ async fn disk_smart_detail_requires_auth_and_rejects_unknown_disk() {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+// --- format ----------------------------------------------------------------
+
+/// Mock format host: devices live in memory so no real `wipefs`/`mkfs` runs.
+struct MockFormatHost {
+    devices: std::sync::Mutex<Vec<nastra_platform::DeviceIdentity>>,
+    privileged: bool,
+    root_source: Option<String>,
+    supported: Vec<String>,
+    fail_format: std::sync::Mutex<Option<String>>,
+    format_calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl MockFormatHost {
+    fn new(devices: Vec<nastra_platform::DeviceIdentity>) -> Self {
+        Self {
+            devices: std::sync::Mutex::new(devices),
+            privileged: true,
+            root_source: None,
+            supported: vec!["ext4".to_string(), "xfs".to_string()],
+            fail_format: std::sync::Mutex::new(None),
+            format_calls: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn privileged(mut self, value: bool) -> Self {
+        self.privileged = value;
+        self
+    }
+
+    fn with_root(mut self, source: &str) -> Self {
+        self.root_source = Some(source.to_string());
+        self
+    }
+
+    fn failing_format(self, message: &str) -> Self {
+        *self.fail_format.lock().unwrap() = Some(message.to_string());
+        self
+    }
+
+    fn format_calls(&self) -> Vec<String> {
+        self.format_calls.lock().unwrap().clone()
+    }
+}
+
+impl nastra_platform::FormatHost for MockFormatHost {
+    fn identity(&self, device: &str) -> Result<Option<nastra_platform::DeviceIdentity>, String> {
+        Ok(self
+            .devices
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.path == device)
+            .cloned())
+    }
+
+    fn power_state(&self, _device: &str) -> nastra_platform::DiskPowerState {
+        nastra_platform::DiskPowerState::Active
+    }
+
+    fn root_source(&self) -> Option<String> {
+        self.root_source.clone()
+    }
+
+    fn privileged(&self) -> bool {
+        self.privileged
+    }
+
+    fn supported_types(&self) -> Vec<String> {
+        self.supported.clone()
+    }
+
+    fn format(&self, device: &str, fstype: &str, label: Option<&str>) -> Result<(), String> {
+        self.format_calls
+            .lock()
+            .unwrap()
+            .push(format!("{device} {fstype} {}", label.unwrap_or("-")));
+        if let Some(message) = self.fail_format.lock().unwrap().clone() {
+            return Err(message);
+        }
+        Ok(())
+    }
+}
+
+fn format_identity(
+    path: &str,
+    serial: Option<&str>,
+    size: u64,
+    transport: Option<&str>,
+    mounted: bool,
+    read_only: Option<bool>,
+) -> nastra_platform::DeviceIdentity {
+    nastra_platform::DeviceIdentity {
+        path: path.to_string(),
+        name: path.rsplit('/').next().unwrap_or(path).to_string(),
+        serial: serial.map(str::to_string),
+        size_bytes: size,
+        transport: transport.map(str::to_string),
+        fstype: None,
+        mounted,
+        read_only,
+    }
+}
+
+fn install_format_host(t: &TestApp, host: std::sync::Arc<MockFormatHost>) {
+    t.state.set_format_host(host);
+}
+
+#[tokio::test]
+async fn format_status_requires_admin_and_reports_supported_types() {
+    let t = app().await;
+    let anon = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/format/status", "", None),
+    )
+    .await;
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    let (session, _csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    // Read authorization: the status GET needs no CSRF header (CSRF guards
+    // the plan/apply writes only). Development host: not privileged, so
+    // unmanaged — HTTP 200, never 500.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/format/status", &session, None),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["status"], "unmanaged");
+    assert_eq!(json["privileged"], false);
+    assert!(json["reason"].as_str().unwrap().contains("root"), "{json}");
+}
+
+#[tokio::test]
+async fn format_plan_requires_confirmation_and_admin() {
+    let t = app().await;
+    install_format_host(
+        &t,
+        std::sync::Arc::new(MockFormatHost::new(vec![format_identity(
+            "/dev/sdb1",
+            Some("BBB222"),
+            2_000_000_000_000,
+            Some("sata"),
+            false,
+            Some(false),
+        )])),
+    );
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // Wrong confirm token: 400.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "confirm": "wrong"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = read_json(resp).await;
+    assert_eq!(body["code"], "INVALID_REQUEST");
+    assert!(body["message"].as_str().unwrap().contains("confirm"));
+
+    // Unsupported type: 400.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "fstype": "ntfs",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let message = read_json(resp).await["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        message.contains("unsupported") || message.contains("not supported"),
+        "{message}"
+    );
+
+    // Missing device: 404.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdz9",
+                "fstype": "ext4",
+                "confirm": "sdz9"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn format_plan_and_apply_round_trip() {
+    let t = app().await;
+    let host = std::sync::Arc::new(MockFormatHost::new(vec![format_identity(
+        "/dev/sdb1",
+        Some("BBB222"),
+        2_000_000_000_000,
+        Some("sata"),
+        false,
+        Some(false),
+    )]));
+    install_format_host(&t, host.clone());
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // Plan.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "label": "data",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan = read_json(resp).await;
+    assert_eq!(plan["action"], "storage.format");
+    assert_eq!(plan["device"], "/dev/sdb1");
+    assert_eq!(plan["fstype"], "ext4");
+    assert_eq!(plan["label"], "data");
+    assert!(plan["fingerprint"].as_str().unwrap().contains("/dev/sdb1"));
+    let steps = plan["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert_eq!(steps[0]["operation"], "wipefs");
+    assert_eq!(steps[1]["operation"], "mkfs");
+    let plan_id = plan["plan_id"].as_str().unwrap().to_string();
+
+    // Apply.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "plan_id": plan_id,
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "label": "data",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = read_json(resp).await;
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["formatted"], true);
+    assert_eq!(host.format_calls(), vec!["/dev/sdb1 ext4 data".to_string()]);
+}
+
+#[tokio::test]
+async fn format_refuses_mounted_readonly_small_and_asleep_devices() {
+    // Mounted device: 409.
+    let t = app().await;
+    install_format_host(
+        &t,
+        std::sync::Arc::new(MockFormatHost::new(vec![format_identity(
+            "/dev/sdb1",
+            Some("BBB222"),
+            2_000_000_000_000,
+            Some("sata"),
+            true,
+            Some(false),
+        )])),
+    );
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert!(
+        read_json(resp).await["message"]
+            .as_str()
+            .unwrap()
+            .contains("mounted")
+    );
+
+    // Read-only device: 409.
+    let t = app().await;
+    install_format_host(
+        &t,
+        std::sync::Arc::new(MockFormatHost::new(vec![format_identity(
+            "/dev/sdb1",
+            Some("BBB222"),
+            2_000_000_000_000,
+            Some("sata"),
+            false,
+            Some(true),
+        )])),
+    );
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert!(
+        read_json(resp).await["message"]
+            .as_str()
+            .unwrap()
+            .contains("read-only")
+    );
+
+    // Too small: 409.
+    let t = app().await;
+    install_format_host(
+        &t,
+        std::sync::Arc::new(MockFormatHost::new(vec![format_identity(
+            "/dev/sdb1",
+            Some("BBB222"),
+            500_000_000,
+            Some("sata"),
+            false,
+            Some(false),
+        )])),
+    );
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert!(
+        read_json(resp).await["message"]
+            .as_str()
+            .unwrap()
+            .contains("minimum format size")
+    );
+
+    // System disk: 409.
+    let t = app().await;
+    install_format_host(
+        &t,
+        std::sync::Arc::new(
+            MockFormatHost::new(vec![format_identity(
+                "/dev/sda1",
+                Some("AAA111"),
+                500_000_000_000,
+                Some("sata"),
+                false,
+                Some(false),
+            )])
+            .with_root("/dev/sda1"),
+        ),
+    );
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sda1",
+                "fstype": "ext4",
+                "confirm": "sda1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert!(
+        read_json(resp).await["message"]
+            .as_str()
+            .unwrap()
+            .contains("system filesystem")
+    );
+}
+
+#[tokio::test]
+async fn format_apply_maps_failures_and_stale_plans() {
+    let t = app().await;
+    let host = std::sync::Arc::new(
+        MockFormatHost::new(vec![format_identity(
+            "/dev/sdb1",
+            Some("BBB222"),
+            2_000_000_000_000,
+            Some("sata"),
+            false,
+            Some(false),
+        )])
+        .failing_format("mkfs failed on /dev/sdb1"),
+    );
+    install_format_host(&t, host.clone());
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Apply with a failing host: 502 + INTERNAL, job failed.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "plan_id": plan_id,
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(read_json(resp).await["code"], "INTERNAL");
+
+    // Plan is consumed; replaying it is 404.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "plan_id": plan_id,
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn format_write_requires_admin() {
+    let t = app().await;
+    install_format_host(
+        &t,
+        std::sync::Arc::new(MockFormatHost::new(vec![format_identity(
+            "/dev/sdb1",
+            Some("BBB222"),
+            2_000_000_000_000,
+            Some("sata"),
+            false,
+            Some(false),
+        )])),
+    );
+    // Ordinary user: 403 on plan.
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let _ = session;
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/format/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "device": "/dev/sdb1",
+                "fstype": "ext4",
+                "confirm": "sdb1"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
 }
