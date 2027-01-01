@@ -7,7 +7,8 @@
   "types": "src/index.tsx",
   "exports": {
     ".": "./src/index.tsx",
-    "./store": "./src/store.ts"
+    "./store": "./src/store.ts",
+    "./nav": "./src/nav.tsx"
   },
   "scripts": {
     "build": "tsc --noEmit",

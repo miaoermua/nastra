@@ -11,7 +11,24 @@ import { persist } from "zustand/middleware";
 export const SETTINGS_STORAGE_KEY = "nastra.settings";
 
 /** Widget ids shipped by the shell, in the order the settings list shows them. */
-export const WIDGET_IDS = ["system", "modules"] as const;
+export const WIDGET_IDS = [
+  "status",
+  "network",
+  "disk_io",
+  "space",
+  "system",
+  "modules",
+] as const;
+export type WidgetId = (typeof WIDGET_IDS)[number];
+
+/**
+ * Window chrome mode (设置 → 桌面 → 窗口模式). Both modes are familiar
+ * ("habit") layouts sharing the same theme tokens; only the titlebar controls
+ * differ: classic = icon buttons on the right, modern = traffic lights on the
+ * left.
+ */
+export const WINDOW_MODES = ["classic", "modern"] as const;
+export type WindowMode = (typeof WINDOW_MODES)[number];
 
 /* ── Wallpaper (settings.desktop.wallpaper, docs/design.md) ───────────── */
 
@@ -56,13 +73,6 @@ export interface VideoWallpaperConfig {
   /** Poster frame URL returned by the upload endpoint, when one exists. */
   poster?: string | null;
   name?: string;
-}
-
-/** Solid colour or CSS gradient in `value` (docs/design.md table). */
-export interface ColorWallpaperConfig {
-  type: "color";
-  /** CSS background value: a colour or a `linear-gradient(...)` string. */
-  value: string;
 }
 
 /** Built-in CSS wallpapers (docs/design.md v0.6 "壁纸系统"). */
@@ -113,23 +123,24 @@ export type WallpaperConfig =
   | BingWallpaperConfig
   | ImageWallpaperConfig
   | VideoWallpaperConfig
-  | ColorWallpaperConfig
   | PresetWallpaperConfig
   | DecorWallpaperConfig;
 
-/** Per-theme wallpaper slots; the shell picks one from `prefers-color-scheme`. */
-export interface WallpaperSettings {
-  light: WallpaperConfig;
-  dark: WallpaperConfig;
+/** Legacy wallpapers removed in favor of a single theme-agnostic config. */
+export const WALLPAPER_TYPES = ["bing", "image", "video", "preset", "decor"] as const;
+
+export function isWallpaperConfig(value: unknown): value is WallpaperConfig {
+  if (!value || typeof value !== "object") return false;
+  const type = (value as { type?: unknown }).type;
+  return typeof type === "string" && (WALLPAPER_TYPES as readonly string[]).includes(type);
 }
 
 export const DEFAULT_DECOR_BACKDROP = "linear-gradient(135deg, #0f172a 0%, #1e293b 100%)";
-export const DEFAULT_GRADIENT = "linear-gradient(135deg, #667eea 0%, #764ba2 100%)";
 
-/** Bing daily image is the default source for both themes. */
-export const DEFAULT_WALLPAPER: WallpaperSettings = {
-  light: { type: "bing", resolution: "1920x1080" },
-  dark: { type: "bing", resolution: "1920x1080" },
+/** Bing daily image is the default wallpaper (one config, follows the theme). */
+export const DEFAULT_WALLPAPER: WallpaperConfig = {
+  type: "bing",
+  resolution: "1920x1080",
 };
 
 export function defaultDecorConfig(): DecorWallpaperConfig {
@@ -153,8 +164,6 @@ export function defaultWallpaperFor(source: WallpaperConfig["type"]): WallpaperC
       return { type: "image", url: "", fit: "cover" };
     case "video":
       return { type: "video", url: "", fit: "cover", poster: null };
-    case "color":
-      return { type: "color", value: "#1e293b" };
     case "preset":
       return { type: "preset", preset: "paper", blur: false, vignette: false };
     case "decor":
@@ -164,26 +173,35 @@ export function defaultWallpaperFor(source: WallpaperConfig["type"]): WallpaperC
 
 export interface ClientSettings {
   /** settings.widgets.enabled[] — widget ids shown on the desktop. */
-  widgets: { enabled: string[] };
+  widgets: { enabled: string[]; collapsed: boolean };
   desktop: {
     /** settings.desktop.customIcons[appId] = url */
     customIcons: Record<string, string>;
-    /** settings.desktop.wallpaper.light / .dark */
-    wallpaper: WallpaperSettings;
+    /** settings.desktop.wallpaper — one config for light and dark */
+    wallpaper: WallpaperConfig;
+    /** settings.desktop.windowMode — classic | modern titlebar */
+    windowMode: WindowMode;
   };
 }
 
 export const DEFAULT_SETTINGS: ClientSettings = {
-  widgets: { enabled: [...WIDGET_IDS] },
-  desktop: { customIcons: {}, wallpaper: DEFAULT_WALLPAPER },
+  widgets: { enabled: [...WIDGET_IDS], collapsed: false },
+  desktop: {
+    customIcons: {},
+    wallpaper: DEFAULT_WALLPAPER,
+    windowMode: "modern",
+  },
 };
 
 interface SettingsStoreState extends ClientSettings {
   setWidgetEnabled: (id: string, enabled: boolean) => void;
   toggleWidget: (id: string) => void;
+  setWidgetsCollapsed: (collapsed: boolean) => void;
   setCustomIcon: (appId: string, url: string | null) => void;
-  /** Write the wallpaper config for one theme slot (light or dark). */
-  setWallpaper: (slot: ThemeName, config: WallpaperConfig) => void;
+  /** Replace the single wallpaper config. */
+  setWallpaper: (config: WallpaperConfig) => void;
+  /** Switch the window titlebar mode (classic / modern). */
+  setWindowMode: (mode: WindowMode) => void;
 }
 
 export const useSettingsStore = create<SettingsStoreState>()(
@@ -194,15 +212,20 @@ export const useSettingsStore = create<SettingsStoreState>()(
       setWidgetEnabled: (id, enabled) =>
         set((state) => {
           const rest = state.widgets.enabled.filter((entry) => entry !== id);
-          return { widgets: { enabled: enabled ? [...rest, id] : rest } };
+          return { widgets: { ...state.widgets, enabled: enabled ? [...rest, id] : rest } };
         }),
 
       toggleWidget: (id) =>
         set((state) => {
           const wasEnabled = state.widgets.enabled.includes(id);
           const rest = state.widgets.enabled.filter((entry) => entry !== id);
-          return { widgets: { enabled: wasEnabled ? rest : [...rest, id] } };
+          return {
+            widgets: { ...state.widgets, enabled: wasEnabled ? rest : [...rest, id] },
+          };
         }),
+
+      setWidgetsCollapsed: (collapsed) =>
+        set((state) => ({ widgets: { ...state.widgets, collapsed } })),
 
       setCustomIcon: (appId, url) =>
         set((state) => {
@@ -213,16 +236,34 @@ export const useSettingsStore = create<SettingsStoreState>()(
           return { desktop: { ...state.desktop, customIcons } };
         }),
 
-      setWallpaper: (slot, config) =>
+      setWallpaper: (config) =>
         set((state) => ({
-          desktop: {
-            ...state.desktop,
-            wallpaper: { ...state.desktop.wallpaper, [slot]: config },
-          },
+          desktop: { ...state.desktop, wallpaper: config },
         })),
+
+      setWindowMode: (windowMode) =>
+        set((state) => ({ desktop: { ...state.desktop, windowMode } })),
     }),
     {
       name: SETTINGS_STORAGE_KEY,
+      // v0 stored only the original two widgets. v1 appends the new resource
+      // widgets once on upgrade; later user toggles (version 1) are preserved.
+      version: 1,
+      migrate: (persisted, version) => {
+        const state = persisted as
+          | { widgets?: { enabled?: string[]; collapsed?: boolean } }
+          | undefined;
+        if (version < 1 && state?.widgets?.enabled) {
+          return {
+            ...state,
+            widgets: {
+              ...state.widgets,
+              enabled: Array.from(new Set([...state.widgets.enabled, ...WIDGET_IDS])),
+            },
+          };
+        }
+        return state;
+      },
       // Merge field by field so a stored blob missing a newer key still gets
       // the defaults, and the actions on the state are never overwritten.
       merge: (persisted, current) => {
@@ -232,16 +273,33 @@ export const useSettingsStore = create<SettingsStoreState>()(
               desktop?: Partial<ClientSettings["desktop"]>;
             }
           | undefined;
-        const wallpaper = stored?.desktop?.wallpaper;
+        // Wallpaper is now one config shared by light and dark. Old blobs
+        // stored { light, dark } slots and removed colour/gradient configs:
+        // pick the slot for the current system scheme, and fall back to the
+        // default Bing wallpaper for anything we no longer understand.
+        const rawWallpaper = stored?.desktop?.wallpaper as unknown;
+        let wallpaper: WallpaperConfig = current.desktop.wallpaper;
+        if (isWallpaperConfig(rawWallpaper)) {
+          wallpaper = rawWallpaper;
+        } else if (rawWallpaper && typeof rawWallpaper === "object") {
+          const legacy = rawWallpaper as { light?: unknown; dark?: unknown };
+          const prefersDark =
+            typeof window !== "undefined" &&
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          const picked = prefersDark ? legacy.dark : legacy.light;
+          if (isWallpaperConfig(picked)) wallpaper = picked;
+        }
         return {
           ...current,
-          widgets: { enabled: stored?.widgets?.enabled ?? current.widgets.enabled },
+          widgets: {
+            enabled: stored?.widgets?.enabled ?? current.widgets.enabled,
+            collapsed: stored?.widgets?.collapsed ?? current.widgets.collapsed,
+          },
           desktop: {
             customIcons: stored?.desktop?.customIcons ?? current.desktop.customIcons,
-            wallpaper: {
-              light: wallpaper?.light ?? current.desktop.wallpaper.light,
-              dark: wallpaper?.dark ?? current.desktop.wallpaper.dark,
-            },
+            wallpaper,
+            windowMode: stored?.desktop?.windowMode ?? current.desktop.windowMode,
           },
         };
       },
@@ -256,10 +314,14 @@ export const useSettingsStore = create<SettingsStoreState>()(
 export function useWidgetsStore(): {
   enabledIds: string[];
   toggle: (id: string) => void;
+  collapsed: boolean;
+  setCollapsed: (collapsed: boolean) => void;
 } {
   const enabledIds = useSettingsStore((state) => state.widgets.enabled);
   const toggle = useSettingsStore((state) => state.toggleWidget);
-  return { enabledIds, toggle };
+  const collapsed = useSettingsStore((state) => state.widgets.collapsed);
+  const setCollapsed = useSettingsStore((state) => state.setWidgetsCollapsed);
+  return { enabledIds, toggle, collapsed, setCollapsed };
 }
 
 /* ── Theme detection and the wallpaper slice ──────────────────────────── */
@@ -288,28 +350,17 @@ export function useResolvedTheme(): ThemeName {
 }
 
 export interface WallpaperStore {
-  light: WallpaperConfig;
-  dark: WallpaperConfig;
-  /** Active system theme, which selects `light` or `dark`. */
-  theme: ThemeName;
-  /** The config currently in effect for this theme. */
-  active: WallpaperConfig;
-  setWallpaper: (slot: ThemeName, config: WallpaperConfig) => void;
+  /** Single theme-agnostic wallpaper config. */
+  config: WallpaperConfig;
+  setWallpaper: (config: WallpaperConfig) => void;
 }
 
 /**
  * Wallpaper slice (settings.desktop.wallpaper). Backed by the persisted
- * settings store; `active` follows the system theme automatically.
+ * settings store; the same wallpaper applies in light and dark themes.
  */
 export function useWallpaperStore(): WallpaperStore {
-  const wallpaper = useSettingsStore((state) => state.desktop.wallpaper);
+  const config = useSettingsStore((state) => state.desktop.wallpaper);
   const setWallpaper = useSettingsStore((state) => state.setWallpaper);
-  const theme = useResolvedTheme();
-  return {
-    light: wallpaper.light,
-    dark: wallpaper.dark,
-    theme,
-    active: theme === "dark" ? wallpaper.dark : wallpaper.light,
-    setWallpaper,
-  };
+  return { config, setWallpaper };
 }

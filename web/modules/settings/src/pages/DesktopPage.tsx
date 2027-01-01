@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Upload } from "lucide-react";
@@ -7,23 +7,21 @@ import {
   type BingWallpaperInfo,
   type UploadedWallpaper,
 } from "@nastra/api";
-import { Badge, Button, Switch } from "@nastra/ui";
+import { Badge, Button, Switch, cn } from "@nastra/ui";
 import {
   DECOR_EFFECTS,
-  DEFAULT_GRADIENT,
   PRESET_BACKGROUNDS,
   PRESET_FALLBACK_COLOR,
   WALLPAPER_FITS,
+  WINDOW_MODES,
   WALLPAPER_PRESETS,
   WALLPAPER_RESOLUTIONS,
   defaultWallpaperFor,
   useSettingsStore,
   type BingWallpaperConfig,
-  type ColorWallpaperConfig,
   type DecorWallpaperConfig,
   type ImageWallpaperConfig,
   type PresetWallpaperConfig,
-  type ThemeName,
   type VideoWallpaperConfig,
   type WallpaperConfig,
   type WallpaperFit,
@@ -31,32 +29,9 @@ import {
 } from "../store";
 import { Loading, Section, Unavailable } from "../ui";
 
-/** The source radio; 纯色 and 渐变 both store type "color". */
-const SOURCE_CHOICES = ["bing", "image", "video", "preset", "color", "gradient", "decor"] as const;
+/** Wallpaper sources offered in the settings page (colour/gradient removed). */
+const SOURCE_CHOICES = ["bing", "image", "video", "preset", "decor"] as const;
 type SourceChoice = (typeof SOURCE_CHOICES)[number];
-
-const COLOR_SWATCHES = [
-  "#0f172a",
-  "#1e293b",
-  "#334155",
-  "#64748b",
-  "#e2e8f0",
-  "#f8fafc",
-  "#fef3c7",
-  "#fee2e2",
-  "#dbeafe",
-  "#dcfce7",
-  "#ede9fe",
-  "#db2777",
-];
-
-const GRADIENT_PRESETS = [
-  DEFAULT_GRADIENT,
-  "linear-gradient(135deg, #0f172a 0%, #334155 100%)",
-  "linear-gradient(135deg, #134e4a 0%, #0f172a 100%)",
-  "linear-gradient(135deg, #fdf2f8 0%, #dbeafe 100%)",
-  "radial-gradient(circle at 30% 30%, #fef9c3 0%, #f59e0b 60%, #78350f 100%)",
-];
 
 const CONTENT_INPUT_CLASS =
   "h-8 rounded-md border border-zinc-200 bg-transparent px-2 text-xs outline-none focus:border-zinc-400 dark:border-zinc-700";
@@ -90,15 +65,6 @@ function fileUrl(baseUrl: string, path: string | null | undefined): string {
   if (!path) return "";
   if (/^(https?:|blob:|data:)/.test(path)) return path;
   return `${baseUrl}${path}`;
-}
-
-function isGradient(value: string): boolean {
-  return /(?:linear|radial|conic)-gradient\(/.test(value);
-}
-
-function sourceOf(config: WallpaperConfig): SourceChoice {
-  if (config.type === "color") return isGradient(config.value) ? "gradient" : "color";
-  return config.type;
 }
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -243,7 +209,23 @@ function MediaPanel({
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [clientError, setClientError] = useState<string | null>(null);
+  const [urlDraft, setUrlDraft] = useState(config.url);
   const spec = kind === "image" ? IMAGE_SPEC : VIDEO_SPEC;
+
+  useEffect(() => {
+    setUrlDraft(config.url);
+  }, [config.url]);
+
+  const trimmedUrl = urlDraft.trim();
+  function applyUrl() {
+    if (!trimmedUrl || trimmedUrl === config.url) return;
+    setClientError(null);
+    if (kind === "image") {
+      onChange({ type: "image", url: trimmedUrl, fit: config.fit });
+    } else {
+      onChange({ type: "video", url: trimmedUrl, fit: config.fit, poster: null });
+    }
+  }
 
   const upload = useMutation({
     mutationFn: (file: File) => {
@@ -341,6 +323,35 @@ function MediaPanel({
         />
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="w-16 shrink-0 text-nui-text-muted">
+          {t(kind === "image" ? "settings.desktop.imageUrl" : "settings.desktop.videoUrl")}
+        </span>
+        <input
+          type="url"
+          value={urlDraft}
+          onChange={(event) => setUrlDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              applyUrl();
+            }
+          }}
+          placeholder={t("settings.desktop.urlPlaceholder")}
+          aria-label={t(kind === "image" ? "settings.desktop.imageUrl" : "settings.desktop.videoUrl")}
+          spellCheck={false}
+          className={CONTENT_INPUT_CLASS + " min-w-0 flex-1 font-mono"}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!trimmedUrl || trimmedUrl === config.url}
+          onClick={applyUrl}
+        >
+          {t("settings.desktop.applyUrl")}
+        </Button>
+      </div>
+
       {clientError && <p className="text-red-600">{clientError}</p>}
       {upload.isError && <Unavailable error={upload.error} />}
 
@@ -403,97 +414,6 @@ function MediaPanel({
       ) : (
         <p className="text-zinc-500">{t("settings.desktop.noFile")}</p>
       )}
-    </div>
-  );
-}
-
-function ColorPanel({
-  config,
-  gradient,
-  onChange,
-}: {
-  config: ColorWallpaperConfig;
-  gradient: boolean;
-  onChange: (config: WallpaperConfig) => void;
-}) {
-  const { t } = useTranslation();
-  const setValue = (value: string) => onChange({ type: "color", value });
-
-  return (
-    <div className="space-y-2 text-xs">
-      <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">
-          {t(gradient ? "settings.desktop.gradientLabel" : "settings.desktop.colorLabel")}
-        </span>
-        <input
-          type="text"
-          value={config.value}
-          onChange={(event) => setValue(event.target.value)}
-          aria-label={t("settings.desktop.cssValue")}
-          spellCheck={false}
-          className={CONTENT_INPUT_CLASS + " min-w-0 flex-1 font-mono"}
-        />
-        {!gradient && (
-          <input
-            type="color"
-            aria-label={t("settings.desktop.colorLabel")}
-            value={HEX_COLOR.test(config.value) ? config.value : "#1e293b"}
-            onChange={(event) => setValue(event.target.value)}
-            className="h-8 w-10 cursor-pointer rounded-md border border-zinc-200 bg-transparent dark:border-zinc-700"
-          />
-        )}
-      </label>
-
-      {gradient ? (
-        <div className="space-y-1">
-          <p className="text-zinc-500">{t("settings.desktop.gradients")}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {GRADIENT_PRESETS.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                aria-label={preset}
-                title={preset}
-                onClick={() => setValue(preset)}
-                style={{ background: preset }}
-                className={
-                  "h-8 w-12 rounded-md border " +
-                  (config.value === preset
-                    ? "border-zinc-500 ring-1 ring-zinc-400"
-                    : "border-zinc-200 dark:border-zinc-700")
-                }
-              />
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-1">
-          <p className="text-zinc-500">{t("settings.desktop.swatches")}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {COLOR_SWATCHES.map((swatch) => (
-              <button
-                key={swatch}
-                type="button"
-                aria-label={swatch}
-                title={swatch}
-                onClick={() => setValue(swatch)}
-                style={{ background: swatch }}
-                className={
-                  "h-6 w-6 rounded-md border " +
-                  (config.value.toLowerCase() === swatch
-                    ? "border-zinc-500 ring-1 ring-zinc-400"
-                    : "border-zinc-200 dark:border-zinc-700")
-                }
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div
-        className="h-12 rounded-md border border-zinc-200 dark:border-zinc-800"
-        style={{ background: config.value }}
-      />
     </div>
   );
 }
@@ -666,29 +586,21 @@ function DecorPanel({
   );
 }
 
-function SlotEditor({ slot }: { slot: ThemeName }) {
+function WallpaperEditor() {
   const { t } = useTranslation();
-  const config = useSettingsStore((store) => store.desktop.wallpaper[slot]);
+  const config = useSettingsStore((store) => store.desktop.wallpaper);
   const setWallpaper = useSettingsStore((store) => store.setWallpaper);
-  const source = sourceOf(config);
+  const source: SourceChoice = config.type;
 
   function choose(next: SourceChoice) {
     if (next === source) return;
-    if (next === "gradient") {
-      setWallpaper(slot, { type: "color", value: DEFAULT_GRADIENT });
-      return;
-    }
-    if (next === "color") {
-      setWallpaper(slot, { type: "color", value: "#1e293b" });
-      return;
-    }
-    setWallpaper(slot, defaultWallpaperFor(next));
+    setWallpaper(defaultWallpaperFor(next));
   }
 
   return (
     <Section
-      title={t(`settings.desktop.themes.${slot}`)}
-      description={t("settings.desktop.slotHint")}
+      title={t("settings.desktop.wallpaperTitle")}
+      description={t("settings.desktop.wallpaperHint")}
     >
       <fieldset className="space-y-3">
         <legend className="sr-only">{t("settings.desktop.source")}</legend>
@@ -697,7 +609,7 @@ function SlotEditor({ slot }: { slot: ThemeName }) {
             <label key={choice} className="flex items-center gap-1.5">
               <input
                 type="radio"
-                name={`wallpaper-source-${slot}`}
+                name="wallpaper-source"
                 checked={source === choice}
                 onChange={() => choose(choice)}
               />
@@ -707,44 +619,111 @@ function SlotEditor({ slot }: { slot: ThemeName }) {
         </div>
 
         {config.type === "bing" && (
-          <BingPanel config={config} onChange={(next) => setWallpaper(slot, next)} />
+          <BingPanel config={config} onChange={(next) => setWallpaper(next)} />
         )}
         {config.type === "image" && (
-          <MediaPanel
-            kind="image"
-            config={config}
-            onChange={(next) => setWallpaper(slot, next)}
-          />
+          <MediaPanel kind="image" config={config} onChange={(next) => setWallpaper(next)} />
         )}
         {config.type === "video" && (
-          <MediaPanel
-            kind="video"
-            config={config}
-            onChange={(next) => setWallpaper(slot, next)}
-          />
+          <MediaPanel kind="video" config={config} onChange={(next) => setWallpaper(next)} />
         )}
         {config.type === "preset" && (
-          <PresetPanel config={config} onChange={(next) => setWallpaper(slot, next)} />
-        )}
-        {config.type === "color" && (
-          <ColorPanel
-            config={config}
-            gradient={source === "gradient"}
-            onChange={(next) => setWallpaper(slot, next)}
-          />
+          <PresetPanel config={config} onChange={(next) => setWallpaper(next)} />
         )}
         {config.type === "decor" && (
-          <DecorPanel config={config} onChange={(next) => setWallpaper(slot, next)} />
+          <DecorPanel config={config} onChange={(next) => setWallpaper(next)} />
         )}
       </fieldset>
     </Section>
   );
 }
 
+/** Tiny titlebar preview for the window-mode picker. */
+function WindowModePreview({ mode }: { mode: (typeof WINDOW_MODES)[number] }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-8 w-20 shrink-0 items-center gap-1 rounded-nui-sm border border-nui-border bg-nui-chrome px-1.5"
+    >
+      {mode === "modern" ? (
+        <>
+          <span className="flex items-center gap-[3px]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--nastra-color-control-close)]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--nastra-color-control-minimize)]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--nastra-color-control-maximize)]" />
+          </span>
+          <span className="ml-1 h-1 w-6 rounded-full bg-nui-text-muted/70" />
+        </>
+      ) : (
+        <>
+          <span className="h-1 w-6 rounded-full bg-nui-text-muted/70" />
+          <span className="ml-auto flex items-center gap-[3px]">
+            <span className="h-1.5 w-1.5 rounded-[2px] bg-nui-text-subtle" />
+            <span className="h-1.5 w-1.5 rounded-[2px] bg-nui-text-subtle" />
+            <span className="h-1.5 w-1.5 rounded-[2px] bg-nui-text-subtle" />
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
 /**
- * Wallpaper settings (设置 → 桌面). Both theme slots sit side by side so light
- * and dark mode can be configured independently; the shell's
- * DesktopWallpaper picks one from the system colour scheme.
+ * Window mode picker (设置 → 桌面 → 窗口模式). Both options share the same
+ * theme; only the titlebar layout changes.
+ */
+function WindowModeSection() {
+  const { t } = useTranslation();
+  const mode = useSettingsStore((store) => store.desktop.windowMode);
+  const setWindowMode = useSettingsStore((store) => store.setWindowMode);
+
+  return (
+    <Section
+      title={t("settings.desktop.windowMode.title")}
+      description={t("settings.desktop.windowMode.hint")}
+    >
+      <div
+        role="radiogroup"
+        aria-label={t("settings.desktop.windowMode.title")}
+        className="grid gap-2 sm:grid-cols-2"
+      >
+        {WINDOW_MODES.map((value) => {
+          const active = mode === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setWindowMode(value)}
+              className={cn(
+                "nui-interactive flex items-center gap-3 rounded-nui-md border p-3 text-left",
+                active
+                  ? "border-[var(--nastra-color-accent)] bg-nui-accent-soft"
+                  : "border-nui-border hover:bg-[var(--nastra-color-surface-hover)]",
+              )}
+            >
+              <WindowModePreview mode={value} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium">
+                  {t(`settings.desktop.windowMode.${value}`)}
+                </span>
+                <span className="mt-0.5 block text-[11px] text-nui-text-muted">
+                  {t(`settings.desktop.windowMode.${value}Hint`)}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
+
+/**
+ * Desktop settings (设置 → 桌面): window mode and one theme-agnostic wallpaper
+ * (custom URL / upload / Bing / preset / decoration). The same wallpaper is
+ * used in light and dark themes.
  */
 export function WallpaperSettings() {
   const { t } = useTranslation();
@@ -753,10 +732,8 @@ export function WallpaperSettings() {
     <>
       <h2 className="text-sm font-semibold">{t("settings.desktop.title")}</h2>
       <p className="text-xs text-zinc-500">{t("settings.desktop.hint")}</p>
-      <div className="grid gap-4 xl:grid-cols-2">
-        <SlotEditor slot="light" />
-        <SlotEditor slot="dark" />
-      </div>
+      <WindowModeSection />
+      <WallpaperEditor />
     </>
   );
 }

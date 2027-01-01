@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
+  Activity,
   Blocks,
   Folder,
-  LayoutDashboard,
   ScrollText,
   Server,
   Settings,
@@ -24,11 +24,11 @@ const STATE_TONES: Record<ModuleState, BadgeTone> = {
 };
 
 /** Apps owned by the shell itself; they have no module entry to toggle. */
-export const BUILTIN_APPS = ["dashboard", "services", "logs", "files", "settings"] as const;
+export const BUILTIN_APPS = ["monitor", "services", "logs", "files", "settings"] as const;
 
 /** Fallback glyphs, mirroring the shell's module icons (docs/design.md). */
 const APP_ICONS: Record<string, LucideIcon> = {
-  dashboard: LayoutDashboard,
+  monitor: Activity,
   services: Server,
   logs: ScrollText,
   files: Folder,
