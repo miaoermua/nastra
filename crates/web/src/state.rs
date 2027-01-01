@@ -6,6 +6,7 @@
 //! list only remains as a fallback when no systemd bus is reachable
 //! (development hosts and tests).
 
+use crate::power_host::{PowerHost, SystemPowerHost};
 use crate::router::notifications::NotificationItem;
 use crate::wallpaper;
 use crate::wallpaper::WallpaperService;
@@ -218,6 +219,10 @@ pub struct AppState {
     /// Format host (wipefs/mkfs on a real host, a mock in tests). Same
     /// nesting as `mounts` so tests can swap it after the state is built.
     pub formats: Arc<RwLock<Arc<dyn FormatHost>>>,
+    /// Power host (logind probes and execution on a real host, a mock in
+    /// tests). Same nesting as `mounts` so tests can swap it after the
+    /// state is built.
+    pub power: Arc<RwLock<Arc<dyn PowerHost>>>,
     /// Desktop wallpaper cache and uploads (Bing daily image, user files).
     pub wallpaper: WallpaperService,
 }
@@ -375,6 +380,9 @@ impl AppState {
             formats: Arc::new(RwLock::new(
                 Arc::new(SystemFormatHost) as Arc<dyn FormatHost>
             )),
+            power: Arc::new(RwLock::new(
+                Arc::new(SystemPowerHost::new().await) as Arc<dyn PowerHost>
+            )),
             wallpaper: WallpaperService::new(wallpaper::default_dir()),
         };
         state.load_module_intent().await?;
@@ -517,6 +525,17 @@ impl AppState {
     /// runs).
     pub fn set_format_host(&self, host: Arc<dyn FormatHost>) {
         *self.formats.write().unwrap() = host;
+    }
+
+    /// Snapshot of the power host (shared by every clone of this state).
+    pub fn power_host(&self) -> Arc<dyn PowerHost> {
+        self.power.read().unwrap().clone()
+    }
+
+    /// Swap the power host (tests install a mock so nothing real is ever
+    /// rebooted or shut down).
+    pub fn set_power_host(&self, host: Arc<dyn PowerHost>) {
+        *self.power.write().unwrap() = host;
     }
 
     fn log(timestamp: u64, unit: &str, priority: u8, message: &str) -> LogEntry {

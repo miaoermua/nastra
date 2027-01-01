@@ -7,6 +7,7 @@
 
 pub mod backend;
 pub mod journald;
+pub mod logind;
 
 pub use journald::journald_available;
 pub mod logfanout;

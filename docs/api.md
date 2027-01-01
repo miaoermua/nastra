@@ -51,6 +51,7 @@ Web、CLI 和独立的客户端都只使用这套 API，没有私有接口。
 - 回滚或删除快照
 - 系统升级
 - 从备份恢复
+- 安全重启与关机（v0.2 已实现，见「安全重启与关机」）
 
 v0.1 没有这类操作。流程：
 
@@ -373,6 +374,38 @@ v0.1 没有这类操作。流程：
 - ATA 盘带 `attributes`（失败时含 `when_failed`）与 `self_tests`；NVMe 盘带 `critical_warning`、`percentage_used`、`available_spare`、`available_spare_threshold`、`media_errors`、`unsafe_shutdowns`。
 - `issues[]` 是从解析结果推导的问题列表 `{ "code", "severity": "warning" | "error", "message" }`：`health_failed`、`attribute_failing`、`attribute_failed`、`attribute_prefailure`、`critical_warning`、`nvme_media_errors`、`nvme_spare_low`、`nvme_endurance`、`self_test_failed`、`smart_unavailable`、`smart_read_failed`。后端健康监控与通知就是基于同一份解析结果（见「通知」）。
 - 未知盘 `404 INVALID_REQUEST`；设备节点缺失或无法读取 SMART `503 UNSUPPORTED`。
+
+## 安全重启与关机
+
+整机重启与关机。执行一律走 systemd-logind 的 D-Bus 接口（`Manager.Reboot("scheduled")` / `Manager.PowerOff("scheduled")`，agent 的 zbus 连接），**绝不 shell 调用 `systemctl`**，也不写 `/proc/sys/requested`。权限：`system.power.read`（普通用户可读状态），`system.power.manage`（仅管理员，写操作校验 `x-nastra-csrf`）。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/power/status` | `{ "status": "ready" \| "unmanaged", "reboot": true \| false, "shutdown": true \| false, "reboot_required": true \| false, "reason"? }` |
+| POST | `/api/v1/power/reboot/plan` | 空请求体 → `{ "plan_id", "expires_at", "action": "power.reboot", "steps", "impact", "checklist", "fingerprint" }` |
+| POST | `/api/v1/power/reboot/apply` | `{ "plan_id" }` → `{ "ok": true, "job_id", "action", "scheduled": true, "unmounted": [...] }` |
+| POST | `/api/v1/power/shutdown/plan` | 同上，`action: "power.shutdown"` |
+| POST | `/api/v1/power/shutdown/apply` | 同上 |
+
+状态词汇（与「挂载与卸载」一致）：`ready` 表示目标单元已加载（`systemctl show reboot.target -p LoadState` 等）且 logind 处于 active；`unmanaged` 是**已记录的状态，不是错误**——GET 始终返回 200 并附 `reason`，plan/apply 返回 `409` + `UNSUPPORTED`。
+
+计划阶段的安全检查清单（本功能的核心价值；快照全部进指纹）：
+
+| 检查项 | 探针 | 计划时的处理 |
+|---|---|---|
+| 活动 rsync/同步任务 | 扫 `/proc/<pid>/comm` 为 `rsync` 的进程 | **硬阻止**：返回 409，不生成计划；v1 不提供强制选项（已拍板，先安全） |
+| `/mnt/*` 临时挂载 | 解析 `/proc/self/mountinfo` | 计划列出，apply 时**强制 umount**（已拍板）；任一 umount 失败即中止重启 |
+| 共享客户端（SMB/NFS 连接） | `/proc/net/tcp{,6}` 中 445/2049 的 established 连接 | 列入 checklist，不阻止（重启会断开其会话） |
+| systemd job 队列 | `systemctl list-jobs` | 列入 checklist，不阻止 |
+| 登录会话 | `loginctl list-sessions` | 列入 checklist，不阻止 |
+| reboot-required | `/run/reboot-required`（或 `/var/run/...`）存在 | 列入 checklist 与 impact 说明 |
+
+计划 → 确认（TTL 10 分钟，见「危险操作」）：
+
+- 指纹取能力标志与全部清单项的内容快照：`reboot:<reboot.target>:<poweroff.target>:<logind>:<reboot-required>:<sync>:<mounts>:<clients>:<jobs>:<sessions>`（shutdown 同格式，前缀 `shutdown:`）。plan 与 apply 之间任一项变化（新挂载、新客户端接入、reboot-required 出现等）都使 apply 返回 `409` + `PLAN_STALE`，需重新生成计划。
+- apply 重跑清单并复核指纹；rsync 硬阻止在消费计划之前触发，被拒请求不消耗计划。action 不符返回 `400 INVALID_REQUEST`，未知或已消费的 plan 返回 `404`。
+- 执行顺序：逐个 umount 临时挂载（任一失败 → Job 记失败、返回 `502` + `INTERNAL`，中止重启）→ logind 调度重启/关机 → Job（`power.reboot` / `power.shutdown`，target `host`）记成功。实际重启的顺序与落盘由 systemd/内核保证；Nastra 的价值在 plan 阶段的安全检查清单与审批。
+- 可选保护期：agent 的 logind 后端另外实现了 `Manager.Inhibit`（delay/block/lock/shutdown）与释放；v1 的重启/关机流程不启用它，留给后续的保护期（如备份进行中）使用。
 
 ## 共享
 

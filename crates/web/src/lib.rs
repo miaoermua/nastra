@@ -9,6 +9,7 @@ pub mod disk_health;
 pub mod disk_sleep;
 pub mod files;
 pub mod modules_proxy;
+pub mod power_host;
 pub mod router;
 pub mod state;
 pub mod wallpaper;

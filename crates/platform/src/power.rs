@@ -1,11 +1,18 @@
 //! Power management probes: CPU frequency scaling (cpufreq sysfs, the kernel
-//! interface behind `cpupower`) and disk standby / spin-down (`smartctl`).
+//! interface behind `cpupower`), disk standby / spin-down (`smartctl`), and
+//! the safe reboot/shutdown capability and checklist probes.
 //!
 //! CPU reads and writes go straight to `/sys/devices/system/cpu/cpufreq`
 //! because the kernel exposes the same files `cpupower` uses and this works
 //! without the linux-tools package installed. Disk standby state uses
 //! `smartctl -n standby` so checking a sleeping disk never spins it up, and
 //! spin-down uses `smartctl -s standby,now`.
+//!
+//! The reboot/shutdown probes only *observe* the host (target units loaded,
+//! logind active, running sync tasks, temporary mounts, share clients,
+//! queued systemd jobs, login sessions, `reboot-required`); executing a
+//! reboot or shutdown goes through logind over D-Bus in `nastra-agent`,
+//! never through a shell (`docs/api.md` "安全重启与关机").
 
 use crate::capability::{CommandOutput, CommandRunner};
 use serde::{Deserialize, Serialize};
@@ -585,6 +592,263 @@ pub fn sleep_disk(runner: &dyn CommandRunner, device: &str) -> Result<(), String
     Err(format!("cannot put {device} to standby: {reason}"))
 }
 
+// --- reboot / shutdown capability -----------------------------------------
+
+/// Relative paths (under the root prefix) where Debian/Ubuntu drop the
+/// "a reboot is required" marker file; any of them existing means pending
+/// kernel/package updates need a reboot.
+pub const REBOOT_REQUIRED_FILES: [&str; 2] = ["run/reboot-required", "var/run/reboot-required"];
+
+/// Capability probe for the safe reboot/shutdown flow: whether the host
+/// exposes the reboot/poweroff targets and an active logind. A host that
+/// answers `false` everywhere degrades to the `unmanaged` state (recorded,
+/// never an error), matching the mount/shares semantics.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RebootCapability {
+    /// `reboot.target` has `LoadState=loaded`.
+    pub reboot_target_loaded: bool,
+    /// `poweroff.target` has `LoadState=loaded`.
+    pub poweroff_target_loaded: bool,
+    /// `systemd-logind` is active (the D-Bus execution path).
+    pub logind_active: bool,
+    /// `/run/reboot-required` (or `/var/run/...`) exists.
+    pub reboot_required: bool,
+}
+
+impl RebootCapability {
+    pub fn can_reboot(&self) -> bool {
+        self.reboot_target_loaded && self.logind_active
+    }
+
+    pub fn can_power_off(&self) -> bool {
+        self.poweroff_target_loaded && self.logind_active
+    }
+
+    pub fn can_power(&self) -> bool {
+        self.can_reboot() || self.can_power_off()
+    }
+}
+
+/// Read one `Property=` line from `systemctl show <unit> -p <Property>`.
+fn systemctl_show_property(
+    runner: &dyn CommandRunner,
+    unit: &str,
+    property: &str,
+) -> Option<String> {
+    let args: Vec<String> = vec!["show".into(), unit.into(), "-p".into(), property.into()];
+    let out: CommandOutput = runner.run_output("systemctl", &args, POWER_COMMAND_TIMEOUT);
+    if out.timed_out {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let prefix = format!("{property}=");
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix(&prefix).map(str::to_string))
+}
+
+fn unit_state_is(runner: &dyn CommandRunner, unit: &str, property: &str, value: &str) -> bool {
+    systemctl_show_property(runner, unit, property).as_deref() == Some(value)
+}
+
+/// Probe the reboot/shutdown capability. `root` is `/` in production and a
+/// temporary directory in tests (the `reboot-required` marker lookup).
+pub fn reboot_capability(runner: &dyn CommandRunner, root: &Path) -> RebootCapability {
+    RebootCapability {
+        reboot_target_loaded: unit_state_is(runner, "reboot.target", "LoadState", "loaded"),
+        poweroff_target_loaded: unit_state_is(runner, "poweroff.target", "LoadState", "loaded"),
+        logind_active: unit_state_is(runner, "systemd-logind.service", "ActiveState", "active"),
+        reboot_required: REBOOT_REQUIRED_FILES
+            .iter()
+            .any(|rel| root.join(rel).exists()),
+    }
+}
+
+// --- reboot / shutdown safety checklist ------------------------------------
+
+/// Snapshot of everything the plan's safety checklist observes. Every item
+/// goes into the plan fingerprint, so a change between plan and apply makes
+/// the plan stale (`PLAN_STALE`, `docs/api.md`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RebootChecklist {
+    /// Running rsync processes (`pid <pid>`); non-empty is a hard block
+    /// (recorded decision: no force option in v1).
+    pub sync_tasks: Vec<String>,
+    /// Temporary mounts under `/mnt/` that apply must unmount before the
+    /// power action; a failed unmount aborts the reboot.
+    pub temp_mounts: Vec<String>,
+    /// Established share client connections (SMB :445 / NFS :2049).
+    pub share_clients: Vec<String>,
+    /// Queued systemd jobs (`systemctl list-jobs`).
+    pub pending_jobs: Vec<String>,
+    /// Active logind login sessions (`loginctl list-sessions`).
+    pub login_sessions: Vec<String>,
+    /// The `reboot-required` marker exists.
+    pub reboot_required: bool,
+}
+
+/// Scan `/proc/<pid>/comm` for running rsync processes. Virtual devices and
+/// unreadable pids are skipped; a host without `/proc` reports none.
+pub fn running_sync_tasks(proc_root: &Path) -> Vec<String> {
+    let mut tasks = Vec::new();
+    let Ok(entries) = fs::read_dir(proc_root) else {
+        return tasks;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.chars().all(|c| c.is_ascii_digit()) || name.is_empty() {
+            continue;
+        }
+        if read_trim(&entry.path().join("comm")).as_deref() == Some("rsync") {
+            tasks.push(format!("pid {name}"));
+        }
+    }
+    tasks.sort();
+    tasks
+}
+
+/// Decode the `\040`-style octal escapes the kernel uses in mountinfo fields.
+fn unescape_mount_field(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut code = String::new();
+        for _ in 0..3 {
+            match chars.peek() {
+                Some(d) if d.is_ascii_digit() => code.push(chars.next().unwrap()),
+                _ => break,
+            }
+        }
+        match u8::from_str_radix(&code, 8) {
+            Ok(byte) if code.len() == 3 => out.push(byte as char),
+            _ => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Temporary mounts under `/mnt/` from `/proc/self/mountinfo` (field 5 is
+/// the mount point). Nastra mounts are always temporary (never in fstab),
+/// so these are exactly the mounts a reboot would drop mid-use.
+pub fn temporary_mounts(proc_root: &Path) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(proc_root.join("self/mountinfo")) else {
+        return Vec::new();
+    };
+    let mut mounts: Vec<String> = raw
+        .lines()
+        .filter_map(|line| line.split(' ').nth(4))
+        .map(unescape_mount_field)
+        .filter(|mountpoint| mountpoint.starts_with("/mnt/"))
+        .collect();
+    mounts.sort();
+    mounts.dedup();
+    mounts
+}
+
+/// Decode a little-endian IPv4 word as `/proc/net/tcp` prints it.
+fn decode_ipv4_le(hex: &str) -> Option<String> {
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    Some(format!(
+        "{}.{}.{}.{}",
+        value & 0xFF,
+        (value >> 8) & 0xFF,
+        (value >> 16) & 0xFF,
+        (value >> 24) & 0xFF
+    ))
+}
+
+/// Established share client connections from `/proc/net/tcp{,6}`: local port
+/// 445 is SMB, 2049 is NFS, state `01` is ESTABLISHED. Clients are listed so
+/// the plan can warn that a reboot drops their sessions.
+pub fn share_clients(proc_root: &Path) -> Vec<String> {
+    let mut clients = Vec::new();
+    for (file, family) in [("net/tcp", "tcp4"), ("net/tcp6", "tcp6")] {
+        let Ok(raw) = fs::read_to_string(proc_root.join(file)) else {
+            continue;
+        };
+        for line in raw.lines().skip(1) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.len() < 4 || fields[3] != "01" {
+                continue;
+            }
+            let (_, local_port) = fields[1].split_once(':').unwrap_or(("", ""));
+            let Ok(port) = u16::from_str_radix(local_port, 16) else {
+                continue;
+            };
+            let protocol = match port {
+                445 => "smb",
+                2049 => "nfs",
+                _ => continue,
+            };
+            let (remote_hex, remote_port) = fields[2].split_once(':').unwrap_or(("", ""));
+            if remote_port.is_empty() {
+                continue;
+            }
+            let remote = if family == "tcp4" {
+                decode_ipv4_le(remote_hex).unwrap_or_else(|| remote_hex.to_string())
+            } else {
+                remote_hex.to_string()
+            };
+            clients.push(format!("{protocol} {remote}"));
+        }
+    }
+    clients.sort();
+    clients
+}
+
+/// Queued systemd jobs (`systemctl list-jobs --plain --no-legend`). Jobs in
+/// the queue tell the plan that systemd itself has pending transitions.
+pub fn pending_systemd_jobs(runner: &dyn CommandRunner) -> Vec<String> {
+    let args: Vec<String> = vec!["list-jobs".into(), "--plain".into(), "--no-legend".into()];
+    let out: CommandOutput = runner.run_output("systemctl", &args, POWER_COMMAND_TIMEOUT);
+    if out.timed_out {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Active logind sessions (`loginctl list-sessions --no-legend`). Sessions
+/// are informational: the checklist warns, it does not block.
+pub fn login_sessions(runner: &dyn CommandRunner) -> Vec<String> {
+    let args: Vec<String> = vec!["list-sessions".into(), "--no-legend".into()];
+    let out: CommandOutput = runner.run_output("loginctl", &args, POWER_COMMAND_TIMEOUT);
+    if out.timed_out {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Full checklist snapshot. `root` is `/` in production (also the procfs and
+/// `reboot-required` root); probe failures degrade to empty lists — a probe
+/// that cannot read the host must not fabricate blockers, and the plan's
+/// hard block only fires on observed sync tasks.
+pub fn reboot_checklist(runner: &dyn CommandRunner, root: &Path) -> RebootChecklist {
+    let proc_root = root.join("proc");
+    RebootChecklist {
+        sync_tasks: running_sync_tasks(&proc_root),
+        temp_mounts: temporary_mounts(&proc_root),
+        share_clients: share_clients(&proc_root),
+        pending_jobs: pending_systemd_jobs(runner),
+        login_sessions: login_sessions(runner),
+        reboot_required: REBOOT_REQUIRED_FILES
+            .iter()
+            .any(|rel| root.join(rel).exists()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,6 +1173,168 @@ mod tests {
             disk_power_status(&runner, "/dev/sda").state,
             DiskPowerState::Unknown
         );
+    }
+
+    /// Runner answering per exact command line; unknown commands fail.
+    struct ProbeMock {
+        answers: std::collections::HashMap<String, String>,
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl ProbeMock {
+        fn new(answers: &[(&str, &str)]) -> Self {
+            Self {
+                answers: answers
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl CommandRunner for ProbeMock {
+        fn run(&self, command: &str, args: &[String], _timeout: Duration) -> CommandResult {
+            self.calls
+                .borrow_mut()
+                .push(format!("{command} {}", args.join(" ")));
+            CommandResult::Failed
+        }
+
+        fn run_output(&self, command: &str, args: &[String], _timeout: Duration) -> CommandOutput {
+            let line = format!("{command} {}", args.join(" "));
+            self.calls.borrow_mut().push(line.clone());
+            match self.answers.get(&line) {
+                Some(stdout) => CommandOutput {
+                    stdout: stdout.clone().into_bytes(),
+                    code: Some(0),
+                    timed_out: false,
+                },
+                None => CommandOutput::default(),
+            }
+        }
+    }
+
+    fn fake_proc(root: &Path, pids: &[(&str, &str)]) {
+        for (pid, comm) in pids {
+            let dir = root.join("proc").join(pid);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
+        }
+    }
+
+    #[test]
+    fn reboot_capability_reads_target_and_logind_states() {
+        let dir = TempDir::new();
+        let runner = ProbeMock::new(&[
+            (
+                "systemctl show reboot.target -p LoadState",
+                "LoadState=loaded\n",
+            ),
+            (
+                "systemctl show poweroff.target -p LoadState",
+                "LoadState=loaded\n",
+            ),
+            (
+                "systemctl show systemd-logind.service -p ActiveState",
+                "ActiveState=active\n",
+            ),
+        ]);
+        let capability = reboot_capability(&runner, dir.path());
+        assert!(capability.can_reboot());
+        assert!(capability.can_power_off());
+        assert!(!capability.reboot_required);
+        fs::create_dir_all(dir.path().join("run")).unwrap();
+        fs::write(dir.path().join("run/reboot-required"), "").unwrap();
+        let capability = reboot_capability(&runner, dir.path());
+        assert!(capability.reboot_required);
+
+        // No systemctl (development host): everything false, unmanaged.
+        let runner = ProbeMock::new(&[]);
+        let capability = reboot_capability(&runner, dir.path());
+        assert!(!capability.can_power());
+    }
+
+    #[test]
+    fn running_sync_tasks_find_only_rsync_processes() {
+        let dir = TempDir::new();
+        fake_proc(
+            dir.path(),
+            &[("100", "rsync"), ("101", "bash"), ("200", "rsync")],
+        );
+        fs::create_dir_all(dir.path().join("proc/not-a-pid")).unwrap();
+        let tasks = running_sync_tasks(&dir.path().join("proc"));
+        assert_eq!(tasks, vec!["pid 100", "pid 200"]);
+        // Missing /proc reports nothing, never fabricates a blocker.
+        assert!(running_sync_tasks(Path::new("/nonexistent/proc")).is_empty());
+    }
+
+    #[test]
+    fn temporary_mounts_only_list_mnt_prefix_with_unescaping() {
+        let dir = TempDir::new();
+        let proc = dir.path().join("proc/self");
+        fs::create_dir_all(&proc).unwrap();
+        fs::write(
+            proc.join("mountinfo"),
+            "36 35 98:0 / /mnt/data rw\n\
+             37 36 8:1 / /mnt/my\\040disk rw\n\
+             25 24 0:21 / / rw -\n\
+             30 25 8:2 / /mnt rw -\n",
+        )
+        .unwrap();
+        let mounts = temporary_mounts(&dir.path().join("proc"));
+        assert_eq!(mounts, vec!["/mnt/data", "/mnt/my disk"]);
+        assert!(temporary_mounts(Path::new("/nonexistent/proc")).is_empty());
+    }
+
+    #[test]
+    fn share_clients_list_established_smb_and_nfs_connections() {
+        let dir = TempDir::new();
+        let net = dir.path().join("proc/net");
+        fs::create_dir_all(&net).unwrap();
+        // Local 127.0.0.1:445 (0100007F:01BD) from an established client.
+        fs::write(
+            net.join("tcp"),
+            "  sl  local_address rem_address   st tx_queue rx_queue\n\
+             0: 0100007F:01BD 0100007F:C000 01 00000000:00000000 1000 0 1 20 4 30 1 100 6\n\
+             1: 0100007F:0CFA 0100007F:C001 01 00000000:00000000 1000 0 1 20 4 30 1 100 6\n\
+             2: 0100007F:01BD 00000000:0000 0A 00000000:00000000 1000 0 1 20 4 30 1 100 6\n",
+        )
+        .unwrap();
+        fs::write(net.join("tcp6"), "").unwrap();
+        let clients = share_clients(&dir.path().join("proc"));
+        assert_eq!(clients, vec!["smb 127.0.0.1"]);
+        assert!(share_clients(Path::new("/nonexistent/proc")).is_empty());
+    }
+
+    #[test]
+    fn checklist_combines_probes_and_survives_missing_tools() {
+        let dir = TempDir::new();
+        fake_proc(dir.path(), &[("42", "rsync")]);
+        let proc = dir.path().join("proc/self");
+        fs::create_dir_all(&proc).unwrap();
+        fs::write(proc.join("mountinfo"), "1 2 0:1 / / rw -\n").unwrap();
+        let runner = ProbeMock::new(&[
+            (
+                "systemctl list-jobs --plain --no-legend",
+                "1 start foo.service waiting\n",
+            ),
+            (
+                "loginctl list-sessions --no-legend",
+                "  1 c1 alma seat tty1\n",
+            ),
+        ]);
+        let checklist = reboot_checklist(&runner, dir.path());
+        assert_eq!(checklist.sync_tasks, vec!["pid 42"]);
+        assert!(checklist.temp_mounts.is_empty());
+        assert_eq!(checklist.pending_jobs, vec!["1 start foo.service waiting"]);
+        assert_eq!(checklist.login_sessions, vec!["1 c1 alma seat tty1"]);
+        assert!(!checklist.reboot_required);
+
+        // Missing systemctl/loginctl: empty lists, still a valid snapshot.
+        let checklist = reboot_checklist(&ProbeMock::new(&[]), dir.path());
+        assert!(checklist.pending_jobs.is_empty());
+        assert!(checklist.login_sessions.is_empty());
     }
 
     #[test]

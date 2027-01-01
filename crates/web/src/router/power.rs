@@ -1,4 +1,4 @@
-//! Power management routes (`docs/api.md` "电源管理"):
+//! Power management routes (`docs/api.md` "电源管理" and "安全重启与关机"):
 //!
 //! - `GET|PUT /api/v1/system/cpupower` — CPU frequency scaling state and
 //!   updates (governor, min/max frequency, energy performance preference,
@@ -7,26 +7,41 @@
 //!   idle minutes) plus per-disk power state probed without waking the disk.
 //! - `POST /api/v1/storage/disks/{name}/sleep` — put one rotational disk into
 //!   standby immediately.
+//! - `GET  /api/v1/power/status` — reboot/shutdown capability (`ready` /
+//!   `unmanaged`).
+//! - `POST /api/v1/power/reboot/plan|apply`,
+//!   `POST /api/v1/power/shutdown/plan|apply` — the safe reboot/shutdown
+//!   flow: a plan-time safety checklist (sync tasks, temporary mounts,
+//!   share clients, queued jobs, login sessions, `reboot-required`) whose
+//!   snapshot goes into the fingerprint; apply re-checks it and refuses
+//!   stale plans. Execution goes through logind over D-Bus, never a shell.
+//!
+//! Recorded decisions (docs/api.md): a running rsync task **hard-blocks**
+//! the plan (no force option in v1); temporary `/mnt/*` mounts are listed
+//! in the plan and force-unmounted during apply — a failed unmount aborts
+//! the reboot.
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use nastra_core::{PlanError, StoredPlan};
 use nastra_platform::{
-    CpuPowerUpdate, DiskPowerState, PowerError, SystemRunner, apply_cpu_power, disk_power_status,
-    list_physical_disks, read_cpu_power, sleep_disk,
+    CpuPowerUpdate, DiskPowerState, PowerError, RebootCapability, RebootChecklist, SystemRunner,
+    apply_cpu_power, disk_power_status, list_physical_disks, read_cpu_power, sleep_disk,
 };
+use nastra_protocol::{ErrorCode, JobStatus, PlanStep};
 use serde::{Deserialize, Serialize};
 use std::path::Path as FsPath;
+use std::time::SystemTime;
 
 use crate::disk_sleep::{self, DiskSleepConfig};
 use crate::err;
 use crate::router::{
     PERM_POWER_MANAGE, PERM_POWER_READ, authorize, authorize_csrf, db_error, now_seconds,
 };
-use crate::state::AppState;
-use nastra_protocol::ErrorCode;
+use crate::state::{AppState, Session};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -39,6 +54,11 @@ pub fn routes() -> Router<AppState> {
             get(get_disk_sleep).put(put_disk_sleep),
         )
         .route("/api/v1/storage/disks/{name}/sleep", post(sleep_disk_now))
+        .route("/api/v1/power/status", get(get_power_status))
+        .route("/api/v1/power/reboot/plan", post(plan_reboot))
+        .route("/api/v1/power/reboot/apply", post(apply_reboot))
+        .route("/api/v1/power/shutdown/plan", post(plan_shutdown))
+        .route("/api/v1/power/shutdown/apply", post(apply_shutdown))
 }
 
 // --- CPU power (cpufreq) ---------------------------------------------------
@@ -325,4 +345,447 @@ async fn sleep_disk_now(
             )
         }
     }
+}
+
+// --- safe reboot / shutdown -------------------------------------------------
+
+/// Which power action a plan or apply handler drives.
+#[derive(Debug, Clone, Copy)]
+enum PowerKind {
+    Reboot,
+    Shutdown,
+}
+
+impl PowerKind {
+    fn action(self) -> &'static str {
+        match self {
+            Self::Reboot => "power.reboot",
+            Self::Shutdown => "power.shutdown",
+        }
+    }
+
+    fn url(self) -> &'static str {
+        match self {
+            Self::Reboot => "reboot",
+            Self::Shutdown => "shutdown",
+        }
+    }
+
+    fn target_loaded(self, capability: &RebootCapability) -> bool {
+        match self {
+            Self::Reboot => capability.reboot_target_loaded,
+            Self::Shutdown => capability.poweroff_target_loaded,
+        }
+    }
+
+    fn unsupported_message(self) -> &'static str {
+        match self {
+            Self::Reboot => "reboot.target is not loaded or systemd-logind is not available",
+            Self::Shutdown => "poweroff.target is not loaded or systemd-logind is not available",
+        }
+    }
+}
+
+/// `GET /api/v1/power/status` payload: the `ready`/`unmanaged` vocabulary
+/// matches mounts and shares — `unmanaged` is a recorded state, never an
+/// error, and GET always answers 200.
+#[derive(Debug, Serialize)]
+struct PowerStatus {
+    status: &'static str,
+    /// Whether a reboot is possible (reboot.target + logind).
+    reboot: bool,
+    /// Whether a shutdown is possible (poweroff.target + logind).
+    shutdown: bool,
+    /// `/run/reboot-required` marker exists (pending updates want a reboot).
+    reboot_required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
+
+async fn power_status_view(state: &AppState) -> PowerStatus {
+    let capability = state.power_host().capability().await;
+    let reason = if !capability.logind_active {
+        Some("systemd-logind is not available".to_string())
+    } else if !capability.can_power() {
+        Some("reboot/poweroff targets are not loaded".to_string())
+    } else {
+        None
+    };
+    PowerStatus {
+        status: if reason.is_none() {
+            "ready"
+        } else {
+            "unmanaged"
+        },
+        reboot: capability.can_reboot(),
+        shutdown: capability.can_power_off(),
+        reboot_required: capability.reboot_required,
+        reason,
+    }
+}
+
+async fn get_power_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = authorize(&headers, &state, PERM_POWER_READ).await {
+        return resp;
+    }
+    Json(power_status_view(&state).await).into_response()
+}
+
+/// Fingerprint over the payload-independent live state: every checklist
+/// item goes in, so any change between plan and apply is `PLAN_STALE`.
+fn power_fingerprint(
+    kind: PowerKind,
+    capability: &RebootCapability,
+    checklist: &RebootChecklist,
+) -> String {
+    format!(
+        "{}:{reboot}:{poweroff}:{logind}:{marker}:{sync}:{mounts}:{clients}:{jobs}:{sessions}",
+        kind.url(),
+        reboot = capability.reboot_target_loaded,
+        poweroff = capability.poweroff_target_loaded,
+        logind = capability.logind_active,
+        marker = capability.reboot_required,
+        sync = checklist.sync_tasks.join(","),
+        mounts = checklist.temp_mounts.join(","),
+        clients = checklist.share_clients.join(","),
+        jobs = checklist.pending_jobs.join(","),
+        sessions = checklist.login_sessions.join(","),
+    )
+}
+
+fn checklist_view(checklist: &RebootChecklist) -> serde_json::Value {
+    serde_json::json!({
+        "sync_tasks": checklist.sync_tasks,
+        "temp_mounts": checklist.temp_mounts,
+        "share_clients": checklist.share_clients,
+        "pending_jobs": checklist.pending_jobs,
+        "login_sessions": checklist.login_sessions,
+        "reboot_required": checklist.reboot_required,
+    })
+}
+
+async fn fail_job(state: &AppState, job_id: &str, message: &str) {
+    let _ = state
+        .finish_job(job_id, JobStatus::Failed, Some(message.to_string()))
+        .await;
+}
+
+/// Plan a reboot or shutdown: capability gate, safety checklist, then a
+/// fingerprinted plan. A running sync task hard-blocks (recorded decision:
+/// no force option); temporary mounts become umount steps.
+async fn power_plan(state: &AppState, session: &Session, kind: PowerKind) -> Response {
+    let host = state.power_host();
+    let capability = host.capability().await;
+    if !kind.target_loaded(&capability) || !capability.logind_active {
+        return err(
+            StatusCode::CONFLICT,
+            ErrorCode::Unsupported,
+            kind.unsupported_message(),
+        );
+    }
+    let checklist = host.checklist().await;
+    // Recorded decision: rsync tasks in flight hard-block the plan, there
+    // is no force flag in v1.
+    if !checklist.sync_tasks.is_empty() {
+        return err(
+            StatusCode::CONFLICT,
+            ErrorCode::InvalidRequest,
+            format!(
+                "sync tasks are running ({}); reboot/shutdown is blocked until they finish",
+                checklist.sync_tasks.join(", ")
+            ),
+        );
+    }
+    let mut steps = Vec::new();
+    // Recorded decision: temporary mounts are force-unmounted during apply;
+    // a failed unmount aborts the power action.
+    for mountpoint in &checklist.temp_mounts {
+        steps.push(PlanStep {
+            description: format!("unmount temporary mount {mountpoint}"),
+            operation: "umount".into(),
+        });
+    }
+    if !checklist.temp_mounts.is_empty() {
+        steps.push(PlanStep {
+            description: "verify every temporary mount is gone (aborts on failure)".into(),
+            operation: "verify".into(),
+        });
+    }
+    steps.push(PlanStep {
+        description: format!(
+            "ask logind to {} (Manager.{}(\"scheduled\"))",
+            kind.url(),
+            if matches!(kind, PowerKind::Reboot) {
+                "Reboot"
+            } else {
+                "PowerOff"
+            }
+        ),
+        operation: "power".into(),
+    });
+    let impact = format!(
+        "the host will {} through systemd; logged-in sessions and share clients are dropped{}",
+        kind.url(),
+        if checklist.reboot_required {
+            " (reboot-required: pending updates want a reboot)"
+        } else {
+            ""
+        }
+    );
+    let fingerprint = power_fingerprint(kind, &capability, &checklist);
+    let plan = StoredPlan::new(
+        kind.action(),
+        "host",
+        steps,
+        impact,
+        fingerprint.clone(),
+        SystemTime::now(),
+    );
+    let plan = state.plans.lock().unwrap().create(plan);
+    tracing::info!(
+        user = %session.username,
+        action = kind.action(),
+        sync_tasks = checklist.sync_tasks.len(),
+        temp_mounts = checklist.temp_mounts.len(),
+        plan = %plan.id,
+        "audit: power plan created"
+    );
+    Json(serde_json::json!({
+        "plan_id": plan.id,
+        "expires_at": plan.expires_at,
+        "action": plan.action,
+        "target": plan.target,
+        "steps": plan.steps,
+        "impact": plan.impact,
+        "checklist": checklist_view(&checklist),
+        "fingerprint": fingerprint,
+    }))
+    .into_response()
+}
+
+async fn plan_reboot(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    _body: Option<Json<serde_json::Value>>,
+) -> Response {
+    let session = match authorize_csrf(&headers, &state, PERM_POWER_MANAGE).await {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
+    power_plan(&state, &session, PowerKind::Reboot).await
+}
+
+async fn plan_shutdown(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    _body: Option<Json<serde_json::Value>>,
+) -> Response {
+    let session = match authorize_csrf(&headers, &state, PERM_POWER_MANAGE).await {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
+    power_plan(&state, &session, PowerKind::Shutdown).await
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PowerApplyBody {
+    plan_id: String,
+}
+
+/// Apply a reboot or shutdown: re-run the checklist, verify the fingerprint,
+/// umount temporary mounts, then trigger logind. Any checklist change is
+/// `PLAN_STALE`; a failed umount aborts before the power action runs.
+async fn power_apply(
+    state: &AppState,
+    session: &Session,
+    kind: PowerKind,
+    plan_id: &str,
+) -> Response {
+    let host = state.power_host();
+    let capability = host.capability().await;
+    if !kind.target_loaded(&capability) || !capability.logind_active {
+        return err(
+            StatusCode::CONFLICT,
+            ErrorCode::Unsupported,
+            kind.unsupported_message(),
+        );
+    }
+    let checklist = host.checklist().await;
+    // The hard block fires before the plan is consumed: a refused request
+    // does not eat the plan.
+    if !checklist.sync_tasks.is_empty() {
+        return err(
+            StatusCode::CONFLICT,
+            ErrorCode::InvalidRequest,
+            format!(
+                "sync tasks are running ({}); reboot/shutdown is blocked until they finish",
+                checklist.sync_tasks.join(", ")
+            ),
+        );
+    }
+    let fingerprint = power_fingerprint(kind, &capability, &checklist);
+    let existing = state.plans.lock().unwrap().get(plan_id).cloned();
+    let Some(existing) = existing else {
+        return err(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidRequest,
+            "plan not found",
+        );
+    };
+    if existing.action != kind.action() {
+        return err(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            format!(
+                "plan is a {} plan, not a {} plan",
+                existing.action,
+                kind.action()
+            ),
+        );
+    }
+    if existing.target != "host" {
+        return err(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            format!("plan targets {}, not host", existing.target),
+        );
+    }
+    if let Err(e) = state
+        .plans
+        .lock()
+        .unwrap()
+        .take(plan_id, &fingerprint, SystemTime::now())
+    {
+        return match e {
+            PlanError::NotFound => err(
+                StatusCode::NOT_FOUND,
+                ErrorCode::InvalidRequest,
+                "plan not found",
+            ),
+            PlanError::Stale | PlanError::Expired => err(
+                StatusCode::CONFLICT,
+                ErrorCode::PlanStale,
+                "plan expired or the checklist state changed",
+            ),
+        };
+    }
+    let job = match state.create_job(kind.action(), "host").await {
+        Ok(job) => job,
+        Err(e) => return db_error(e),
+    };
+    // Recorded decision: unmount the temporary mounts first; any failure
+    // aborts the power action (the job records the reason).
+    let mut unmounted = Vec::new();
+    for mountpoint in &checklist.temp_mounts {
+        let host = state.power_host();
+        let mountpoint = mountpoint.clone();
+        if let Err(reason) = host.umount(&mountpoint).await {
+            tracing::warn!(
+                error = %reason,
+                mountpoint = %mountpoint,
+                "temporary mount could not be unmounted; power action aborted"
+            );
+            fail_job(
+                &state,
+                &job.id,
+                &format!("unmount of {mountpoint} failed: {reason}"),
+            )
+            .await;
+            tracing::info!(
+                user = %session.username,
+                action = kind.action(),
+                job = %job.id,
+                error = %reason,
+                "audit: power apply aborted (unmount failed)"
+            );
+            return err(
+                StatusCode::BAD_GATEWAY,
+                ErrorCode::Internal,
+                format!("unmount of {mountpoint} failed; {} aborted", kind.url()),
+            );
+        }
+        unmounted.push(mountpoint);
+    }
+    let host = state.power_host();
+    let result = match kind {
+        PowerKind::Reboot => host.reboot().await,
+        PowerKind::Shutdown => host.power_off().await,
+    };
+    if let Err(reason) = result {
+        fail_job(&state, &job.id, &reason).await;
+        tracing::info!(
+            user = %session.username,
+            action = kind.action(),
+            job = %job.id,
+            error = %reason,
+            "audit: power apply failed"
+        );
+        return err(
+            StatusCode::BAD_GATEWAY,
+            ErrorCode::Internal,
+            format!("{} failed: {reason}", kind.url()),
+        );
+    }
+    if let Err(e) = state.finish_job(&job.id, JobStatus::Succeeded, None).await {
+        return db_error(e);
+    }
+    tracing::info!(
+        user = %session.username,
+        action = kind.action(),
+        job = %job.id,
+        unmounted = unmounted.len(),
+        "audit: power apply scheduled"
+    );
+    Json(serde_json::json!({
+        "ok": true,
+        "job_id": job.id,
+        "action": kind.action(),
+        "scheduled": true,
+        "unmounted": unmounted,
+    }))
+    .into_response()
+}
+
+async fn apply_reboot(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<PowerApplyBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let session = match authorize_csrf(&headers, &state, PERM_POWER_MANAGE).await {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(rejection) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidRequest,
+                rejection.body_text(),
+            );
+        }
+    };
+    power_apply(&state, &session, PowerKind::Reboot, &body.plan_id).await
+}
+
+async fn apply_shutdown(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<PowerApplyBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let session = match authorize_csrf(&headers, &state, PERM_POWER_MANAGE).await {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(rejection) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidRequest,
+                rejection.body_text(),
+            );
+        }
+    };
+    power_apply(&state, &session, PowerKind::Shutdown, &body.plan_id).await
 }

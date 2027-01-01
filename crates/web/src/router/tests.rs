@@ -4055,3 +4055,509 @@ async fn format_write_requires_admin() {
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
 }
+
+// --- safe reboot / shutdown -------------------------------------------------
+
+/// Mock power host: capability and checklist live in memory so nothing real
+/// is ever rebooted or shut down. Failure injection covers umount and the
+/// logind execution path.
+struct MockPowerHost {
+    capability: std::sync::Mutex<nastra_platform::RebootCapability>,
+    checklist: std::sync::Mutex<nastra_platform::RebootChecklist>,
+    fail_umount: std::sync::Mutex<Option<String>>,
+    fail_reboot: std::sync::Mutex<Option<String>>,
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl MockPowerHost {
+    fn new() -> Self {
+        Self {
+            capability: std::sync::Mutex::new(nastra_platform::RebootCapability {
+                reboot_target_loaded: true,
+                poweroff_target_loaded: true,
+                logind_active: true,
+                reboot_required: false,
+            }),
+            checklist: std::sync::Mutex::new(nastra_platform::RebootChecklist::default()),
+            fail_umount: std::sync::Mutex::new(None),
+            fail_reboot: std::sync::Mutex::new(None),
+            calls: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn with_checklist(self, checklist: nastra_platform::RebootChecklist) -> Self {
+        *self.checklist.lock().unwrap() = checklist;
+        self
+    }
+
+    fn with_temp_mount(self, mountpoint: &str) -> Self {
+        self.checklist
+            .lock()
+            .unwrap()
+            .temp_mounts
+            .push(mountpoint.to_string());
+        self
+    }
+
+    fn with_sync_task(self, task: &str) -> Self {
+        self.checklist
+            .lock()
+            .unwrap()
+            .sync_tasks
+            .push(task.to_string());
+        self
+    }
+
+    fn with_share_client(self, client: &str) -> Self {
+        self.checklist
+            .lock()
+            .unwrap()
+            .share_clients
+            .push(client.to_string());
+        self
+    }
+
+    fn failing_umount(self, message: &str) -> Self {
+        *self.fail_umount.lock().unwrap() = Some(message.to_string());
+        self
+    }
+
+    fn failing_reboot(self, message: &str) -> Self {
+        *self.fail_reboot.lock().unwrap() = Some(message.to_string());
+        self
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl crate::power_host::PowerHost for MockPowerHost {
+    fn capability(&self) -> crate::power_host::BoxedFuture<'_, nastra_platform::RebootCapability> {
+        Box::pin(async move { self.capability.lock().unwrap().clone() })
+    }
+
+    fn checklist(&self) -> crate::power_host::BoxedFuture<'_, nastra_platform::RebootChecklist> {
+        Box::pin(async move { self.checklist.lock().unwrap().clone() })
+    }
+
+    fn umount(&self, mountpoint: &str) -> crate::power_host::BoxedFuture<'_, Result<(), String>> {
+        let mountpoint = mountpoint.to_string();
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("umount {mountpoint}"));
+            if let Some(message) = self.fail_umount.lock().unwrap().clone() {
+                return Err(message);
+            }
+            Ok(())
+        })
+    }
+
+    fn reboot(&self) -> crate::power_host::BoxedFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push("reboot".to_string());
+            if let Some(message) = self.fail_reboot.lock().unwrap().clone() {
+                return Err(message);
+            }
+            Ok(())
+        })
+    }
+
+    fn power_off(&self) -> crate::power_host::BoxedFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push("shutdown".to_string());
+            if let Some(message) = self.fail_reboot.lock().unwrap().clone() {
+                return Err(message);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn install_power_host(t: &TestApp, host: std::sync::Arc<MockPowerHost>) {
+    t.state.set_power_host(host);
+}
+
+fn power_checklist(
+    temp_mounts: &[&str],
+    sync_tasks: &[&str],
+    share_clients: &[&str],
+) -> nastra_platform::RebootChecklist {
+    nastra_platform::RebootChecklist {
+        sync_tasks: sync_tasks.iter().map(|s| s.to_string()).collect(),
+        temp_mounts: temp_mounts.iter().map(|s| s.to_string()).collect(),
+        share_clients: share_clients.iter().map(|s| s.to_string()).collect(),
+        pending_jobs: Vec::new(),
+        login_sessions: Vec::new(),
+        reboot_required: false,
+    }
+}
+
+#[tokio::test]
+async fn power_status_requires_auth_and_is_unmanaged_on_a_dev_host() {
+    let t = app().await;
+    let anon = send(
+        &t.app,
+        request(Method::GET, "/api/v1/power/status", "", None),
+    )
+    .await;
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    // Development host: no systemctl, no logind — recorded as unmanaged,
+    // never an error.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/power/status", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["status"], "unmanaged");
+    assert_eq!(json["reboot"], false);
+    assert!(json["reason"].as_str().unwrap().contains("logind"));
+
+    // Plan on an unmanaged backend: deliberate 409, never a 500.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/reboot/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "UNSUPPORTED");
+}
+
+#[tokio::test]
+async fn reboot_plan_and_apply_unmount_then_reboot() {
+    let t = app().await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let host = std::sync::Arc::new(MockPowerHost::new().with_checklist(power_checklist(
+        &["/mnt/data"],
+        &[],
+        &[],
+    )));
+    install_power_host(&t, std::sync::Arc::clone(&host));
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/reboot/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan = read_json(resp).await;
+    let plan_id = plan["plan_id"].as_str().unwrap().to_string();
+    assert_eq!(plan["action"], "power.reboot");
+    assert_eq!(plan["steps"][0]["operation"], "umount");
+    assert_eq!(plan["checklist"]["temp_mounts"][0], "/mnt/data");
+    assert!(plan["fingerprint"].as_str().unwrap().starts_with("reboot:"));
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/reboot/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["scheduled"], true);
+    assert_eq!(json["unmounted"][0], "/mnt/data");
+    assert_eq!(
+        host.calls(),
+        vec!["umount /mnt/data".to_string(), "reboot".to_string()]
+    );
+    let job = t.state.job(json["job_id"].as_str().unwrap()).await.unwrap();
+    assert_eq!(job.unwrap().status, nastra_protocol::JobStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn reboot_apply_is_plan_stale_when_the_checklist_changed() {
+    let t = app().await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let host = std::sync::Arc::new(MockPowerHost::new());
+    install_power_host(&t, std::sync::Arc::clone(&host));
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/reboot/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    let plan_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // A share client connected between plan and apply: fingerprint changed.
+    *host.checklist.lock().unwrap() = power_checklist(&[], &[], &["smb 192.168.1.5"]);
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/reboot/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "PLAN_STALE");
+    assert!(host.calls().is_empty(), "nothing may run on a stale plan");
+}
+
+#[tokio::test]
+async fn sync_tasks_hard_block_plan_and_apply() {
+    let t = app().await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    // Recorded decision: rsync in flight blocks with no force option.
+    let host = std::sync::Arc::new(MockPowerHost::new().with_checklist(power_checklist(
+        &[],
+        &["pid 42"],
+        &[],
+    )));
+    install_power_host(&t, std::sync::Arc::clone(&host));
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/shutdown/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let json = read_json(resp).await;
+    assert_eq!(json["code"], "INVALID_REQUEST");
+    assert!(json["message"].as_str().unwrap().contains("sync tasks"));
+    assert!(host.calls().is_empty());
+}
+
+#[tokio::test]
+async fn umount_failure_aborts_the_power_action() {
+    let t = app().await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let host = std::sync::Arc::new(
+        MockPowerHost::new()
+            .with_checklist(power_checklist(&["/mnt/data"], &[], &[]))
+            .failing_umount("target is busy"),
+    );
+    install_power_host(&t, std::sync::Arc::clone(&host));
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/reboot/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    let plan_id = read_json(resp).await["plan_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/reboot/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    assert!(
+        read_json(resp).await["message"]
+            .as_str()
+            .unwrap()
+            .contains("reboot aborted")
+    );
+    assert_eq!(host.calls(), vec!["umount /mnt/data".to_string()]);
+    // The failed job records the reason.
+    let jobs = t.state.db.recent_jobs(4).await.unwrap();
+    assert!(
+        jobs.iter()
+            .any(|job| job.status == nastra_protocol::JobStatus::Failed
+                && job.error.as_deref().unwrap().contains("busy"))
+    );
+}
+
+#[tokio::test]
+async fn shutdown_plan_and_apply_go_through_logind() {
+    let t = app().await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let host = std::sync::Arc::new(MockPowerHost::new());
+    install_power_host(&t, std::sync::Arc::clone(&host));
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/shutdown/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let plan = read_json(resp).await;
+    assert_eq!(plan["action"], "power.shutdown");
+    let plan_id = plan["plan_id"].as_str().unwrap().to_string();
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/shutdown/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(host.calls(), vec!["shutdown".to_string()]);
+
+    // A reboot plan must not be applied to a shutdown plan and vice versa.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/shutdown/apply",
+            &session,
+            &csrf,
+            &serde_json::json!({ "plan_id": plan_id }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn power_write_requires_admin_and_csrf() {
+    let t = app().await;
+    let _admin = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "viewer".into(),
+            password_hash: nastra_core::hash_password("viewer-password").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    install_power_host(&t, std::sync::Arc::new(MockPowerHost::new()));
+
+    // Ordinary users may read the status...
+    let (session, csrf) = login(&t.app, "viewer", "viewer-password", None).await;
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/power/status", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // ...but not plan or apply.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/power/reboot/plan",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // Admin without the CSRF header is refused.
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let resp = send(
+        &t.app,
+        request(Method::POST, "/api/v1/power/reboot/plan", &session, None),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let _ = csrf;
+}
