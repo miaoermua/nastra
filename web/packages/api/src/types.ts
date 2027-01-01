@@ -159,16 +159,52 @@ export interface Plan {
 export interface CpuUsage {
   total_percent: number;
   per_core: number[];
+  /** Best-effort CPU package temperature in °C, when the host exposes one. */
+  temperature_c?: number | null;
 }
 
 /** Memory usage in bytes. `available_bytes` is what the kernel reports as
- * reclaimable, not `total - used`. */
+ * reclaimable, not `total - used`. `used_bytes` excludes reclaimable cache and
+ * buffers so used + buffers + cached + free equals `total_bytes`. */
 export interface MemoryUsage {
   total_bytes: number;
   used_bytes: number;
   available_bytes: number;
+  free_bytes: number;
+  buffers_bytes: number;
+  cached_bytes: number;
   swap_total_bytes: number;
   swap_used_bytes: number;
+}
+
+/** One network interface's throughput counters. */
+export interface NetworkInterfaceUsage {
+  name: string;
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+  rx_total_bytes: number;
+  tx_total_bytes: number;
+}
+
+/** Aggregate network throughput (loopback and virtual bridges excluded). */
+export interface NetworkUsage {
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+  rx_total_bytes: number;
+  tx_total_bytes: number;
+  interfaces: NetworkInterfaceUsage[];
+}
+
+/** Physical disk throughput, busy percentage and mount points. */
+export interface DiskUsage {
+  name: string;
+  model: string;
+  size_bytes: number;
+  temperature_c?: number | null;
+  busy_percent: number;
+  read_bytes_per_sec: number;
+  write_bytes_per_sec: number;
+  mountpoints: string[];
 }
 
 /** One process row in the resource snapshot (ps/cgroup sample). */
@@ -195,6 +231,8 @@ export interface SystemResources {
   load_average: [number, number, number];
   process_count: number;
   processes: ResourceProcess[];
+  network: NetworkUsage;
+  disks: DiskUsage[];
 }
 
 /** Request body for POST /api/v1/auth/login. `code` is the TOTP or backup
