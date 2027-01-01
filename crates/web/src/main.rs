@@ -57,6 +57,9 @@ async fn main() -> std::io::Result<()> {
     }
 
     let state = AppState::open(db).await.map_err(to_io_error)?;
+    // Warm today's Bing daily wallpaper cache and refresh it every day at
+    // 04:00 local time (docs/design.md "壁纸与桌面装饰").
+    nastra_web::wallpaper::spawn_daily_refresh(state.wallpaper.clone());
     // First-boot initialization code goes to the local log, never to a default
     // password (docs/security.md).
     let has_users = state.db.count_users().await.map(|n| n > 0).unwrap_or(false);

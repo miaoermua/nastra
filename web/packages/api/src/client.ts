@@ -18,6 +18,21 @@ export interface RequestOptions {
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+/** Cookie carrying the CSRF token; readable by the SPA, unlike the session cookie. */
+const CSRF_COOKIE = "nastra_csrf";
+/** Header nastra-web verifies on every write (docs/api.md). */
+const CSRF_HEADER = "x-nastra-csrf";
+
+function readCsrfCookie(): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(`${CSRF_COOKIE}=`)) {
+      return decodeURIComponent(trimmed.slice(CSRF_COOKIE.length + 1));
+    }
+  }
+  return undefined;
+}
 
 export class ApiClient {
   /** Base URL prefix, also used for SSE stream endpoints. */
@@ -40,6 +55,33 @@ export class ApiClient {
     return qs ? `${url}?${qs}` : url;
   }
 
+  /** CSRF token for write requests: explicit option first, then the cookie. */
+  private csrf(): string | undefined {
+    const token =
+      typeof this.csrfToken === "function" ? this.csrfToken() : this.csrfToken;
+    return token ?? readCsrfCookie();
+  }
+
+  private async parse<T>(response: Response): Promise<T> {
+    const text = await response.text();
+    let data: unknown;
+    try {
+      data = text ? (JSON.parse(text) as unknown) : undefined;
+    } catch {
+      data = undefined;
+    }
+    if (!response.ok) {
+      const body = (data ?? {}) as Partial<ApiErrorBody>;
+      throw new ApiError(
+        body.code ?? "INTERNAL",
+        body.message ?? response.statusText,
+        response.status,
+        body.request_id ?? "",
+      );
+    }
+    return data as T;
+  }
+
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const method = options.method ?? "GET";
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -48,9 +90,8 @@ export class ApiClient {
       headers["Content-Type"] = "application/json";
     }
     if (!SAFE_METHODS.has(method)) {
-      const token =
-        typeof this.csrfToken === "function" ? this.csrfToken() : this.csrfToken;
-      if (token) headers["X-CSRF-Token"] = token;
+      const token = this.csrf();
+      if (token) headers[CSRF_HEADER] = token;
     }
 
     // Session auth is an HttpOnly + SameSite cookie, so requests must carry it.
@@ -62,19 +103,25 @@ export class ApiClient {
       signal: options.signal,
     });
 
-    const text = await response.text();
-    const data = text ? (JSON.parse(text) as unknown) : undefined;
+    return this.parse<T>(response);
+  }
 
-    if (!response.ok) {
-      const body = (data ?? {}) as Partial<ApiErrorBody>;
-      throw new ApiError(
-        body.code ?? "INTERNAL",
-        body.message ?? response.statusText,
-        response.status,
-        body.request_id ?? "",
-      );
-    }
-    return data as T;
+  /**
+   * Upload a `multipart/form-data` body (e.g. a wallpaper file). The browser
+   * sets the boundary header itself, so no Content-Type is passed here.
+   */
+  async upload<T>(path: string, form: FormData, signal?: AbortSignal): Promise<T> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    const token = this.csrf();
+    if (token) headers[CSRF_HEADER] = token;
+    const response = await fetch(this.urlFor(path), {
+      method: "POST",
+      headers,
+      body: form,
+      credentials: "include",
+      signal,
+    });
+    return this.parse<T>(response);
   }
 
   get<T>(path: string, query?: RequestOptions["query"], signal?: AbortSignal): Promise<T> {

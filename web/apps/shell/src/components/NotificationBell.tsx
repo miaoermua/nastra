@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bell, X } from "lucide-react";
@@ -136,7 +137,7 @@ export function NotificationBell() {
         }
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="relative flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+        className="relative flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 hover:bg-black/[0.06] dark:hover:bg-white/10"
       >
         <Bell size={16} strokeWidth={2} />
         {unread > 0 && (
@@ -146,14 +147,15 @@ export function NotificationBell() {
         )}
       </button>
 
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div
-            role="dialog"
-            aria-label={t("notifications.title")}
-            className="absolute right-0 top-9 z-50 flex max-h-[70vh] w-80 flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-lg dark:border-zinc-800 dark:bg-zinc-900"
-          >
+      {open &&
+        createPortal(
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+            <div
+              role="dialog"
+              aria-label={t("notifications.title")}
+              className="fixed bottom-0 right-0 top-0 z-50 flex w-80 max-w-full flex-col overflow-hidden border-l border-black/10 bg-white/95 shadow-2xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95"
+            >
             <div className="flex items-center gap-2 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
               <h2 className="flex-1 text-xs font-semibold">{t("notifications.title")}</h2>
               <Button
@@ -240,8 +242,9 @@ export function NotificationBell() {
               )}
             </div>
           </div>
-        </>
-      )}
+        </>,
+          document.body,
+        )}
     </div>
   );
 }

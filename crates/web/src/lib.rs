@@ -9,9 +9,11 @@ pub mod files;
 pub mod modules_proxy;
 pub mod router;
 pub mod state;
+pub mod wallpaper;
 
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::body::Body;
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response, Sse};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -24,9 +26,12 @@ use nastra_protocol::{
 use serde::{Deserialize, Serialize};
 use state::{AppState, CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL};
 use std::time::SystemTime;
-use tokio_stream::StreamExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
+use tokio_util::io::ReaderStream;
 use tracing::{info, warn};
+use wallpaper::{Resolution, UploadError};
 
 /// Body of `PATCH /api/v1/modules/{id}`.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -150,6 +155,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/plans/{plan_id}/apply", post(apply_plan))
         .route("/api/v1/jobs/{id}", get(job_status))
         .route("/api/v1/events", get(events_stream))
+        .route("/api/v1/system/wallpaper/bing", get(wallpaper_bing))
+        .route(
+            "/api/v1/system/wallpaper/bing/refresh",
+            post(wallpaper_bing_refresh),
+        )
+        .route("/api/v1/system/wallpaper/file/{name}", get(wallpaper_file))
+        .route("/api/v1/settings/desktop/wallpaper", post(wallpaper_upload))
         .merge(router::routes())
         .fallback(static_files)
         .with_state(state)
@@ -707,6 +719,290 @@ async fn events_stream(State(state): State<AppState>, headers: HeaderMap) -> Res
     Sse::new(stream).into_response()
 }
 
+/// Query parameters shared by the Bing wallpaper endpoints.
+#[derive(Debug, Default, Deserialize)]
+pub struct WallpaperQuery {
+    /// `1920x1080` (default) or `3840x2160`.
+    #[serde(default)]
+    resolution: Option<String>,
+}
+
+fn parse_resolution(query: &WallpaperQuery) -> Result<Resolution, Response> {
+    Resolution::parse(query.resolution.as_deref())
+        .map_err(|message| err(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, message))
+}
+
+/// `GET /api/v1/system/wallpaper/bing` — current cached Bing daily image.
+async fn wallpaper_bing(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<WallpaperQuery>,
+) -> Response {
+    if let Err(resp) = require_auth(&headers, &state).await {
+        return resp;
+    }
+    let resolution = match parse_resolution(&query) {
+        Ok(resolution) => resolution,
+        Err(resp) => return resp,
+    };
+    Json(state.wallpaper.bing_info(resolution)).into_response()
+}
+
+/// `POST /api/v1/system/wallpaper/bing/refresh` — fetch now and update cache.
+async fn wallpaper_bing_refresh(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<WallpaperQuery>,
+) -> Response {
+    let session = match require_csrf(&headers, &state).await {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
+    let resolution = match parse_resolution(&query) {
+        Ok(resolution) => resolution,
+        Err(resp) => return resp,
+    };
+    match state.wallpaper.refresh_bing(resolution).await {
+        Ok(info) => {
+            info!(
+                user = %session.username,
+                date = %info.date,
+                resolution = %info.resolution,
+                "audit: Bing wallpaper refreshed"
+            );
+            Json(info).into_response()
+        }
+        Err(message) => {
+            warn!(error = %message, "Bing wallpaper refresh failed");
+            err(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message)
+        }
+    }
+}
+
+fn upload_error(error: UploadError) -> Response {
+    match error {
+        UploadError::TooLarge(limit) => err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorCode::UploadTooLarge,
+            format!("wallpaper exceeds the {limit} byte limit"),
+        ),
+        UploadError::UnsupportedType => err(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            "unsupported wallpaper type (allowed: jpg, png, webp, avif, mp4, webm, ogv)",
+        ),
+        UploadError::Io(e) => {
+            tracing::error!(error = %e, "wallpaper storage error");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "wallpaper storage error",
+            )
+        }
+    }
+}
+
+/// `POST /api/v1/settings/desktop/wallpaper` — multipart upload of one
+/// wallpaper file; chunks stream to a temp file and are validated on the way.
+async fn wallpaper_upload(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Response {
+    let session = match require_csrf(&headers, &state).await {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
+    let mut upload = match state.wallpaper.begin_upload().await {
+        Ok(upload) => upload,
+        Err(e) => return upload_error(e),
+    };
+    let mut original_name: Option<String> = None;
+    let mut found = false;
+    loop {
+        match multipart.next_field().await {
+            Ok(Some(mut field)) => {
+                let field_name = field.name().unwrap_or("").to_string();
+                let file_name = field.file_name().map(str::to_string);
+                // The documented part is `file`; any other named part is
+                // drained and ignored so a client can add metadata later.
+                if !found && (field_name == "file" || file_name.is_some()) {
+                    found = true;
+                    original_name = file_name;
+                    loop {
+                        match field.chunk().await {
+                            Ok(Some(chunk)) => {
+                                if let Err(e) = upload.push_chunk(&chunk, &state.wallpaper).await {
+                                    upload.abort().await;
+                                    return upload_error(e);
+                                }
+                            }
+                            Ok(None) => break,
+                            Err(e) => {
+                                upload.abort().await;
+                                return err(
+                                    StatusCode::BAD_REQUEST,
+                                    ErrorCode::InvalidRequest,
+                                    format!("invalid multipart body: {e}"),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                upload.abort().await;
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::InvalidRequest,
+                    format!("invalid multipart body: {e}"),
+                );
+            }
+        }
+    }
+    if !found {
+        upload.abort().await;
+        return err(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            "missing file part",
+        );
+    }
+    match state
+        .wallpaper
+        .finish_upload(upload, original_name.as_deref())
+        .await
+    {
+        Ok(stored) => {
+            info!(
+                user = %session.username,
+                url = %stored.url,
+                size = stored.size_bytes,
+                "audit: wallpaper uploaded"
+            );
+            (StatusCode::CREATED, Json(stored)).into_response()
+        }
+        Err(e) => upload_error(e),
+    }
+}
+
+/// Parse a single `bytes=start-end` range, clamped to the file length.
+fn parse_range(value: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = value.strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_part, end_part) = spec.split_once('-')?;
+    let (start, end) = if start_part.is_empty() {
+        let suffix: u64 = end_part.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        (total.saturating_sub(suffix), total - 1)
+    } else {
+        let start: u64 = start_part.parse().ok()?;
+        let end = if end_part.is_empty() {
+            total - 1
+        } else {
+            end_part.parse::<u64>().ok()?.min(total - 1)
+        };
+        (start, end)
+    };
+    if start > end || start >= total {
+        return None;
+    }
+    Some((start, end))
+}
+
+/// `GET /api/v1/system/wallpaper/file/{name}` — serve a cached Bing image or
+/// an uploaded wallpaper. Supports a single byte range so video backgrounds
+/// can seek and loop.
+async fn wallpaper_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    if let Err(resp) = require_auth(&headers, &state).await {
+        return resp;
+    }
+    let Some(path) = state.wallpaper.resolve_file(&name) else {
+        return err(
+            StatusCode::NOT_FOUND,
+            ErrorCode::ServiceNotFound,
+            "wallpaper file not found",
+        );
+    };
+    let Ok(meta) = tokio::fs::metadata(&path).await else {
+        return err(
+            StatusCode::NOT_FOUND,
+            ErrorCode::ServiceNotFound,
+            "wallpaper file not found",
+        );
+    };
+    if !meta.is_file() {
+        return err(
+            StatusCode::NOT_FOUND,
+            ErrorCode::ServiceNotFound,
+            "wallpaper file not found",
+        );
+    }
+    let total = meta.len();
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|value| parse_range(value, total));
+    let mut file = match tokio::fs::File::open(&path).await {
+        Ok(file) => file,
+        Err(e) => {
+            tracing::error!(error = %e, "cannot open wallpaper file");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "cannot read wallpaper file",
+            );
+        }
+    };
+    let (status, start, end) = match range {
+        Some((start, end)) => (StatusCode::PARTIAL_CONTENT, start, end),
+        None => (StatusCode::OK, 0, total.saturating_sub(1)),
+    };
+    if start > 0 {
+        if let Err(e) = file.seek(std::io::SeekFrom::Start(start)).await {
+            tracing::error!(error = %e, "cannot seek wallpaper file");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "cannot read wallpaper file",
+            );
+        }
+    }
+    let len = if total == 0 { 0 } else { end - start + 1 };
+    let stream = ReaderStream::new(file.take(len));
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, wallpaper::content_type_for(&name))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "private, max-age=300");
+    if status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        );
+    }
+    match builder.body(Body::from_stream(stream)) {
+        Ok(response) => response,
+        Err(_) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            "cannot build wallpaper response",
+        ),
+    }
+}
+
 /// Skeleton plan endpoint for dangerous operations. v0.1 has no dangerous
 /// operations, so this always returns `PLAN_REQUIRED` / `PLAN_STALE` to keep
 /// the two-step contract testable.
@@ -784,6 +1080,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
+    use wallpaper::WallpaperService;
 
     struct TestApp {
         app: Router,
@@ -791,19 +1088,47 @@ mod tests {
         _dir: tempfile::TempDir,
     }
 
-    /// Build a web app on a fresh temporary database file.
+    /// Build a web app on a fresh temporary database file. Wallpapers are
+    /// stored inside the same temporary directory, never under /var/lib.
     async fn app() -> TestApp {
+        app_with_wallpaper_limits(wallpaper::IMAGE_MAX_BYTES, wallpaper::VIDEO_MAX_BYTES).await
+    }
+
+    async fn app_with_wallpaper_limits(image_limit: u64, video_limit: u64) -> TestApp {
         let dir = tempfile::tempdir().unwrap();
         let db = nastra_core::db::Db::open(dir.path().join("nastra.db"))
             .await
             .unwrap();
         db.migrate().await.unwrap();
-        let state = AppState::open(db).await.unwrap();
+        let mut state = AppState::open(db).await.unwrap();
+        state.wallpaper = WallpaperService::new(dir.path().join("wallpapers"))
+            .with_limits(image_limit, video_limit);
         TestApp {
             app: router(state.clone()),
             state,
             _dir: dir,
         }
+    }
+
+    /// Multipart body with a single `file` part.
+    fn multipart_body(boundary: &str, filename: &str, content_type: &str, data: &[u8]) -> Vec<u8> {
+        let mut body = Vec::with_capacity(data.len() + 256);
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(data);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        body
+    }
+
+    async fn response_json(resp: Response) -> serde_json::Value {
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&body).unwrap()
     }
 
     async fn send(app: &Router, req: Request<Body>) -> Response {
@@ -1185,5 +1510,292 @@ mod tests {
             .unwrap();
         let job: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(job["status"], "succeeded");
+    }
+
+    #[tokio::test]
+    async fn wallpaper_bing_requires_auth_and_reports_cache_state() {
+        let t = app().await;
+        let resp = send(
+            &t.app,
+            Request::builder()
+                .uri("/api/v1/system/wallpaper/bing")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        let (session, csrf) = login(&t.app, &t.state).await;
+
+        // Nothing cached yet: reports uncached so the desktop falls back.
+        let mut req = Request::builder().uri("/api/v1/system/wallpaper/bing");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = response_json(resp).await;
+        assert_eq!(json["cached"], false);
+        assert!(json["url"].is_null());
+        assert_eq!(json["resolution"], "1920x1080");
+        assert_eq!(json["date"], wallpaper::today_local());
+
+        // Unknown resolution is rejected.
+        let mut req = Request::builder().uri("/api/v1/system/wallpaper/bing?resolution=800x600");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response_json(resp).await["code"], "INVALID_REQUEST");
+
+        // Seed a cached image and metadata as the daily task would.
+        let today = wallpaper::today_local();
+        let dir = t.state.wallpaper.dir().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_name = format!("bing-{today}.jpg");
+        std::fs::write(dir.join(&file_name), b"jpeg-bytes").unwrap();
+        let meta = serde_json::json!({
+            "title": "A lovely day",
+            "copyright": "© Someone",
+            "copyright_link": "https://www.bing.com/search?q=test",
+            "source_url": "https://cn.bing.com/th?id=OHR.Test_1920x1080.jpg",
+            "files": { "1920x1080": file_name },
+            "cached_at": 1798700000u64
+        });
+        std::fs::write(
+            dir.join(format!("bing-{today}.json")),
+            serde_json::to_vec(&meta).unwrap(),
+        )
+        .unwrap();
+
+        let mut req = Request::builder().uri("/api/v1/system/wallpaper/bing");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let json = response_json(resp).await;
+        assert_eq!(json["cached"], true);
+        assert_eq!(json["copyright"], "© Someone");
+        assert_eq!(json["title"], "A lovely day");
+        assert_eq!(json["cached_at"], 1798700000u64);
+        let url = json["url"].as_str().unwrap().to_string();
+        assert_eq!(url, format!("/api/v1/system/wallpaper/file/{file_name}"));
+
+        // 3840x2160 is a separate cache entry and is still uncached.
+        let mut req = Request::builder().uri("/api/v1/system/wallpaper/bing?resolution=3840x2160");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(response_json(resp).await["cached"], false);
+
+        // The cached file is served with auth and supports byte ranges.
+        let mut req = Request::builder().uri(&url);
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/jpeg"
+        );
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"jpeg-bytes");
+
+        let mut req = Request::builder()
+            .uri(&url)
+            .header(header::RANGE, "bytes=5-9");
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes 5-9/10"
+        );
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"bytes");
+
+        // Unknown or out-of-scheme names are not served.
+        for bad in ["missing.jpg", "..%2Fetc%2Fpasswd", "notes.txt"] {
+            let mut req = Request::builder().uri(format!("/api/v1/system/wallpaper/file/{bad}"));
+            for (k, v) in auth_headers(&session, &csrf) {
+                req = req.header(k, v);
+            }
+            let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+            assert_eq!(
+                resp.status(),
+                StatusCode::NOT_FOUND,
+                "served forbidden name {bad}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wallpaper_upload_streams_image_and_serves_it_back() {
+        let t = app().await;
+        let (session, csrf) = login(&t.app, &t.state).await;
+
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        png.extend_from_slice(&[7u8; 120]);
+        let boundary = "nastra-test-boundary";
+        let body = multipart_body(boundary, "cats.png", "image/png", &png);
+
+        // Missing CSRF header is rejected.
+        let resp = send(
+            &t.app,
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/settings/desktop/wallpaper")
+                .header(header::COOKIE, format!("{SESSION_COOKIE}={session}"))
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/settings/desktop/wallpaper")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            );
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::from(body)).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let json = response_json(resp).await;
+        assert_eq!(json["kind"], "image");
+        assert_eq!(json["name"], "cats.png");
+        assert_eq!(json["size_bytes"], png.len());
+        assert!(json["poster_url"].is_null());
+        let url = json["url"].as_str().unwrap().to_string();
+        assert!(
+            url.starts_with("/api/v1/system/wallpaper/file/user-") && url.ends_with(".png"),
+            "unexpected url {url}"
+        );
+
+        // The stored file comes back byte for byte.
+        let mut req = Request::builder().uri(&url);
+        for (k, v) in auth_headers(&session, &csrf) {
+            req = req.header(k, v);
+        }
+        let resp = send(&t.app, req.body(Body::empty()).unwrap()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/png"
+        );
+        let stored = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&stored[..], &png[..]);
+    }
+
+    #[tokio::test]
+    async fn wallpaper_upload_rejects_unsupported_and_oversized_files() {
+        // Tiny limits keep the test file small: 1 KiB images, 4 KiB videos.
+        let t = app_with_wallpaper_limits(1024, 4096).await;
+        let (session, csrf) = login(&t.app, &t.state).await;
+        let boundary = "nastra-test-boundary";
+
+        async fn post_upload(
+            app: &Router,
+            session: &str,
+            csrf: &str,
+            body: Vec<u8>,
+            boundary: &str,
+        ) -> Response {
+            let mut req = Request::builder()
+                .method("POST")
+                .uri("/api/v1/settings/desktop/wallpaper")
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                );
+            for (k, v) in auth_headers(session, csrf) {
+                req = req.header(k, v);
+            }
+            send(app, req.body(Body::from(body)).unwrap()).await
+        }
+
+        // Text is not an accepted wallpaper type.
+        let resp = post_upload(
+            &t.app,
+            &session,
+            &csrf,
+            multipart_body(boundary, "notes.txt", "text/plain", b"hello wallpaper"),
+            boundary,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response_json(resp).await["code"], "INVALID_REQUEST");
+
+        // A PNG over the image limit is cut off with UPLOAD_TOO_LARGE.
+        let mut big = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        big.extend(std::iter::repeat(7u8).take(1024));
+        let resp = post_upload(
+            &t.app,
+            &session,
+            &csrf,
+            multipart_body(boundary, "big.png", "image/png", &big),
+            boundary,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(response_json(resp).await["code"], "UPLOAD_TOO_LARGE");
+
+        // Nothing from the rejected uploads stays behind.
+        let dir = t.state.wallpaper.dir().to_path_buf();
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(leftovers.is_empty(), "leftover files: {leftovers:?}");
+
+        // A video within the limit is stored as kind "video".
+        let mut webm = vec![0x1A, 0x45, 0xDF, 0xA3];
+        webm.extend_from_slice(&[0u8; 64]);
+        let resp = post_upload(
+            &t.app,
+            &session,
+            &csrf,
+            multipart_body(boundary, "loop.webm", "video/webm", &webm),
+            boundary,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let json = response_json(resp).await;
+        assert_eq!(json["kind"], "video");
+        let url = json["url"].as_str().unwrap().to_string();
+        assert!(url.ends_with(".webm"), "unexpected url {url}");
+        assert_eq!(json["size_bytes"], webm.len());
+    }
+
+    #[test]
+    fn parse_range_clamps_and_rejects() {
+        assert_eq!(parse_range("bytes=0-9", 100), Some((0, 9)));
+        assert_eq!(parse_range("bytes=90-", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(parse_range("bytes=50-500", 100), Some((50, 99)));
+        assert_eq!(parse_range("bytes=100-", 100), None);
+        assert_eq!(parse_range("bytes=5-2", 100), None);
+        assert_eq!(parse_range("items=0-1", 100), None);
+        assert_eq!(parse_range("bytes=0-1", 0), None);
     }
 }

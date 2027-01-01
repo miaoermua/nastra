@@ -7,6 +7,8 @@
 //! (development hosts and tests).
 
 use crate::router::notifications::NotificationItem;
+use crate::wallpaper;
+use crate::wallpaper::WallpaperService;
 use base64::Engine;
 #[cfg(target_os = "linux")]
 use nastra_agent::backend::ZbusSystemdBackend;
@@ -209,6 +211,8 @@ pub struct AppState {
     /// state — and every clone of it, the router included — share the inner
     /// Arc.
     pub mounts: Arc<RwLock<Arc<dyn MountHost>>>,
+    /// Desktop wallpaper cache and uploads (Bing daily image, user files).
+    pub wallpaper: WallpaperService,
 }
 
 fn now_seconds() -> u64 {
@@ -355,6 +359,7 @@ impl AppState {
             module_sock_dir: std::env::var_os(crate::modules_proxy::MODULE_SOCK_DIR_ENV)
                 .map(std::path::PathBuf::from),
             mounts: Arc::new(RwLock::new(Arc::new(SystemMountHost) as Arc<dyn MountHost>)),
+            wallpaper: WallpaperService::new(wallpaper::default_dir()),
         };
         state.load_module_intent().await?;
         state.load_module_manifests();

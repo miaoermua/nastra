@@ -1,20 +1,43 @@
 import { lazy, Suspense, type ComponentType, type LazyExoticComponent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
-import { Blocks, Gauge, HardDrive, Network, Share2, Users, type LucideIcon } from "lucide-react";
+import { Blocks, Gauge, HardDrive, Image, Network, Share2, Users, type LucideIcon } from "lucide-react";
 import { cn } from "@nastra/ui";
 
 export {
+  DECOR_EFFECTS,
   DEFAULT_SETTINGS,
+  DEFAULT_WALLPAPER,
+  PRESET_BACKGROUNDS,
+  PRESET_FALLBACK_COLOR,
   SETTINGS_STORAGE_KEY,
+  WALLPAPER_FITS,
+  WALLPAPER_PRESETS,
+  WALLPAPER_RESOLUTIONS,
   WIDGET_IDS,
+  useResolvedTheme,
   useSettingsStore,
+  useWallpaperStore,
   useWidgetsStore,
   type ClientSettings,
+  type DecorEffectId,
+  type PresetWallpaperConfig,
+  type WallpaperConfig,
+  type WallpaperFit,
+  type WallpaperPresetId,
+  type WallpaperSettings,
 } from "./store";
 
 /** Fixed order of the settings sidebar (docs/design.md). */
-export const SETTINGS_SECTIONS = ["overview", "storage", "shares", "network", "users", "apps"] as const;
+export const SETTINGS_SECTIONS = [
+  "overview",
+  "storage",
+  "shares",
+  "network",
+  "users",
+  "apps",
+  "desktop",
+] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const SECTION_ICONS: Record<SettingsSection, LucideIcon> = {
@@ -24,6 +47,7 @@ const SECTION_ICONS: Record<SettingsSection, LucideIcon> = {
   network: Network,
   users: Users,
   apps: Blocks,
+  desktop: Image,
 };
 
 // One lazy page per section so opening settings only loads the visible panel.
@@ -34,6 +58,7 @@ const SECTION_PAGES: Record<SettingsSection, LazyExoticComponent<ComponentType>>
   network: lazy(() => import("./pages/NetworkPage")),
   users: lazy(() => import("./pages/UsersPage")),
   apps: lazy(() => import("./pages/AppsPage")),
+  desktop: lazy(() => import("./pages/DesktopPage")),
 };
 
 function isSettingsSection(value: string | undefined): value is SettingsSection {
@@ -41,18 +66,20 @@ function isSettingsSection(value: string | undefined): value is SettingsSection 
 }
 
 /**
- * Settings module: five sections under /app/settings/<section>, each a lazy
+ * Settings module: six sections under /app/settings/<section>, each a lazy
  * page. The section lives in the URL so refresh and sharing keep the view
- * (docs/design.md "设置").
+ * (docs/design.md "设置"). `section` pins the section for a background
+ * window in the floating window manager; the active window reads the URL.
  */
-export function SettingsPage() {
+export function SettingsPage({ section: fixedSection }: { section?: string } = {}) {
   const { t } = useTranslation();
   const params = useParams<{ section?: string }>();
+  const requested = fixedSection ?? params.section;
 
-  if (!isSettingsSection(params.section)) {
+  if (!isSettingsSection(requested)) {
     return <Navigate to="/app/settings/overview" replace />;
   }
-  const section = params.section;
+  const section = requested;
   const Page = SECTION_PAGES[section];
 
   return (

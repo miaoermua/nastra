@@ -1,10 +1,17 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import { Activity, Minus, X } from "lucide-react";
+import { Activity, LayoutGrid, Monitor, Rocket, Settings } from "lucide-react";
 import { ContextMenu, type ContextMenuItem } from "@nastra/ui";
-import { useWindowStore, type ModuleKey } from "../store";
-import { MODULE_ICONS } from "./moduleIcons";
+import { useAppActions } from "../hooks/useAppActions";
+import { useApps } from "../hooks/useApps";
+import { useBreakpoint } from "../hooks/useBreakpoint";
+import { useLauncherStore } from "../stores/useLauncherStore";
+import { useShellStore } from "../stores/useShellStore";
+import { useTaskbarStore } from "../stores/useTaskbarStore";
+import type { ModuleKey, WindowState } from "../stores/persist";
+import { NotificationBell } from "./NotificationBell";
+import { TaskbarItem } from "./TaskbarItem";
+import { UserMenu } from "./UserMenu";
 
 interface MenuState {
   x: number;
@@ -12,122 +19,294 @@ interface MenuState {
   items: ContextMenuItem[];
 }
 
-/** Bottom taskbar: running windows plus the task manager entry (docs/design.md). */
+/**
+ * Left vertical taskbar, Windows 11 style (docs/design.md v0.6 "任务栏"):
+ * fixed 288px column, glass background, launcher button on top, a single
+ * column of icon-only app tiles (pinned apps, thin divider, running unpinned
+ * windows, then minimized windows), and the notification bell + user menu
+ * pinned to the bottom.
+ */
 export function Taskbar() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
-  const {
-    windows,
-    activeKey,
-    minimizeWindow,
-    restoreWindow,
-    closeWindow,
-    setActive,
-    setResourceMonitorOpen,
-  } = useWindowStore();
+  const breakpoint = useBreakpoint();
+  const compact = breakpoint === "compact";
+  const { apps } = useApps();
+  const { pinned, order, isPinned, togglePinned } = useTaskbarStore();
+  const windows = useShellStore((state) => state.windows);
+  const activeKey = useShellStore((state) => state.activeKey);
+  const openProperties = useShellStore((state) => state.openProperties);
+  const openLauncher = useLauncherStore((state) => state.openLauncher);
+  const setResourceMonitorOpen = useShellStore((state) => state.setResourceMonitorOpen);
+  const { activateWindow, closeWindow, restoreWindow, openSettings } = useAppActions();
   const [menu, setMenu] = useState<MenuState | null>(null);
 
-  function activate(key: ModuleKey) {
-    setActive(key);
-    navigate(`/app/${key}`);
+  const pinnedIds = order
+    .filter((id) => pinned.includes(id))
+    .concat(pinned.filter((id) => !order.includes(id)));
+  const pinnedApps = pinnedIds.filter((id): id is ModuleKey =>
+    (apps as string[]).includes(id),
+  );
+  const runningUnpinned = windows.filter((win) => !isPinned(win.key));
+  const minimizedWindows = windows.filter((win) => win.minimized);
+  const windowFor = (key: ModuleKey): WindowState | undefined =>
+    windows.find((win) => win.key === key);
+
+  function itemMenu(key: ModuleKey, minimized: boolean, x: number, y: number) {
+    const win = windowFor(key);
+    const items: ContextMenuItem[] = [
+      ...(minimized
+        ? [
+            {
+              type: "action" as const,
+              label: t("taskbar.restore"),
+              onSelect: () => restoreWindow(key),
+            },
+          ]
+        : []),
+      {
+        type: "action",
+        label: isPinned(key) ? t("taskbar.unpin") : t("taskbar.pin"),
+        onSelect: () => togglePinned(key),
+      },
+      {
+        type: "action",
+        label: t("taskbar.close"),
+        disabled: !win,
+        onSelect: () => closeWindow(key),
+      },
+      { type: "separator" },
+      {
+        type: "action",
+        label: t("taskbar.properties"),
+        onSelect: () => openProperties(key),
+      },
+    ];
+    setMenu({ x, y, items });
   }
 
-  function itemMenu(key: ModuleKey, x: number, y: number) {
-    const win = windows.find((w) => w.key === key);
-    if (!win) return;
-    setMenu({
-      x,
-      y,
-      items: [
-        {
-          type: "action",
-          label: win.minimized ? t("taskbar.restore") : t("taskbar.minimize"),
-          onSelect: () => (win.minimized ? restoreWindow(key) : minimizeWindow(key)),
-        },
-        { type: "action", label: t("taskbar.close"), onSelect: () => closeWindow(key) },
-      ],
-    });
+  function appItem(key: ModuleKey) {
+    const win = windowFor(key);
+    const active = activeKey === key && !!win && !win.minimized;
+    const label = t(`nav.${key}`);
+    return (
+      <TaskbarItem
+        key={key}
+        appId={key}
+        label={label}
+        compact={compact}
+        active={active}
+        running={!!win}
+        minimized={win?.minimized}
+        onClick={() => activateWindow(key)}
+        onContextMenu={(x, y) => itemMenu(key, !!win?.minimized, x, y)}
+      />
+    );
   }
 
-  function blankMenu(x: number, y: number) {
-    setMenu({
-      x,
-      y,
-      items: [
-        { type: "action", label: t("desktop.resourceMonitor"), onSelect: () => setResourceMonitorOpen(true) },
-        { type: "separator" },
-        { type: "action", label: t("nav.settings"), onSelect: () => activate("settings") },
-      ],
-    });
+  function minimizedItem(win: WindowState) {
+    const label = t(`nav.${win.key}`);
+    return (
+      <TaskbarItem
+        key={`min-${win.key}`}
+        appId={win.key}
+        label={label}
+        compact={compact}
+        active={false}
+        running
+        minimized
+        onClick={() => restoreWindow(win.key)}
+        onContextMenu={(x, y) => itemMenu(win.key, true, x, y)}
+      />
+    );
   }
 
   return (
-    <div
+    <aside
+      aria-label={t("taskbar.label")}
       onContextMenu={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        blankMenu(event.clientX, event.clientY);
+        setMenu({
+          x: event.clientX,
+          y: event.clientY,
+          items: [
+            {
+              type: "action",
+              label: t("desktop.resourceMonitor"),
+              onSelect: () => setResourceMonitorOpen(true),
+            },
+            {
+              type: "action",
+              label: t("nav.settings"),
+              onSelect: () => openSettings("overview"),
+            },
+          ],
+        });
       }}
-      className="flex h-10 shrink-0 items-center gap-1 border-t border-zinc-200 bg-zinc-50 px-2 dark:border-zinc-800 dark:bg-zinc-900"
+      className={
+        "fixed bottom-0 left-0 top-0 z-20 flex h-full shrink-0 flex-col gap-1 border-r border-black/[0.06] bg-white/[0.72] backdrop-blur-[12px] dark:border-white/10 dark:bg-zinc-900/[0.72] " +
+        (compact ? "w-16 items-center p-2" : "w-72 p-4")
+      }
     >
-      {windows.map((win) => {
-        const Icon = MODULE_ICONS[win.key];
-        const isActive = activeKey === win.key && !win.minimized;
-        return (
-          <div
-            key={win.key}
-            onClick={() => activate(win.key)}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              itemMenu(win.key, event.clientX, event.clientY);
-            }}
-            className={
-              "flex h-8 cursor-default items-center gap-1.5 rounded-md px-2 text-xs " +
-              (isActive
-                ? "bg-zinc-200 dark:bg-zinc-700"
-                : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800")
-            }
-          >
-            <Icon size={16} strokeWidth={2} />
-            <span className="max-w-32 truncate">{win.title}</span>
-            <button
-              type="button"
-              aria-label={win.minimized ? t("taskbar.restore") : t("taskbar.minimize")}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (win.minimized) restoreWindow(win.key);
-                else minimizeWindow(win.key);
-              }}
-              className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-            >
-              <Minus size={14} strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              aria-label={t("taskbar.close")}
-              onClick={(event) => {
-                event.stopPropagation();
-                closeWindow(win.key);
-              }}
-              className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-            >
-              <X size={14} strokeWidth={2} />
-            </button>
-          </div>
-        );
-      })}
       <button
         type="button"
-        onClick={() => setResourceMonitorOpen(true)}
-        title={t("desktop.resourceMonitor")}
-        aria-label={t("desktop.resourceMonitor")}
-        className="ml-auto flex h-8 w-8 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-800"
+        data-taskbar-launcher
+        onClick={openLauncher}
+        aria-label={t("taskbar.launcher")}
+        title={t("taskbar.launcher")}
+        className={
+          "flex w-full items-center gap-2 rounded-xl border border-black/[0.06] bg-white/60 px-3 py-2 text-xs text-zinc-600 transition-all hover:-translate-y-0.5 hover:bg-white/80 hover:shadow-sm dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10 " +
+          (compact ? "justify-center px-0" : "")
+        }
       >
-        <Activity size={16} strokeWidth={2} />
+        <Rocket size={compact ? 18 : 14} strokeWidth={2} />
+        {!compact && <span className="flex-1 text-left">{t("taskbar.launcher")}</span>}
+        {!compact && (
+          <kbd className="rounded border border-black/10 px-1 font-mono text-[9px] dark:border-white/15">
+            {t("topbar.searchShortcut")}
+          </kbd>
+        )}
       </button>
+
+      {/* Win11 icon rail: single column, icon only, no names. */}
+      <div
+        data-taskbar-rail
+        className="mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1"
+      >
+        <div className="flex w-full flex-col items-center gap-1">
+          {pinnedApps.map((key) => appItem(key))}
+        </div>
+
+        {pinnedApps.length > 0 && runningUnpinned.length > 0 && (
+          <span
+            data-taskbar-divider
+            aria-hidden="true"
+            className="my-0.5 h-6 w-px shrink-0 bg-black/10 dark:bg-white/15"
+          />
+        )}
+
+        {runningUnpinned.length > 0 && (
+          <div className="flex w-full flex-col items-center gap-1">
+            {runningUnpinned.map((win) => appItem(win.key))}
+          </div>
+        )}
+
+        {minimizedWindows.length > 0 && (
+          <>
+            <span
+              data-taskbar-divider
+              aria-hidden="true"
+              className="my-0.5 h-6 w-px shrink-0 bg-black/10 dark:bg-white/15"
+            />
+            <div
+              data-taskbar-minimized
+              className="flex w-full flex-col items-center gap-1"
+            >
+              {minimizedWindows.map((win) => minimizedItem(win))}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Bottom fixed: notification bell + user menu. */}
+      <div
+        className={
+          "mt-auto flex w-full gap-1 pt-2 " +
+          (compact ? "flex-col items-center gap-2" : "items-center")
+        }
+      >
+        <div className="flex shrink-0 items-center justify-center">
+          <NotificationBell />
+        </div>
+        <div className="min-w-0 flex-1">
+          <UserMenu direction="up" showName={!compact} />
+        </div>
+      </div>
+
       {menu && (
-        <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menu.items}
+          onClose={() => setMenu(null)}
+        />
       )}
-    </div>
+    </aside>
+  );
+}
+
+/** Bottom 4-tab navigation for mobile (<768px): desktop · apps · resources · settings. */
+export function MobileTabBar() {
+  const { t } = useTranslation();
+  const activeKey = useShellStore((state) => state.activeKey);
+  const launcherOpen = useLauncherStore((state) => state.open);
+  const openLauncher = useLauncherStore((state) => state.openLauncher);
+  const closeLauncher = useLauncherStore((state) => state.closeLauncher);
+  const minimizeAll = useShellStore((state) => state.minimizeAll);
+  const setResourceMonitorOpen = useShellStore((state) => state.setResourceMonitorOpen);
+  const resourceOpen = useShellStore((state) => state.resourceMonitorOpen);
+  const { activateWindow } = useAppActions();
+
+  const tabs = [
+    {
+      id: "desktop",
+      label: t("mobile.desktop"),
+      icon: Monitor,
+      active: activeKey === null && !launcherOpen,
+      onSelect: () => {
+        closeLauncher();
+        minimizeAll();
+      },
+    },
+    {
+      id: "apps",
+      label: t("mobile.apps"),
+      icon: LayoutGrid,
+      active: launcherOpen,
+      onSelect: () => openLauncher(),
+    },
+    {
+      id: "resources",
+      label: t("mobile.resources"),
+      icon: Activity,
+      active: resourceOpen,
+      onSelect: () => setResourceMonitorOpen(true),
+    },
+    {
+      id: "settings",
+      label: t("mobile.settings"),
+      icon: Settings,
+      active: activeKey === "settings",
+      onSelect: () => activateWindow("settings"),
+    },
+  ];
+
+  return (
+    <nav
+      aria-label={t("taskbar.label")}
+      className="grid h-14 shrink-0 grid-cols-4 border-t border-black/[0.06] bg-white/[0.82] backdrop-blur-[12px] dark:border-white/10 dark:bg-zinc-900/[0.82]"
+    >
+      {tabs.map((tab) => {
+        const Icon = tab.icon;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            data-mobile-tab={tab.id}
+            aria-current={tab.active ? "page" : undefined}
+            onClick={tab.onSelect}
+            className={
+              "flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors " +
+              (tab.active
+                ? "font-medium text-zinc-900 dark:text-zinc-50"
+                : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200")
+            }
+          >
+            <Icon size={18} strokeWidth={2} />
+            {tab.label}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
