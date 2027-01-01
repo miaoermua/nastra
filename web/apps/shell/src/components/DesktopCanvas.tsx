@@ -31,7 +31,6 @@ export function DesktopCanvas() {
   const setShowIcons = useShellStore((state) => state.setShowIcons);
   const setOpenMode = useShellStore((state) => state.setOpenMode);
   const openProperties = useShellStore((state) => state.openProperties);
-  const setResourceMonitorOpen = useShellStore((state) => state.setResourceMonitorOpen);
   const { openApp, openSettings, closeWindow } = useAppActions();
   const { isPinned, togglePinned } = useTaskbarStore();
 
@@ -118,7 +117,7 @@ export function DesktopCanvas() {
         {
           type: "action",
           label: t("desktop.resourceMonitor"),
-          onSelect: () => setResourceMonitorOpen(true),
+          onSelect: () => openApp("monitor"),
         },
         { type: "action", label: t("nav.settings"), onSelect: () => openSettings("overview") },
       ],
@@ -210,10 +209,10 @@ export function DesktopCanvas() {
                 }}
                 data-selected={isSelected ? "true" : "false"}
                 className={
-                  "flex h-full max-h-24 w-24 flex-col items-center justify-center gap-1 rounded-2xl border border-white/20 bg-white/15 p-1.5 backdrop-blur-md transition-all " +
+                  "nui-interactive flex h-full max-h-24 w-24 flex-col items-center justify-center gap-1 rounded-2xl border p-1.5 outline-none focus-visible:ring-2 focus-visible:ring-white/70 " +
                   (isSelected
-                    ? "bg-white/25 ring-2 ring-primary"
-                    : "hover:bg-white/25")
+                    ? "border-white/25 bg-white/25 shadow-sm backdrop-blur-md"
+                    : "border-transparent bg-transparent hover:border-white/20 hover:bg-white/15 hover:backdrop-blur-md")
                 }
               >
                 <AppIcon appId={key} label={t(`nav.${key}`)} size={44} strokeWidth={1.8} />

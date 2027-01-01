@@ -5,7 +5,6 @@ import {
   PRESET_BACKGROUNDS,
   PRESET_FALLBACK_COLOR,
   useWallpaperStore,
-  type ColorWallpaperConfig,
   type DecorWallpaperConfig,
   type ImageWallpaperConfig,
   type PresetWallpaperConfig,
@@ -191,10 +190,6 @@ function VideoLayer({ config, theme }: { config: VideoWallpaperConfig; theme: Th
   );
 }
 
-function ColorLayer({ config }: { config: ColorWallpaperConfig }) {
-  return <div className="h-full w-full" style={{ background: config.value }} />;
-}
-
 /** Built-in CSS wallpapers: paper / mist / charcoal, with blur + vignette. */
 function PresetLayer({ config }: { config: PresetWallpaperConfig }) {
   return (
@@ -243,33 +238,32 @@ function DecorLayer({ config, theme }: { config: DecorWallpaperConfig; theme: Th
 
 /**
  * Bottom-most layer of the shell: the desktop wallpaper (docs/design.md
- * "壁纸与桌面装饰"). The active config follows the system colour scheme via
- * useWallpaperStore, so switching light/dark swaps wallpapers instantly.
+ * "壁纸与桌面装饰"). One config applies to both light and dark themes; the
+ * effective theme only drives fallback colours and decoration tinting.
  */
 export function DesktopWallpaper() {
-  const { light, dark } = useWallpaperStore();
+  const { config } = useWallpaperStore();
   const theme = useEffectiveTheme();
-  const active = theme === "dark" ? dark : light;
 
   let layer;
-  switch (active.type) {
+  switch (config.type) {
     case "bing":
-      layer = <BingWallpaper resolution={active.resolution} theme={theme} />;
+      layer = <BingWallpaper resolution={config.resolution} theme={theme} />;
       break;
     case "image":
-      layer = <ImageLayer config={active} theme={theme} />;
+      layer = <ImageLayer config={config} theme={theme} />;
       break;
     case "video":
-      layer = <VideoLayer config={active} theme={theme} />;
-      break;
-    case "color":
-      layer = <ColorLayer config={active} />;
+      layer = <VideoLayer config={config} theme={theme} />;
       break;
     case "preset":
-      layer = <PresetLayer config={active} />;
+      layer = <PresetLayer config={config} />;
       break;
     case "decor":
-      layer = <DecorLayer config={active} theme={theme} />;
+      layer = <DecorLayer config={config} theme={theme} />;
+      break;
+    default:
+      layer = <Fallback theme={theme} />;
       break;
   }
 
@@ -277,7 +271,7 @@ export function DesktopWallpaper() {
     <div
       className="pointer-events-none fixed inset-0 overflow-hidden"
       aria-hidden="true"
-      data-wallpaper-type={active.type}
+      data-wallpaper-type={config.type}
     >
       {layer}
     </div>

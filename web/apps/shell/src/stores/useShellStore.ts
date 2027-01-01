@@ -5,6 +5,8 @@ import {
   cascadeBounds,
   DEFAULT_ICONS,
   DEFAULT_PERSISTED,
+  DEFAULT_WIDGET_ORDER,
+  MODULE_KEYS,
   PERSIST_VERSION,
   SHELL_STORAGE_KEY,
   WINDOW_MIN_HEIGHT,
@@ -23,7 +25,6 @@ interface ShellState extends PersistedState {
   activeKey: ModuleKey | null;
   openModes: Partial<Record<ModuleKey, OpenMode>>;
   widgetOrder: WidgetId[];
-  resourceMonitorOpen: boolean;
   /** App id whose properties dialog is open, if any. */
   propertiesApp: string | null;
 
@@ -46,7 +47,6 @@ interface ShellState extends PersistedState {
   /* Open modes, widgets, monitor, dialogs */
   setOpenMode: (key: ModuleKey, mode: OpenMode) => void;
   moveWidget: (from: WidgetId, to: WidgetId) => void;
-  setResourceMonitorOpen: (open: boolean) => void;
   openProperties: (appId: string) => void;
   closeProperties: () => void;
 
@@ -94,8 +94,7 @@ export const useShellStore = create<ShellState>()(
       ...DEFAULT_PERSISTED,
       activeKey: null,
       openModes: {},
-      widgetOrder: ["system", "modules"],
-      resourceMonitorOpen: false,
+      widgetOrder: [...DEFAULT_WIDGET_ORDER],
       propertiesApp: null,
 
       openWindow: (key, opts) =>
@@ -239,8 +238,6 @@ export const useShellStore = create<ShellState>()(
           return { widgetOrder: order };
         }),
 
-      setResourceMonitorOpen: (open) => set({ resourceMonitorOpen: open }),
-
       openProperties: (appId) => set({ propertiesApp: appId }),
       closeProperties: () => set({ propertiesApp: null }),
 
@@ -335,8 +332,7 @@ export const useShellStore = create<ShellState>()(
           windows: [],
           activeKey: null,
           openModes: {},
-          widgetOrder: ["system", "modules"],
-          resourceMonitorOpen: false,
+          widgetOrder: [...DEFAULT_WIDGET_ORDER],
           propertiesApp: null,
         })),
     }),
@@ -360,11 +356,45 @@ export const useShellStore = create<ShellState>()(
       },
       merge: (persisted, current) => {
         const stored = persisted as Partial<PersistedState> | undefined;
+        // The old shell-owned "dashboard" (概览) app was replaced by the
+        // standalone resource monitor ("monitor"). Map stored references so
+        // existing layouts keep working; drop entries we no longer know.
+        const migrateId = (id: string): string => (id === "dashboard" ? "monitor" : id);
+        const validKey = (id: string): id is ModuleKey =>
+          (MODULE_KEYS as readonly string[]).includes(id);
+        const migrateIds = (ids: string[] | undefined, fallback: string[]): string[] => {
+          const source = (ids ?? fallback).map(migrateId);
+          return Array.from(new Set(source.filter(validKey)));
+        };
+        const seenWindows = new Set<string>();
+        const windows = (stored?.windows ?? current.windows)
+          .map((win) => ({ ...win, key: migrateId(win.key) }))
+          .filter((win): win is WindowState => {
+            if (!validKey(win.key) || seenWindows.has(win.key)) return false;
+            seenWindows.add(win.key);
+            return true;
+          });
+        const icons = (stored?.desktop?.icons ?? current.desktop.icons).map((icon) => {
+          const id = migrateId(icon.id);
+          return { ...icon, id };
+        });
+        if (validKey("monitor") && !icons.some((icon) => icon.id === "monitor")) {
+          icons.unshift({ id: "monitor", hidden: false });
+        }
         return {
           ...current,
-          desktop: { ...current.desktop, ...(stored?.desktop ?? {}) },
-          taskbar: { ...current.taskbar, ...(stored?.taskbar ?? {}) },
-          windows: stored?.windows ?? current.windows,
+          desktop: {
+            ...current.desktop,
+            ...(stored?.desktop ?? {}),
+            icons,
+          },
+          taskbar: {
+            ...current.taskbar,
+            ...(stored?.taskbar ?? {}),
+            pinned: migrateIds(stored?.taskbar?.pinned, current.taskbar.pinned),
+            order: migrateIds(stored?.taskbar?.order, current.taskbar.order),
+          },
+          windows,
           ui: { ...current.ui, ...(stored?.ui ?? {}) },
         };
       },

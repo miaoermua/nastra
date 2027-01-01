@@ -45,7 +45,7 @@ export function LoginPage() {
       setCode("");
       return;
     }
-    navigate("/app/dashboard", { replace: true });
+    navigate("/app/monitor", { replace: true });
   }
 
   async function submitPassword(event: FormEvent): Promise<void> {
@@ -95,7 +95,7 @@ export function LoginPage() {
       <div className="absolute inset-0 -z-10">
         <DesktopWallpaper />
       </div>
-      <Card className="w-full max-w-sm border-black/[0.06] bg-white/85 shadow-xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/85">
+      <Card className="nui-anim-sheet nui-glass-strong w-full max-w-sm border-nui-border shadow-nui-floating">
         <CardHeader>
           <h1 className="text-sm font-semibold">{t("login.title")}</h1>
         </CardHeader>

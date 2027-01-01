@@ -66,7 +66,7 @@ export function LauncherSearch({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 border-b border-black/[0.06] px-4 py-3 dark:border-white/10">
+      <div className="flex shrink-0 items-center gap-2 border-b border-nui-border px-4 py-3">
         <Search size={16} strokeWidth={2} className="text-zinc-400" />
         <input
           ref={inputRef}
@@ -82,7 +82,7 @@ export function LauncherSearch({
           type="button"
           onClick={onClose}
           aria-label={t("launcher.close")}
-          className="rounded-md p-1 text-zinc-400 hover:bg-black/[0.06] hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200"
+          className="nui-interactive rounded-nui-sm p-1 text-nui-text-subtle hover:bg-[var(--nastra-color-surface-hover)] hover:text-nui-text"
         >
           <X size={14} strokeWidth={2} />
         </button>
@@ -91,7 +91,7 @@ export function LauncherSearch({
       <div
         role="tablist"
         aria-label={t("launcher.title")}
-        className="flex shrink-0 gap-1 border-b border-black/[0.06] px-3 py-1.5 dark:border-white/10"
+        className="flex shrink-0 gap-1 border-b border-nui-border px-3 py-1.5"
       >
         {LAUNCHER_CATEGORIES.map((id) => (
           <button
@@ -101,10 +101,10 @@ export function LauncherSearch({
             aria-selected={category === id}
             onClick={() => onCategoryChange(id)}
             className={cn(
-              "rounded-full px-3 py-1 text-xs transition-colors",
+              "nui-interactive rounded-full px-3 py-1 text-xs",
               category === id
-                ? "bg-zinc-900 font-medium text-zinc-50 dark:bg-zinc-50 dark:text-zinc-900"
-                : "text-zinc-500 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]",
+                ? "bg-[var(--nastra-color-action)] font-medium text-[var(--nastra-color-action-contrast)]"
+                : "text-nui-text-muted hover:bg-[var(--nastra-color-surface-hover)]",
             )}
           >
             {t(`launcher.categories.${id}`)}
@@ -134,10 +134,10 @@ export function LauncherSearch({
                   onClick={() => onLaunch(item.key)}
                   onMouseEnter={() => onSelect(index)}
                   className={
-                    "flex flex-col items-center gap-1.5 rounded-2xl p-2 transition-all duration-150 " +
+                    "nui-interactive flex flex-col items-center gap-1.5 rounded-nui-xl p-2 " +
                     (selected
-                      ? "scale-105 bg-black/[0.06] shadow-lg dark:bg-white/[0.08]"
-                      : "hover:scale-105 hover:bg-black/[0.04] hover:shadow-lg dark:hover:bg-white/[0.06]")
+                      ? "scale-105 bg-[var(--nastra-color-surface-hover)] shadow-[var(--nastra-shadow-card-raise)]"
+                      : "hover:scale-105 hover:bg-[var(--nastra-color-surface-hover)] hover:shadow-[var(--nastra-shadow-card-raise)]")
                   }
                 >
                   <AppIcon appId={item.key} label={item.label} size={56} />

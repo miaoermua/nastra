@@ -53,7 +53,7 @@ export function AppPropertiesDialog({ appId }: { appId: string }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+      className="nui-anim-fade fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
       onClick={closeProperties}
     >
       <div
@@ -61,7 +61,7 @@ export function AppPropertiesDialog({ appId }: { appId: string }) {
         aria-modal="true"
         aria-label={t("properties.title")}
         onClick={(event) => event.stopPropagation()}
-        className="w-80 max-w-full rounded-2xl border border-black/10 bg-white/95 p-4 text-xs shadow-2xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95"
+        className="nui-anim-sheet nui-glass-strong w-80 max-w-full rounded-nui-xl border border-nui-border p-4 text-xs text-nui-text shadow-nui-floating"
       >
         <div className="mb-3 flex items-center gap-2.5">
           <AppIcon appId={appId} label={label} size={36} />
@@ -70,7 +70,7 @@ export function AppPropertiesDialog({ appId }: { appId: string }) {
             type="button"
             aria-label={t("properties.close")}
             onClick={closeProperties}
-            className="rounded p-1 text-zinc-400 hover:bg-black/[0.06] hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200"
+            className="nui-interactive rounded-nui-sm p-1 text-nui-text-subtle hover:bg-[var(--nastra-color-surface-hover)] hover:text-nui-text"
           >
             <X size={14} strokeWidth={2} />
           </button>

@@ -1,6 +1,6 @@
 import {
+  Activity,
   Folder,
-  LayoutDashboard,
   ScrollText,
   Server,
   Settings,
@@ -10,7 +10,7 @@ import { MODULE_KEYS, type ModuleKey } from "../stores/persist";
 
 /** Lucide icon per built-in module, matching the manifest `icon` name (docs/design.md). */
 export const MODULE_ICONS: Record<ModuleKey, LucideIcon> = {
-  dashboard: LayoutDashboard,
+  monitor: Activity,
   services: Server,
   logs: ScrollText,
   files: Folder,

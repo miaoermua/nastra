@@ -1,28 +1,43 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  Activity,
+  ArrowDown,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   Cpu,
+  Gauge,
+  HardDrive,
+  Layers,
+  List,
   MemoryStick,
+  Network,
   Search,
-  X,
+  Server,
+  type LucideIcon,
 } from "lucide-react";
-import { Badge, Button, Card, CardBody, CardHeader, type BadgeTone } from "@nastra/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  SidebarNav,
+  navItemClass,
+  type BadgeTone,
+} from "@nastra/ui";
 import {
   ApiError,
   useApiClient,
   type Job,
   type JobStatus,
   type ResourceProcess,
-  type SystemResources,
+  type SystemInfo,
 } from "@nastra/api";
-import { useResourcesStore, useWindowStore, type ResourceSample } from "../store";
+import { useResourceFeed } from "../hooks/useResourceFeed";
+import { useResourcesStore, useWindowStore, type ResourceSample, type ResourceTab } from "../store";
 import { AppIcon } from "./AppIcon";
-
-/** Poll interval for GET /api/v1/system/resources (docs/design.md). */
-export const RESOURCE_POLL_INTERVAL_MS = 2000;
 
 const STATUS_TONES: Record<JobStatus, BadgeTone> = {
   queued: "muted",
@@ -154,6 +169,31 @@ function formatPercent(value: number): string {
   return `${value.toFixed(1)}%`;
 }
 
+function formatRate(bytesPerSecond: number): string {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return "0 B/s";
+  const units = ["B/s", "KiB/s", "MiB/s", "GiB/s"];
+  let value = bytesPerSecond;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+function formatUptime(
+  seconds: number,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+  const total = Math.max(0, Math.floor(seconds));
+  return t("resourcemonitor.uptimeFormat", {
+    d: Math.floor(total / 86400),
+    h: Math.floor((total % 86400) / 3600),
+    m: Math.floor((total % 3600) / 60),
+    s: total % 60,
+  });
+}
+
 function TimeSeriesChart({
   label,
   valueLabel,
@@ -214,55 +254,557 @@ function TimeSeriesChart({
   );
 }
 
-/**
- * Poll GET /api/v1/system/resources while the panel is open. The timer and
- * the abort controller are released when the panel closes (docs/web.md).
- */
-function useResourcePolling(active: boolean) {
-  const api = useApiClient();
-  const push = useResourcesStore((state) => state.push);
-  const setError = useResourcesStore((state) => state.setError);
-
-  useEffect(() => {
-    if (!active) return;
-    const controller = new AbortController();
-    let timer: number | undefined;
-    let stopped = false;
-
-    async function poll(): Promise<void> {
-      try {
-        const snapshot = await api.get<SystemResources>(
-          "/api/v1/system/resources",
-          undefined,
-          controller.signal,
-        );
-        if (!stopped) push(snapshot);
-      } catch (error) {
-        if (stopped) return;
-        if (error instanceof ApiError) setError(`${error.code}: ${error.message}`);
-        else setError(String(error));
-      } finally {
-        if (!stopped) timer = window.setTimeout(() => void poll(), RESOURCE_POLL_INTERVAL_MS);
-      }
-    }
-
-    void poll();
-    return () => {
-      stopped = true;
-      controller.abort();
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [active, api, push, setError]);
-}
-
 function latestSample(history: ResourceSample[], key: "cpu_percent" | "memory_percent"): number {
   return history.at(-1)?.[key] ?? 0;
 }
 
-function ResourcesTab() {
+function UsageRing({
+  percent,
+  tone,
+  label,
+}: {
+  percent: number;
+  tone: "cpu" | "memory";
+  label: string;
+}) {
+  const clamped = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
+  const size = 64;
+  const stroke = 6;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dash = (clamped / 100) * circumference;
+  return (
+    <div className="relative h-16 w-16 shrink-0" role="img" aria-label={`${label} ${Math.round(clamped)}%`}>
+      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} className="-rotate-90" aria-hidden="true">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={stroke}
+          className="stroke-[var(--nastra-color-surface-muted)]"
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={`${dash} ${Math.max(0, circumference - dash)}`}
+          className={tone === "cpu" ? "stroke-sky-500" : "stroke-emerald-500"}
+        />
+      </svg>
+      <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold tabular-nums">
+        {Math.round(clamped)}%
+      </span>
+    </div>
+  );
+}
+
+function MetricCard({
+  icon: Icon,
+  title,
+  children,
+  ring,
+}: {
+  icon: LucideIcon;
+  title: string;
+  children: ReactNode;
+  ring?: ReactNode;
+}) {
+  return (
+    <Card className="flex items-center justify-between gap-3 p-4">
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-nui-text-muted">
+          <Icon size={14} strokeWidth={2} />
+          <span>{title}</span>
+        </div>
+        {children}
+      </div>
+      {ring}
+    </Card>
+  );
+}
+
+function useNow(intervalMs = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
+function CpuDetail() {
   const { t } = useTranslation();
   const latest = useResourcesStore((state) => state.latest);
   const history = useResourcesStore((state) => state.history);
+  if (!latest) return null;
+  return (
+    <div className="space-y-3">
+      <TimeSeriesChart
+        label={t("resourcemonitor.cpu")}
+        valueLabel={formatPercent(latestSample(history, "cpu_percent"))}
+        values={history.map((sample) => sample.cpu_percent)}
+        strokeClass="stroke-sky-500"
+      />
+      <Card>
+        <CardHeader>
+          <h3 className="text-sm font-semibold">{t("resourcemonitor.cpuName")}</h3>
+        </CardHeader>
+        <CardBody className="space-y-2 p-3 text-xs">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <p className="text-[11px] text-nui-text-muted">{t("resourcemonitor.temperature")}</p>
+              <p className="font-mono text-sm">
+                {latest.cpu.temperature_c != null
+                  ? `${latest.cpu.temperature_c.toFixed(0)} °C`
+                  : "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-nui-text-muted">{t("resourcemonitor.load")}</p>
+              <p className="font-mono text-sm">
+                {latest.load_average.map((value) => value.toFixed(2)).join(" / ")}
+              </p>
+            </div>
+          </div>
+          <div className="space-y-1.5 border-t border-nui-border pt-2">
+            <p className="text-[11px] text-nui-text-muted">{t("resourcemonitor.perCore")}</p>
+            {latest.cpu.per_core.map((value, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <span className="w-12 shrink-0 font-mono text-[10px] text-nui-text-muted">
+                  CPU {index}
+                </span>
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--nastra-color-surface-muted)]">
+                  <div
+                    className="h-full rounded-full bg-sky-500"
+                    style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
+                  />
+                </div>
+                <span className="w-12 shrink-0 text-right font-mono text-[11px]">
+                  {value.toFixed(1)}%
+                </span>
+              </div>
+            ))}
+          </div>
+        </CardBody>
+      </Card>
+    </div>
+  );
+}
+
+function MemoryDetail() {
+  const { t } = useTranslation();
+  const latest = useResourcesStore((state) => state.latest);
+  const history = useResourcesStore((state) => state.history);
+  if (!latest) return null;
+  const memory = latest.memory;
+  const rows: Array<[string, string]> = [
+    [t("resourcemonitor.memoryUsed"), `${formatBytes(memory.used_bytes)} / ${formatBytes(memory.total_bytes)}`],
+    [t("resourcemonitor.memoryCached"), formatBytes(memory.cached_bytes)],
+    [t("resourcemonitor.memoryBuffers"), formatBytes(memory.buffers_bytes)],
+    [t("resourcemonitor.memoryFree"), formatBytes(memory.free_bytes)],
+    [t("resourcemonitor.memoryAvailable"), formatBytes(memory.available_bytes)],
+    [t("resourcemonitor.swap"), `${formatBytes(memory.swap_used_bytes)} / ${formatBytes(memory.swap_total_bytes)}`],
+  ];
+  return (
+    <div className="space-y-3">
+      <TimeSeriesChart
+        label={t("resourcemonitor.memory")}
+        valueLabel={formatPercent(latestSample(history, "memory_percent"))}
+        values={history.map((sample) => sample.memory_percent)}
+        strokeClass="stroke-emerald-500"
+      />
+      <Card>
+        <CardHeader>
+          <h3 className="text-sm font-semibold">{t("resourcemonitor.memoryName")}</h3>
+        </CardHeader>
+        <CardBody className="p-3 text-xs">
+          <dl className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+            {rows.map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-3">
+                <dt className="text-nui-text-muted">{label}</dt>
+                <dd className="font-mono">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </CardBody>
+      </Card>
+    </div>
+  );
+}
+
+function NetworkDetail() {
+  const { t } = useTranslation();
+  const latest = useResourcesStore((state) => state.latest);
+  const network = latest?.network;
+  if (!latest || !network) return null;
+  return (
+    <div className="space-y-3">
+      <Card>
+        <CardBody className="grid grid-cols-2 gap-4 p-4 text-xs">
+          <div>
+            <p className="flex items-center gap-1 text-[11px] text-nui-text-muted">
+              <ArrowUp size={12} strokeWidth={2} />
+              {t("resourcemonitor.send")}
+            </p>
+            <p className="font-mono text-lg">{formatRate(network.tx_bytes_per_sec)}</p>
+            <p className="font-mono text-[11px] text-nui-text-muted">
+              {t("resourcemonitor.totalTx")}: {formatBytes(network.tx_total_bytes)}
+            </p>
+          </div>
+          <div>
+            <p className="flex items-center gap-1 text-[11px] text-nui-text-muted">
+              <ArrowDown size={12} strokeWidth={2} />
+              {t("resourcemonitor.receive")}
+            </p>
+            <p className="font-mono text-lg">{formatRate(network.rx_bytes_per_sec)}</p>
+            <p className="font-mono text-[11px] text-nui-text-muted">
+              {t("resourcemonitor.totalRx")}: {formatBytes(network.rx_total_bytes)}
+            </p>
+          </div>
+        </CardBody>
+      </Card>
+      <Card>
+        <CardHeader>
+          <h3 className="text-sm font-semibold">{t("resourcemonitor.interface")}</h3>
+        </CardHeader>
+        <CardBody className="overflow-x-auto p-0">
+          {network.interfaces.length === 0 ? (
+            <p className="p-4 text-xs text-nui-text-muted">{t("resourcemonitor.noInterfaces")}</p>
+          ) : (
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="text-[11px] text-nui-text-muted">
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    {t("resourcemonitor.interface")}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
+                    {t("resourcemonitor.send")}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
+                    {t("resourcemonitor.receive")}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
+                    {t("resourcemonitor.totalTx")}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
+                    {t("resourcemonitor.totalRx")}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {network.interfaces.map((iface) => (
+                  <tr key={iface.name} className="border-t border-nui-border">
+                    <td className="px-3 py-2 font-mono">{iface.name}</td>
+                    <td className="px-3 py-2 text-right font-mono">
+                      {formatRate(iface.tx_bytes_per_sec)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono">
+                      {formatRate(iface.rx_bytes_per_sec)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono">
+                      {formatBytes(iface.tx_total_bytes)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono">
+                      {formatBytes(iface.rx_total_bytes)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </CardBody>
+      </Card>
+    </div>
+  );
+}
+
+type StatusPanel = "overview" | "cpu" | "memory" | "network";
+
+function OverviewTab() {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const latest = useResourcesStore((state) => state.latest);
+  const error = useResourcesStore((state) => state.error);
+  const system = useQuery({
+    queryKey: ["system"],
+    queryFn: ({ signal }) => api.get<SystemInfo>("/api/v1/system", undefined, signal),
+    retry: 0,
+  });
+  const now = useNow(1000);
+  const [panel, setPanel] = useState<StatusPanel>("overview");
+
+  if (!latest) {
+    return (
+      <div className="flex-1 overflow-auto p-1">
+        {error ? (
+          <p className="py-4 text-xs text-red-600">
+            {t("resourcemonitor.unavailable")} — {error}
+          </p>
+        ) : (
+          <p className="py-4 text-xs text-nui-text-muted">{t("resourcemonitor.loading")}</p>
+        )}
+      </div>
+    );
+  }
+
+  const memory = latest.memory;
+  const memoryPercent =
+    memory.total_bytes > 0 ? (memory.used_bytes / memory.total_bytes) * 100 : 0;
+  const network = latest.network ?? {
+    rx_bytes_per_sec: 0,
+    tx_bytes_per_sec: 0,
+    rx_total_bytes: 0,
+    tx_total_bytes: 0,
+    interfaces: [],
+  };
+  const disks = latest.disks ?? [];
+  const diskRead = disks.reduce((sum, disk) => sum + disk.read_bytes_per_sec, 0);
+  const diskWrite = disks.reduce((sum, disk) => sum + disk.write_bytes_per_sec, 0);
+  const uptimeSeconds =
+    system.data !== undefined
+      ? system.data.uptime_seconds +
+        (system.dataUpdatedAt > 0 ? (now - system.dataUpdatedAt) / 1000 : 0)
+      : null;
+  const panels: Array<{ id: StatusPanel; labelKey: string }> = [
+    { id: "overview", labelKey: "resourcemonitor.overviewTabs.overview" },
+    { id: "cpu", labelKey: "resourcemonitor.overviewTabs.cpu" },
+    { id: "memory", labelKey: "resourcemonitor.overviewTabs.memory" },
+    { id: "network", labelKey: "resourcemonitor.overviewTabs.network" },
+  ];
+
+  return (
+    <div className="flex flex-1 flex-col overflow-hidden">
+      <div
+        role="tablist"
+        aria-label={t("resourcemonitor.views.overview")}
+        className="mb-3 flex shrink-0 items-center gap-1 border-b border-nui-border"
+      >
+        {panels.map((entry) => {
+          const active = panel === entry.id;
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setPanel(entry.id)}
+              className={
+                "nui-interactive -mb-px border-b-2 px-3 py-1.5 text-xs " +
+                (active
+                  ? "border-[var(--nastra-color-accent)] font-medium text-[var(--nastra-color-accent)]"
+                  : "border-transparent text-nui-text-muted hover:text-nui-text")
+              }
+            >
+              {t(entry.labelKey)}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-auto pr-1">
+        {panel === "overview" && (
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <MetricCard icon={Server} title={t("resourcemonitor.host")}>
+                <p className="truncate text-base font-semibold">{system.data?.hostname ?? "—"}</p>
+                <p className="text-[11px] text-nui-text-muted">{t("resourcemonitor.uptime")}</p>
+                <p className="font-mono text-sm">
+                  {uptimeSeconds !== null ? formatUptime(uptimeSeconds, t) : "—"}
+                </p>
+              </MetricCard>
+
+              <MetricCard icon={Cpu} title={t("resourcemonitor.cpuName")}>
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="text-nui-text-muted">{t("resourcemonitor.temperature")}</span>
+                  <span className="font-mono">
+                    {latest.cpu.temperature_c != null
+                      ? `${latest.cpu.temperature_c.toFixed(0)} °C`
+                      : "—"}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="text-nui-text-muted">{t("resourcemonitor.load")}</span>
+                  <span className="font-mono">
+                    {latest.load_average.map((value) => value.toFixed(2)).join(" / ")}
+                  </span>
+                </div>
+              </MetricCard>
+
+              <MetricCard
+                icon={MemoryStick}
+                title={t("resourcemonitor.memoryName")}
+                ring={
+                  <UsageRing
+                    percent={memoryPercent}
+                    tone="memory"
+                    label={t("resourcemonitor.memoryName")}
+                  />
+                }
+              >
+                <div className="flex items-baseline justify-between gap-1 text-xs">
+                  <span className="shrink-0 whitespace-nowrap text-nui-text-muted">
+                    {t("resourcemonitor.memoryUsed")}
+                  </span>
+                  <span className="truncate font-mono text-[11px]">
+                    {formatBytes(memory.used_bytes)} / {formatBytes(memory.total_bytes)}
+                  </span>
+                </div>
+                <dl className="space-y-0.5 pt-0.5 text-[11px]">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <dt className="text-nui-text-muted">{t("resourcemonitor.memoryFree")}</dt>
+                    <dd className="font-mono">{formatBytes(memory.free_bytes)}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <dt className="text-nui-text-muted">{t("resourcemonitor.memoryAvailable")}</dt>
+                    <dd className="font-mono">{formatBytes(memory.available_bytes)}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <dt className="text-nui-text-muted">{t("resourcemonitor.memoryCached")}</dt>
+                    <dd className="font-mono">{formatBytes(memory.cached_bytes)}</dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <dt className="text-nui-text-muted">{t("resourcemonitor.memoryBuffers")}</dt>
+                    <dd className="font-mono">{formatBytes(memory.buffers_bytes)}</dd>
+                  </div>
+                </dl>
+              </MetricCard>
+
+              <MetricCard icon={Network} title={t("resourcemonitor.network")}>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <p className="flex items-center gap-1 text-[11px] text-nui-text-muted">
+                      <ArrowUp size={12} strokeWidth={2} />
+                      {t("resourcemonitor.send")}
+                    </p>
+                    <p className="font-mono text-sm">{formatRate(network.tx_bytes_per_sec)}</p>
+                  </div>
+                  <div>
+                    <p className="flex items-center gap-1 text-[11px] text-nui-text-muted">
+                      <ArrowDown size={12} strokeWidth={2} />
+                      {t("resourcemonitor.receive")}
+                    </p>
+                    <p className="font-mono text-sm">{formatRate(network.rx_bytes_per_sec)}</p>
+                  </div>
+                </div>
+              </MetricCard>
+
+              <MetricCard icon={HardDrive} title={t("resourcemonitor.disk")}>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <p className="text-[11px] text-nui-text-muted">{t("resourcemonitor.read")}</p>
+                    <p className="font-mono text-sm">{formatRate(diskRead)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-nui-text-muted">{t("resourcemonitor.write")}</p>
+                    <p className="font-mono text-sm">{formatRate(diskWrite)}</p>
+                  </div>
+                </div>
+              </MetricCard>
+            </div>
+
+            <Card>
+              <CardHeader>
+                <h3 className="text-sm font-semibold">{t("resourcemonitor.diskInfo")}</h3>
+              </CardHeader>
+              <CardBody className="overflow-x-auto p-0">
+                {disks.length === 0 ? (
+                  <p className="p-4 text-xs text-nui-text-muted">{t("resourcemonitor.noDisks")}</p>
+                ) : (
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="text-[11px] text-nui-text-muted">
+                        <th scope="col" className="w-10 px-3 py-2 font-medium">#</th>
+                        <th scope="col" className="px-3 py-2 font-medium">
+                          {t("resourcemonitor.diskColumns.device")}
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">
+                          {t("resourcemonitor.temperature")}
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">
+                          {t("resourcemonitor.busy")}
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">
+                          {t("resourcemonitor.read")}
+                        </th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">
+                          {t("resourcemonitor.write")}
+                        </th>
+                        <th scope="col" className="px-3 py-2 font-medium">
+                          {t("resourcemonitor.purpose")}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {disks.map((disk, index) => {
+                        const isSystem = disk.mountpoints.includes("/");
+                        const purpose = isSystem
+                          ? t("resourcemonitor.systemInstall")
+                          : disk.mountpoints.length > 0
+                            ? disk.mountpoints.join(", ")
+                            : t("resourcemonitor.unmounted");
+                        return (
+                          <tr key={disk.name} className="border-t border-nui-border">
+                            <td className="px-3 py-2 text-nui-text-muted">{index + 1}</td>
+                            <td className="px-3 py-2">
+                              <div className="flex items-center gap-2">
+                                <HardDrive
+                                  size={15}
+                                  strokeWidth={2}
+                                  className="shrink-0 text-nui-text-muted"
+                                />
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium">
+                                    {disk.name}
+                                    {disk.model && disk.model !== disk.name
+                                      ? ` · ${disk.model}`
+                                      : ""}
+                                  </div>
+                                  <div className="text-[11px] text-nui-text-muted">
+                                    {formatBytes(disk.size_bytes)}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {disk.temperature_c != null
+                                ? `${disk.temperature_c.toFixed(0)} °C`
+                                : "—"}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {formatPercent(disk.busy_percent)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {formatRate(disk.read_bytes_per_sec)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {formatRate(disk.write_bytes_per_sec)}
+                            </td>
+                            <td className="px-3 py-2">{purpose}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </CardBody>
+            </Card>
+          </div>
+        )}
+        {panel === "cpu" && <CpuDetail />}
+        {panel === "memory" && <MemoryDetail />}
+        {panel === "network" && <NetworkDetail />}
+      </div>
+    </div>
+  );
+}
+
+function ProcessesTab() {
+  const { t } = useTranslation();
+  const latest = useResourcesStore((state) => state.latest);
   const error = useResourcesStore((state) => state.error);
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<ProcessSortKey>("cpu");
@@ -289,94 +831,64 @@ function ResourcesTab() {
     });
   }
 
-  const cpuValues = history.map((sample) => sample.cpu_percent);
-  const memoryValues = history.map((sample) => sample.memory_percent);
-  const memory = latest?.memory;
-
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="grid grid-cols-2 gap-2 p-3 pb-2">
-        <TimeSeriesChart
-          label={t("resourcemonitor.cpu")}
-          valueLabel={formatPercent(latestSample(history, "cpu_percent"))}
-          values={cpuValues}
-          strokeClass="stroke-sky-500"
-        />
-        <TimeSeriesChart
-          label={t("resourcemonitor.memory")}
-          valueLabel={formatPercent(latestSample(history, "memory_percent"))}
-          values={memoryValues}
-          strokeClass="stroke-emerald-500"
-        />
-      </div>
-      {memory && latest && (
-        <dl className="flex flex-wrap gap-x-4 gap-y-1 px-3 pb-2 text-[11px] text-zinc-500">
-          <div className="flex items-center gap-1">
-            <MemoryStick size={12} strokeWidth={2} />
-            <dt>{t("resourcemonitor.memoryUsed")}</dt>
-            <dd className="font-mono text-zinc-700 dark:text-zinc-300">
-              {formatBytes(memory.used_bytes)} / {formatBytes(memory.total_bytes)}
-            </dd>
-          </div>
-          <div>
-            <dt className="inline">{t("resourcemonitor.load")} </dt>
-            <dd className="inline font-mono text-zinc-700 dark:text-zinc-300">
-              {latest.load_average.map((value) => value.toFixed(2)).join(" / ")}
-            </dd>
-          </div>
-          <div className="font-mono text-zinc-700 dark:text-zinc-300">
-            {t("resourcemonitor.processes", { count: latest.process_count })}
-          </div>
-        </dl>
-      )}
-
-      <div className="flex items-center gap-2 border-t border-zinc-200 px-3 py-2 dark:border-zinc-800">
-        <label className="relative flex-1">
-          <Search
-            size={14}
-            strokeWidth={2}
-            className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-zinc-400"
-          />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("resourcemonitor.searchPlaceholder")}
-            aria-label={t("resourcemonitor.searchPlaceholder")}
-            className="h-8 w-full rounded-md border border-zinc-200 bg-transparent pl-7 pr-2 text-xs outline-none focus:border-zinc-400 dark:border-zinc-700 dark:focus:border-zinc-500"
-          />
-        </label>
-        <label className="flex items-center gap-1 text-xs text-zinc-500">
-          <span>{t("resourcemonitor.sort.label")}</span>
-          <select
-            value={sortKey}
-            onChange={(event) => setSortKey(event.target.value as ProcessSortKey)}
-            aria-label={t("resourcemonitor.sort.label")}
-            className="h-8 rounded-md border border-zinc-200 bg-transparent px-1 text-xs dark:border-zinc-700"
-          >
-            <option value="cpu">{t("resourcemonitor.sort.cpu")}</option>
-            <option value="memory">{t("resourcemonitor.sort.memory")}</option>
-            <option value="pid">{t("resourcemonitor.sort.pid")}</option>
-            <option value="name">{t("resourcemonitor.sort.name")}</option>
-          </select>
-        </label>
-      </div>
-
-      <div className="flex-1 overflow-auto px-3 pb-3">
+    <Card className="flex h-full min-h-0 flex-col">
+      <CardHeader className="flex-wrap gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold">{t("resourcemonitor.views.processes")}</h2>
+          {latest && (
+            <span className="text-[11px] text-nui-text-muted">
+              {t("resourcemonitor.processes", { count: latest.process_count })}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="relative">
+            <Search
+              size={14}
+              strokeWidth={2}
+              className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-nui-text-subtle"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t("resourcemonitor.searchPlaceholder")}
+              aria-label={t("resourcemonitor.searchPlaceholder")}
+              className="h-8 w-44 rounded-nui-sm border border-nui-border bg-transparent pl-7 pr-2 text-xs outline-none focus:border-[var(--nastra-color-border-strong)]"
+            />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-nui-text-muted">
+            <span>{t("resourcemonitor.sort.label")}</span>
+            <select
+              value={sortKey}
+              onChange={(event) => setSortKey(event.target.value as ProcessSortKey)}
+              aria-label={t("resourcemonitor.sort.label")}
+              className="h-8 rounded-nui-sm border border-nui-border bg-transparent px-1 text-xs text-nui-text"
+            >
+              <option value="cpu">{t("resourcemonitor.sort.cpu")}</option>
+              <option value="memory">{t("resourcemonitor.sort.memory")}</option>
+              <option value="pid">{t("resourcemonitor.sort.pid")}</option>
+              <option value="name">{t("resourcemonitor.sort.name")}</option>
+            </select>
+          </label>
+        </div>
+      </CardHeader>
+      <CardBody className="min-h-0 flex-1 overflow-auto p-3">
         {error && !latest && (
           <p className="py-4 text-xs text-red-600">
             {t("resourcemonitor.unavailable")} — {error}
           </p>
         )}
         {!error && !latest && (
-          <p className="py-4 text-xs text-zinc-500">{t("resourcemonitor.loading")}</p>
+          <p className="py-4 text-xs text-nui-text-muted">{t("resourcemonitor.loading")}</p>
         )}
         {latest && rows.length === 0 && (
-          <p className="py-4 text-xs text-zinc-500">{t("resourcemonitor.noProcesses")}</p>
+          <p className="py-4 text-xs text-nui-text-muted">{t("resourcemonitor.noProcesses")}</p>
         )}
         {latest && rows.length > 0 && (
           <div className="text-xs">
-            <div className="sticky top-0 flex gap-2 bg-white/95 py-1 text-[10px] text-zinc-500 dark:bg-zinc-900/95">
+            <div className="sticky top-0 flex gap-2 bg-nui-surface py-1 text-[10px] text-nui-text-muted">
               <span className="flex-1">{t("resourcemonitor.col.name")}</span>
               <span className="w-16 truncate text-right">{t("resourcemonitor.col.user")}</span>
               <span className="w-14 text-right">{t("resourcemonitor.col.cpu")}</span>
@@ -390,7 +902,7 @@ function ResourcesTab() {
                 return (
                   <li
                     key={proc.pid}
-                    className="flex items-center gap-2 rounded py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    className="flex items-center gap-2 rounded-nui-xs py-0.5 hover:bg-[var(--nastra-color-surface-hover)]"
                     style={{ paddingLeft: depth * 14 }}
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-1">
@@ -404,7 +916,7 @@ function ResourcesTab() {
                               : t("resourcemonitor.collapse")
                           }
                           onClick={() => toggleCollapsed(proc.pid)}
-                          className="shrink-0 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                          className="shrink-0 text-nui-text-subtle hover:text-nui-text"
                         >
                           {isCollapsed ? (
                             <ChevronRight size={12} strokeWidth={2} />
@@ -416,11 +928,11 @@ function ResourcesTab() {
                         <span className="w-3 shrink-0" />
                       )}
                       <span className="truncate">{proc.name}</span>
-                      <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                      <span className="shrink-0 font-mono text-[10px] text-nui-text-subtle">
                         {proc.pid}
                       </span>
                     </span>
-                    <span className="w-16 truncate text-right text-zinc-500">{proc.user}</span>
+                    <span className="w-16 truncate text-right text-nui-text-muted">{proc.user}</span>
                     <span className="w-14 text-right font-mono">{proc.cpu_percent.toFixed(1)}%</span>
                     <span className="w-20 text-right font-mono">
                       {formatBytes(proc.memory_bytes)}
@@ -431,8 +943,8 @@ function ResourcesTab() {
             </ul>
           </div>
         )}
-      </div>
-    </div>
+      </CardBody>
+    </Card>
   );
 }
 
@@ -441,133 +953,115 @@ function TasksTab({ jobs }: { jobs: Job[] }) {
   const { windows, activeKey, closeWindow } = useWindowStore();
 
   return (
-    <div className="flex-1 overflow-auto p-3">
-      <h3 className="mb-2 text-xs font-medium text-zinc-500">{t("resourcemonitor.windows")}</h3>
-      {windows.length === 0 && (
-        <p className="mb-4 text-xs text-zinc-500">{t("resourcemonitor.noWindows")}</p>
-      )}
-      <ul className="mb-4 space-y-1">
-        {windows.map((win) => {
-          return (
-            <li key={win.key} className="flex items-center gap-2 text-xs">
-              <AppIcon
-                appId={win.key}
-                label={t(`nav.${win.key}`)}
-                size={18}
-                tile={false}
-                className="text-zinc-500"
-              />
-              <span className="flex-1 truncate">{t(`nav.${win.key}`)}</span>
-              {win.minimized && <Badge tone="muted">{t("resourcemonitor.minimized")}</Badge>}
-              {activeKey === win.key && !win.minimized && (
-                <Badge tone="default">{t("resourcemonitor.active")}</Badge>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => closeWindow(win.key)}>
-                {t("taskbar.close")}
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
+    <Card className="flex h-full min-h-0 flex-col">
+      <CardHeader>
+        <h2 className="text-sm font-semibold">{t("resourcemonitor.views.tasks")}</h2>
+      </CardHeader>
+      <CardBody className="min-h-0 flex-1 space-y-4 overflow-auto p-3 text-xs">
+        <div>
+          <h3 className="mb-2 text-xs font-medium text-nui-text-muted">
+            {t("resourcemonitor.windows")}
+          </h3>
+          {windows.length === 0 && (
+            <p className="text-xs text-nui-text-muted">{t("resourcemonitor.noWindows")}</p>
+          )}
+          <ul className="space-y-1">
+            {windows.map((win) => (
+              <li key={win.key} className="flex items-center gap-2">
+                <AppIcon
+                  appId={win.key}
+                  label={t(`nav.${win.key}`)}
+                  size={18}
+                  tile={false}
+                  className="text-nui-text-muted"
+                />
+                <span className="flex-1 truncate">{t(`nav.${win.key}`)}</span>
+                {win.minimized && <Badge tone="muted">{t("resourcemonitor.minimized")}</Badge>}
+                {activeKey === win.key && !win.minimized && (
+                  <Badge tone="default">{t("resourcemonitor.active")}</Badge>
+                )}
+                <Button size="sm" variant="ghost" onClick={() => closeWindow(win.key)}>
+                  {t("taskbar.close")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
 
-      <h3 className="mb-2 text-xs font-medium text-zinc-500">{t("resourcemonitor.jobs")}</h3>
-      {jobs.length === 0 && <p className="text-xs text-zinc-500">{t("resourcemonitor.noJobs")}</p>}
-      <ul className="space-y-1">
-        {jobs.map((job) => (
-          <li key={job.id} className="flex items-center gap-2 text-xs">
-            <Badge tone={STATUS_TONES[job.status]}>{job.status}</Badge>
-            <span className="truncate font-mono text-zinc-600 dark:text-zinc-400">
-              {job.action} → {job.target}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p className="mt-3 text-[10px] text-zinc-400">{t("resourcemonitor.placeholderNote")}</p>
-    </div>
+        <div>
+          <h3 className="mb-2 text-xs font-medium text-nui-text-muted">
+            {t("resourcemonitor.jobs")}
+          </h3>
+          {jobs.length === 0 && (
+            <p className="text-xs text-nui-text-muted">{t("resourcemonitor.noJobs")}</p>
+          )}
+          <ul className="space-y-1">
+            {jobs.map((job) => (
+              <li key={job.id} className="flex items-center gap-2">
+                <Badge tone={STATUS_TONES[job.status]}>{job.status}</Badge>
+                <span className="truncate font-mono text-nui-text-muted">
+                  {job.action} → {job.target}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-[10px] text-nui-text-subtle">
+            {t("resourcemonitor.placeholderNote")}
+          </p>
+        </div>
+      </CardBody>
+    </Card>
+  );
+}
+
+const MONITOR_TABS: Array<{ id: ResourceTab; labelKey: string; icon: LucideIcon }> = [
+  { id: "overview", labelKey: "resourcemonitor.views.overview", icon: Gauge },
+  { id: "processes", labelKey: "resourcemonitor.views.processes", icon: List },
+  { id: "tasks", labelKey: "resourcemonitor.views.tasks", icon: Layers },
+];
+
+/** Resource monitor sidebar navigation, rendered on the window chrome. */
+export function MonitorNav() {
+  const { t } = useTranslation();
+  const tab = useResourcesStore((state) => state.tab);
+  const setTab = useResourcesStore((state) => state.setTab);
+
+  return (
+    <SidebarNav aria-label={t("resourcemonitor.title")}>
+      {MONITOR_TABS.map(({ id, labelKey, icon: Icon }) => {
+        const active = tab === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-current={active ? "page" : undefined}
+            className={navItemClass(active)}
+            onClick={() => setTab(id)}
+          >
+            <Icon size={15} strokeWidth={2} className="shrink-0" />
+            <span className="truncate">{t(labelKey)}</span>
+          </button>
+        );
+      })}
+    </SidebarNav>
   );
 }
 
 /**
- * Right-hand panel: time-series charts and the process tree from
- * GET /api/v1/system/resources, plus the open windows/jobs tab
- * (docs/design.md "资源监视器"). Polling stops when the panel closes.
+ * Resource monitor page (独立应用 `/app/monitor`): overview cards + disk table
+ * (运行状态), the process tree (进程管理) and open windows/jobs. It shares the
+ * single shell resource feed with the desktop widgets. Polling stops when the
+ * last consumer unmounts.
  */
-export function ResourceMonitor({ jobs = PLACEHOLDER_JOBS }: { jobs?: Job[] }) {
-  const { t } = useTranslation();
-  const { setResourceMonitorOpen } = useWindowStore();
-  const reset = useResourcesStore((state) => state.reset);
-  const [tab, setTab] = useState<"resources" | "tasks">("resources");
-
-  useResourcePolling(true);
-
-  // Drop samples when the panel unmounts so the next open starts a fresh line.
-  useEffect(() => reset, [reset]);
-
-  // Esc closes the drawer, same as clicking the backdrop (docs/design.md).
-  useEffect(() => {
-    function onKey(event: KeyboardEvent): void {
-      if (event.key === "Escape") setResourceMonitorOpen(false);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [setResourceMonitorOpen]);
-
-  const tabs: Array<{ id: "resources" | "tasks"; label: string }> = [
-    { id: "resources", label: t("resourcemonitor.tabs.resources") },
-    { id: "tasks", label: t("resourcemonitor.tabs.tasks") },
-  ];
+export function MonitorPage({ jobs = PLACEHOLDER_JOBS }: { jobs?: Job[] }) {
+  const tab = useResourcesStore((state) => state.tab);
+  useResourceFeed(true);
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex justify-end bg-black/20"
-      onClick={() => setResourceMonitorOpen(false)}
-    >
-      <Card
-        className="flex h-full w-[42rem] max-w-full flex-col rounded-none border-y-0 border-r-0"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <CardHeader className="gap-3">
-          <h2 className="flex items-center gap-1.5 text-sm font-semibold">
-            <Activity size={16} strokeWidth={2} className="text-zinc-500" />
-            {t("resourcemonitor.title")}
-          </h2>
-          <div className="flex flex-1 items-center gap-1" role="tablist">
-            {tabs.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === entry.id}
-                onClick={() => setTab(entry.id)}
-                className={
-                  "rounded-md px-2 py-1 text-xs " +
-                  (tab === entry.id
-                    ? "bg-zinc-200 text-zinc-900 dark:bg-zinc-700 dark:text-zinc-100"
-                    : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800")
-                }
-              >
-                {entry.id === "resources" ? (
-                  <span className="flex items-center gap-1">
-                    <Cpu size={12} strokeWidth={2} />
-                    {entry.label}
-                  </span>
-                ) : (
-                  entry.label
-                )}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            aria-label={t("resourcemonitor.close")}
-            onClick={() => setResourceMonitorOpen(false)}
-            className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-          >
-            <X size={16} strokeWidth={2} />
-          </button>
-        </CardHeader>
-        {tab === "resources" ? <ResourcesTab /> : <TasksTab jobs={jobs} />}
-      </Card>
+    <div className="flex h-full min-h-0 flex-col">
+      {tab === "overview" && <OverviewTab />}
+      {tab === "processes" && <ProcessesTab />}
+      {tab === "tasks" && <TasksTab jobs={jobs} />}
     </div>
   );
 }

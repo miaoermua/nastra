@@ -131,7 +131,7 @@ export function Launcher() {
       }
     >
       <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+        className="nui-anim-fade absolute inset-0 bg-black/40 backdrop-blur-sm"
         aria-hidden="true"
         onClick={closeLauncher}
       />
@@ -142,7 +142,7 @@ export function Launcher() {
         aria-label={t("launcher.title")}
         onKeyDown={onKeyDown}
         className={
-          "relative flex w-[720px] max-w-full flex-col overflow-hidden rounded-2xl border border-white/40 bg-white/90 shadow-2xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/90 " +
+          "nui-anim-sheet nui-glass-strong relative flex w-[720px] max-w-full flex-col overflow-hidden rounded-nui-xl border border-nui-border text-nui-text shadow-nui-floating " +
           (mobile ? "h-full max-h-none w-full rounded-none border-0" : "max-h-[80vh]")
         }
       >
@@ -160,7 +160,7 @@ export function Launcher() {
           onClose={closeLauncher}
         />
 
-        <div className="flex shrink-0 items-center justify-between border-t border-black/[0.06] px-4 py-2 text-[10px] text-zinc-500 dark:border-white/10">
+        <div className="flex shrink-0 items-center justify-between border-t border-nui-border px-4 py-2 text-[10px] text-nui-text-muted">
           <span>{t("launcher.hint")}</span>
           <span className="font-mono">{t("topbar.searchShortcut")}</span>
         </div>

@@ -37,6 +37,8 @@ export interface ResourceSample {
 /** Samples kept for the charts: 60 ticks at the 2s poll interval = 2 minutes. */
 export const RESOURCE_HISTORY_LIMIT = 60;
 
+export type ResourceTab = "overview" | "processes" | "tasks";
+
 interface ResourcesStore {
   /** Latest snapshot from GET /api/v1/system/resources. */
   latest: SystemResources | null;
@@ -44,8 +46,11 @@ interface ResourcesStore {
   history: ResourceSample[];
   /** Last polling error, cleared by the next successful snapshot. */
   error: string | null;
+  /** Sidebar section selected in the resource monitor window. */
+  tab: ResourceTab;
   push: (snapshot: SystemResources) => void;
   setError: (message: string | null) => void;
+  setTab: (tab: ResourceTab) => void;
   reset: () => void;
 }
 
@@ -57,6 +62,7 @@ export const useResourcesStore = create<ResourcesStore>((set) => ({
   latest: null,
   history: [],
   error: null,
+  tab: "overview",
 
   push: (snapshot) =>
     set((state) => {
@@ -75,5 +81,6 @@ export const useResourcesStore = create<ResourcesStore>((set) => ({
     }),
 
   setError: (error) => set({ error }),
-  reset: () => set({ latest: null, history: [], error: null }),
+  setTab: (tab) => set({ tab }),
+  reset: () => set({ latest: null, history: [], error: null, tab: "overview" }),
 }));

@@ -5,7 +5,10 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
-import { Maximize2, Minimize2, Minus, X } from "lucide-react";
+import { AppWindow, WindowControls, cn, type WindowMode } from "@nastra/ui";
+import { LogsNav } from "@nastra/logs/nav";
+import { SettingsNav } from "@nastra/settings/nav";
+import { useSettingsStore } from "@nastra/settings/store";
 import { useAppActions } from "../hooks/useAppActions";
 import { useBreakpoint } from "../hooks/useBreakpoint";
 import { useShellStore } from "../stores/useShellStore";
@@ -18,6 +21,7 @@ import {
 } from "../stores/persist";
 import { AppIcon } from "./AppIcon";
 import { isModuleKey, ModuleErrorBoundary, ModuleFallback, modulePage } from "./modulePages";
+import { MonitorNav } from "./ResourceMonitor";
 
 type ResizeDir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
@@ -41,18 +45,37 @@ function WindowFrame({
   focused,
   mobile,
   section,
+  mode,
 }: {
   win: WindowState;
   focused: boolean;
   mobile: boolean;
   section?: string;
+  mode: WindowMode;
 }) {
   const { t } = useTranslation();
   const { focusWindowAt, minimizeWindow, closeWindow } = useAppActions();
   const title = t(`nav.${win.key}`);
   const hidden = mobile && (!focused || win.minimized);
+  const isSettings = win.key === "settings";
+  const nav =
+    win.key === "settings" ? (
+      <SettingsNav section={section} />
+    ) : win.key === "logs" ? (
+      <LogsNav />
+    ) : win.key === "monitor" ? (
+      <MonitorNav />
+    ) : undefined;
+  const navLabel =
+    win.key === "settings"
+      ? t("nav.settings")
+      : win.key === "logs"
+        ? t("nav.logs")
+        : win.key === "monitor"
+          ? t("nav.monitor")
+          : undefined;
 
-  function startDrag(event: ReactPointerEvent<HTMLDivElement>) {
+  function startDrag(event: ReactPointerEvent<HTMLElement>) {
     if (mobile || win.maximized || event.button !== 0) return;
     if ((event.target as HTMLElement).closest("button")) return;
     event.preventDefault();
@@ -148,66 +171,52 @@ function WindowFrame({
       onPointerDownCapture={() => {
         if (!focused) focusWindowAt(win.key);
       }}
-      className={
-        "pointer-events-auto flex origin-center flex-col overflow-hidden border border-black/[0.06] bg-white transition-[transform,opacity,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] dark:border-white/[0.08] dark:bg-zinc-950 " +
-        (win.maximized || mobile ? "rounded-none " : "rounded-xl ") +
-        (focused
-          ? "shadow-[0_8px_32px_rgba(0,0,0,0.18)] "
-          : "shadow-[0_2px_8px_rgba(0,0,0,0.08)] ") +
-        (!mobile && win.minimized
-          ? "pointer-events-none scale-[0.92] opacity-30 "
-          : "scale-100 opacity-100 ")
-      }
+      className={cn("pointer-events-auto", !mobile && win.minimized && "pointer-events-none")}
     >
-      <div
-        onPointerDown={startDrag}
-        onDoubleClick={(event) => {
-          if (mobile || (event.target as HTMLElement).closest("button")) return;
-          useShellStore.getState().toggleMaximize(win.key);
+      <AppWindow
+        title={title}
+        icon={<AppIcon appId={win.key} label={title} size={16} tile={false} />}
+        mode={mode}
+        focused={focused}
+        minimized={!mobile && win.minimized}
+        flush={win.maximized || mobile}
+        controls={
+          <WindowControls
+            variant={mode}
+            labels={{
+              close: t("taskbar.close"),
+              minimize: t("taskbar.minimize"),
+              maximize: t("window.maximize"),
+              restore: t("window.restore"),
+            }}
+            maximized={win.maximized}
+            showMaximize={!mobile}
+            onClose={() => closeWindow(win.key)}
+            onMinimize={() => minimizeWindow(win.key)}
+            onToggleMaximize={() => useShellStore.getState().toggleMaximize(win.key)}
+          />
+        }
+        nav={nav}
+        navLabel={navLabel}
+        navCollapseLabels={{
+          collapse: t("window.collapseSidebar"),
+          expand: t("window.expandSidebar"),
         }}
-        className="relative z-10 flex h-9 shrink-0 select-none items-center gap-2 border-b border-black/[0.06] bg-white/70 px-3 backdrop-blur-[16px] dark:border-white/[0.08] dark:bg-zinc-900/70"
+        titleBarProps={{
+          onPointerDown: startDrag,
+          onDoubleClick: (event) => {
+            if (mobile || (event.target as HTMLElement).closest("button")) return;
+            useShellStore.getState().toggleMaximize(win.key);
+          },
+        }}
+        className="h-full w-full"
       >
-        <AppIcon appId={win.key} label={title} size={18} tile={false} className="text-zinc-600 dark:text-zinc-300" />
-        <span className="flex-1 truncate text-xs font-medium">{title}</span>
-        {!mobile && (
-          <button
-            type="button"
-            aria-label={win.maximized ? t("window.restore") : t("window.maximize")}
-            onClick={() => useShellStore.getState().toggleMaximize(win.key)}
-            className="relative z-30 rounded p-1 text-zinc-400 hover:bg-black/[0.06] hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200"
-          >
-            {win.maximized ? (
-              <Minimize2 size={13} strokeWidth={2} />
-            ) : (
-              <Maximize2 size={13} strokeWidth={2} />
-            )}
-          </button>
-        )}
-        <button
-          type="button"
-          aria-label={t("taskbar.minimize")}
-          onClick={() => minimizeWindow(win.key)}
-          className="relative z-30 rounded p-1 text-zinc-400 hover:bg-black/[0.06] hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200"
-        >
-          <Minus size={13} strokeWidth={2} />
-        </button>
-        <button
-          type="button"
-          aria-label={t("taskbar.close")}
-          onClick={() => closeWindow(win.key)}
-          className="relative z-30 rounded p-1 text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/50 dark:hover:text-red-400"
-        >
-          <X size={13} strokeWidth={2} />
-        </button>
-      </div>
-
-      <div className="relative z-10 min-h-0 min-w-0 flex-1 overflow-auto bg-white p-3 dark:bg-zinc-950">
         <ModuleErrorBoundary>
           <Suspense fallback={<ModuleFallback />}>
-            {modulePage(win.key, win.key === "settings" ? section : undefined)}
+            {modulePage(win.key, isSettings ? section : undefined)}
           </Suspense>
         </ModuleErrorBoundary>
-      </div>
+      </AppWindow>
 
       {!mobile &&
         !win.maximized &&
@@ -225,16 +234,18 @@ function WindowFrame({
 }
 
 /**
- * Floating window layer (docs/design.md "窗口管理器"): native desktop-style
- * windows inside the workspace — below the top bar and right of the taskbar.
- * Windows are persisted in `nastra.windows` v2; the focused window's module
- * is mirrored in the URL by RouteBridge.
+ * Floating window layer (docs/design.md "窗口管理器"): desktop-style windows
+ * inside the workspace, right of the fixed taskbar rail. Windows are
+ * persisted in `nastra.windows` v2; the focused window's module is mirrored
+ * in the URL by RouteBridge. Both titlebar modes (classic / modern) come
+ * from the same `@nastra/ui` window chrome.
  */
 export function WindowManager() {
   const breakpoint = useBreakpoint();
   const mobile = breakpoint === "mobile";
   const windows = useShellStore((state) => state.windows);
   const activeKey = useShellStore((state) => state.activeKey);
+  const windowMode = useSettingsStore((state) => state.desktop.windowMode);
   const params = useParams<{ module?: string; section?: string }>();
   const routeKey: ModuleKey | undefined = isModuleKey(params.module)
     ? params.module
@@ -255,6 +266,7 @@ export function WindowManager() {
             focused={activeKey === win.key}
             mobile={mobile}
             section={section}
+            mode={windowMode}
           />
         );
       })}

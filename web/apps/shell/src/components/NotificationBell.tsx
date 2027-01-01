@@ -137,7 +137,7 @@ export function NotificationBell() {
         }
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="relative flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 hover:bg-black/[0.06] dark:hover:bg-white/10"
+        className="nui-interactive relative flex h-8 w-8 items-center justify-center rounded-full text-nui-text-muted hover:bg-[var(--nastra-color-surface-hover)] hover:text-nui-text"
       >
         <Bell size={16} strokeWidth={2} />
         {unread > 0 && (
@@ -154,9 +154,9 @@ export function NotificationBell() {
             <div
               role="dialog"
               aria-label={t("notifications.title")}
-              className="fixed bottom-0 right-0 top-0 z-50 flex w-80 max-w-full flex-col overflow-hidden border-l border-black/10 bg-white/95 shadow-2xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95"
+              className="nui-anim-drawer nui-glass-strong fixed bottom-0 right-0 top-0 z-50 flex w-80 max-w-full flex-col overflow-hidden border-l border-nui-border shadow-nui-floating"
             >
-            <div className="flex items-center gap-2 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
+            <div className="flex items-center gap-2 border-b border-nui-border px-3 py-2">
               <h2 className="flex-1 text-xs font-semibold">{t("notifications.title")}</h2>
               <Button
                 size="sm"

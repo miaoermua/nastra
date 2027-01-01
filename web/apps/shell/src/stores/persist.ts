@@ -9,11 +9,15 @@ import type { WallpaperConfig } from "@nastra/settings/store";
 export const SHELL_STORAGE_KEY = "nastra.windows";
 export const PERSIST_VERSION = 2;
 
-export type ModuleKey = "dashboard" | "services" | "logs" | "files" | "settings";
+export type ModuleKey = "monitor" | "services" | "logs" | "files" | "settings";
 
-/** Built-in shell apps, in desktop order. */
+/**
+ * Built-in shell apps, in desktop order. The resource monitor is a standalone
+ * app; the old "dashboard" (概览) entry is gone (settings still has its own
+ * overview section).
+ */
 export const MODULE_KEYS: ModuleKey[] = [
-  "dashboard",
+  "monitor",
   "services",
   "logs",
   "files",
@@ -23,7 +27,17 @@ export const MODULE_KEYS: ModuleKey[] = [
 /** How an app opens: embedded in a shell window, or a new browser tab. */
 export type OpenMode = "window" | "tab";
 
-export type WidgetId = "system" | "modules";
+export type WidgetId = "status" | "network" | "disk_io" | "space" | "system" | "modules";
+
+/** Default widget order (also the order the settings page lists them). */
+export const DEFAULT_WIDGET_ORDER: WidgetId[] = [
+  "status",
+  "network",
+  "disk_io",
+  "space",
+  "system",
+  "modules",
+];
 
 export type ThemePreference = "light" | "dark" | "system";
 
@@ -31,7 +45,7 @@ export type ThemePreference = "light" | "dark" | "system";
 export type AppCategory = "system" | "storage" | "tools";
 
 export const APP_CATEGORIES: Record<ModuleKey, AppCategory> = {
-  dashboard: "system",
+  monitor: "system",
   services: "system",
   logs: "system",
   files: "storage",
@@ -83,10 +97,10 @@ const DEFAULT_WALLPAPER_CONFIG: WallpaperConfig = {
   resolution: "1920x1080",
 };
 
-/** Default pinned taskbar apps: 文件、概览、服务、日志、设置 (docs/design.md). */
+/** Default pinned taskbar apps: 文件、资源监视器、服务、日志、设置 (docs/design.md). */
 export const DEFAULT_PINNED: string[] = [
   "files",
-  "dashboard",
+  "monitor",
   "services",
   "logs",
   "settings",
@@ -116,8 +130,11 @@ export const DEFAULT_PERSISTED: PersistedState = {
 /* ── Window geometry ──────────────────────────────────────────────────── */
 
 export const MOBILE_TABBAR_HEIGHT = 56;
-export const TASKBAR_WIDTH_FULL = 288;
-export const TASKBAR_WIDTH_COMPACT = 64;
+/**
+ * Left taskbar width. One fixed value for every desktop viewport — wide
+ * screens keep the same narrow rail (tokens.css `--nastra-taskbar-width`).
+ */
+export const TASKBAR_WIDTH = 72;
 export const WINDOW_MIN_WIDTH = 320;
 export const WINDOW_MIN_HEIGHT = 220;
 
@@ -126,9 +143,7 @@ export function workspaceSize(): { width: number; height: number } {
   if (typeof window === "undefined") return { width: 1200, height: 760 };
   const width = window.innerWidth;
   const mobile = width < 768;
-  const compact = width < 1024;
-  const taskbar =
-    mobile ? 0 : compact ? TASKBAR_WIDTH_COMPACT : TASKBAR_WIDTH_FULL;
+  const taskbar = mobile ? 0 : TASKBAR_WIDTH;
   const bottom = mobile ? MOBILE_TABBAR_HEIGHT : 0;
   return {
     width: Math.max(WINDOW_MIN_WIDTH, width - taskbar),

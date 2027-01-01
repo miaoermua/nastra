@@ -4,7 +4,6 @@ import { Activity, LayoutGrid, Monitor, Rocket, Settings } from "lucide-react";
 import { ContextMenu, type ContextMenuItem } from "@nastra/ui";
 import { useAppActions } from "../hooks/useAppActions";
 import { useApps } from "../hooks/useApps";
-import { useBreakpoint } from "../hooks/useBreakpoint";
 import { useLauncherStore } from "../stores/useLauncherStore";
 import { useShellStore } from "../stores/useShellStore";
 import { useTaskbarStore } from "../stores/useTaskbarStore";
@@ -20,24 +19,21 @@ interface MenuState {
 }
 
 /**
- * Left vertical taskbar, Windows 11 style (docs/design.md v0.6 "任务栏"):
- * fixed 288px column, glass background, launcher button on top, a single
- * column of icon-only app tiles (pinned apps, thin divider, running unpinned
- * windows, then minimized windows), and the notification bell + user menu
- * pinned to the bottom.
+ * Left vertical taskbar rail (docs/design.md "任务栏"): ONE fixed width
+ * (--nastra-taskbar-width, 72px) at every viewport — wide screens do not
+ * stretch it. Glass background, launcher button on top, a single column of
+ * icon-only app tiles (pinned apps, divider, running unpinned windows, then
+ * minimized windows), and the notification bell + user menu pinned bottom.
  */
 export function Taskbar() {
   const { t } = useTranslation();
-  const breakpoint = useBreakpoint();
-  const compact = breakpoint === "compact";
   const { apps } = useApps();
   const { pinned, order, isPinned, togglePinned } = useTaskbarStore();
   const windows = useShellStore((state) => state.windows);
   const activeKey = useShellStore((state) => state.activeKey);
   const openProperties = useShellStore((state) => state.openProperties);
   const openLauncher = useLauncherStore((state) => state.openLauncher);
-  const setResourceMonitorOpen = useShellStore((state) => state.setResourceMonitorOpen);
-  const { activateWindow, closeWindow, restoreWindow, openSettings } = useAppActions();
+  const { activateWindow, closeWindow, restoreWindow, openSettings, openApp } = useAppActions();
   const [menu, setMenu] = useState<MenuState | null>(null);
 
   const pinnedIds = order
@@ -93,7 +89,6 @@ export function Taskbar() {
         key={key}
         appId={key}
         label={label}
-        compact={compact}
         active={active}
         running={!!win}
         minimized={win?.minimized}
@@ -110,7 +105,6 @@ export function Taskbar() {
         key={`min-${win.key}`}
         appId={win.key}
         label={label}
-        compact={compact}
         active={false}
         running
         minimized
@@ -133,7 +127,7 @@ export function Taskbar() {
             {
               type: "action",
               label: t("desktop.resourceMonitor"),
-              onSelect: () => setResourceMonitorOpen(true),
+              onSelect: () => openApp("monitor"),
             },
             {
               type: "action",
@@ -143,10 +137,7 @@ export function Taskbar() {
           ],
         });
       }}
-      className={
-        "fixed bottom-0 left-0 top-0 z-20 flex h-full shrink-0 flex-col gap-1 border-r border-black/[0.06] bg-white/[0.72] backdrop-blur-[12px] dark:border-white/10 dark:bg-zinc-900/[0.72] " +
-        (compact ? "w-16 items-center p-2" : "w-72 p-4")
-      }
+      className="nui-taskbar fixed bottom-0 left-0 top-0 z-20 flex h-full flex-col items-center gap-1 p-2"
     >
       <button
         type="button"
@@ -154,21 +145,12 @@ export function Taskbar() {
         onClick={openLauncher}
         aria-label={t("taskbar.launcher")}
         title={t("taskbar.launcher")}
-        className={
-          "flex w-full items-center gap-2 rounded-xl border border-black/[0.06] bg-white/60 px-3 py-2 text-xs text-zinc-600 transition-all hover:-translate-y-0.5 hover:bg-white/80 hover:shadow-sm dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10 " +
-          (compact ? "justify-center px-0" : "")
-        }
+        className="nui-interactive nui-pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-nui-lg border border-nui-border bg-white/60 text-zinc-600 shadow-sm hover:-translate-y-0.5 hover:bg-white/85 hover:shadow-[var(--nastra-shadow-card-raise)] dark:bg-white/[0.06] dark:text-zinc-300 dark:hover:bg-white/[0.12]"
       >
-        <Rocket size={compact ? 18 : 14} strokeWidth={2} />
-        {!compact && <span className="flex-1 text-left">{t("taskbar.launcher")}</span>}
-        {!compact && (
-          <kbd className="rounded border border-black/10 px-1 font-mono text-[9px] dark:border-white/15">
-            {t("topbar.searchShortcut")}
-          </kbd>
-        )}
+        <Rocket size={18} strokeWidth={2} />
       </button>
 
-      {/* Win11 icon rail: single column, icon only, no names. */}
+      {/* Single-column icon rail: icon only, no names. */}
       <div
         data-taskbar-rail
         className="mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1"
@@ -181,7 +163,7 @@ export function Taskbar() {
           <span
             data-taskbar-divider
             aria-hidden="true"
-            className="my-0.5 h-6 w-px shrink-0 bg-black/10 dark:bg-white/15"
+            className="my-0.5 h-6 w-px shrink-0 bg-nui-border-strong"
           />
         )}
 
@@ -196,7 +178,7 @@ export function Taskbar() {
             <span
               data-taskbar-divider
               aria-hidden="true"
-              className="my-0.5 h-6 w-px shrink-0 bg-black/10 dark:bg-white/15"
+              className="my-0.5 h-6 w-px shrink-0 bg-nui-border-strong"
             />
             <div
               data-taskbar-minimized
@@ -209,17 +191,12 @@ export function Taskbar() {
       </div>
 
       {/* Bottom fixed: notification bell + user menu. */}
-      <div
-        className={
-          "mt-auto flex w-full gap-1 pt-2 " +
-          (compact ? "flex-col items-center gap-2" : "items-center")
-        }
-      >
+      <div className="mt-auto flex w-full flex-col items-center gap-2 pt-2">
         <div className="flex shrink-0 items-center justify-center">
           <NotificationBell />
         </div>
-        <div className="min-w-0 flex-1">
-          <UserMenu direction="up" showName={!compact} />
+        <div className="flex w-full items-center justify-center">
+          <UserMenu direction="up" />
         </div>
       </div>
 
@@ -243,8 +220,6 @@ export function MobileTabBar() {
   const openLauncher = useLauncherStore((state) => state.openLauncher);
   const closeLauncher = useLauncherStore((state) => state.closeLauncher);
   const minimizeAll = useShellStore((state) => state.minimizeAll);
-  const setResourceMonitorOpen = useShellStore((state) => state.setResourceMonitorOpen);
-  const resourceOpen = useShellStore((state) => state.resourceMonitorOpen);
   const { activateWindow } = useAppActions();
 
   const tabs = [
@@ -269,8 +244,8 @@ export function MobileTabBar() {
       id: "resources",
       label: t("mobile.resources"),
       icon: Activity,
-      active: resourceOpen,
-      onSelect: () => setResourceMonitorOpen(true),
+      active: activeKey === "monitor",
+      onSelect: () => activateWindow("monitor"),
     },
     {
       id: "settings",
@@ -284,7 +259,7 @@ export function MobileTabBar() {
   return (
     <nav
       aria-label={t("taskbar.label")}
-      className="grid h-14 shrink-0 grid-cols-4 border-t border-black/[0.06] bg-white/[0.82] backdrop-blur-[12px] dark:border-white/10 dark:bg-zinc-900/[0.82]"
+      className="grid h-14 shrink-0 grid-cols-4 border-t border-nui-border bg-white/[0.82] backdrop-blur-xl dark:bg-zinc-900/[0.82]"
     >
       {tabs.map((tab) => {
         const Icon = tab.icon;
@@ -296,10 +271,10 @@ export function MobileTabBar() {
             aria-current={tab.active ? "page" : undefined}
             onClick={tab.onSelect}
             className={
-              "flex flex-col items-center justify-center gap-0.5 text-[10px] transition-colors " +
+              "nui-interactive flex flex-col items-center justify-center gap-0.5 text-[10px] " +
               (tab.active
-                ? "font-medium text-zinc-900 dark:text-zinc-50"
-                : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200")
+                ? "font-medium text-nui-text"
+                : "text-nui-text-muted hover:text-nui-text")
             }
           >
             <Icon size={18} strokeWidth={2} />

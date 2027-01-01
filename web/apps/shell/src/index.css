@@ -1,15 +1,9 @@
 @import "tailwindcss";
+@import "../../../packages/ui/src/styles.css";
 
 /* Theme is driven by the .dark class on <html> (set by the shell's
    useApplyTheme from the user's light / dark / system preference). */
 @custom-variant dark (&:where(.dark, .dark *));
-
-/* Accent colour (docs/design.md v0.6): taskbar running indicators and the
-   desktop selection ring use `bg-primary` / `ring-primary`. */
-@theme {
-  --color-primary: #2563eb;
-  --color-primary-foreground: #ffffff;
-}
 
 /* Tailwind v4 skips node_modules, so workspace packages linked there are not
    scanned by default. Point it at the shared UI kit and the module pages so
@@ -25,5 +19,5 @@ body,
 
 body {
   margin: 0;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: var(--nastra-font-sans);
 }

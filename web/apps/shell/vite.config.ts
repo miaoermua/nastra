@@ -11,9 +11,11 @@ export default defineConfig({
       "@nastra/ui",
       "@nastra/services",
       "@nastra/logs",
+      "@nastra/logs/nav",
       "@nastra/files",
       "@nastra/settings",
       "@nastra/settings/store",
+      "@nastra/settings/nav",
     ],
   },
   server: {

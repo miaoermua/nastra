@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { Check, Languages, LogOut, Palette, RotateCcw, User } from "lucide-react";
 import { useApiClient } from "@nastra/api";
 import { cn } from "@nastra/ui";
+import { WINDOW_MODES, useSettingsStore } from "@nastra/settings/store";
 import { useAppActions } from "../hooks/useAppActions";
 import { useTopBarStore } from "../stores/useTopBarStore";
 import { useShellStore } from "../stores/useShellStore";
@@ -30,6 +31,8 @@ export function UserMenu({
   const navigate = useNavigate();
   const { openSettings } = useAppActions();
   const { theme, setTheme } = useTopBarStore();
+  const windowMode = useSettingsStore((state) => state.desktop.windowMode);
+  const setWindowMode = useSettingsStore((state) => state.setWindowMode);
   const resetLayout = useShellStore((state) => state.resetLayout);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -95,9 +98,9 @@ export function UserMenu({
           setOpen((value) => !value);
         }}
         className={cn(
-          "flex items-center gap-2 rounded-full transition-colors",
-          "hover:bg-black/[0.06] dark:hover:bg-white/[0.08]",
-          showName ? "h-10 w-full rounded-xl px-2 text-left text-xs" : "h-7 w-7 justify-center",
+          "nui-interactive flex items-center gap-2 rounded-full",
+          "hover:bg-[var(--nastra-color-surface-hover)]",
+          showName ? "h-10 w-full rounded-nui-lg px-2 text-left text-xs" : "h-8 w-8 justify-center",
         )}
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-sky-500 text-white shadow-sm">
@@ -119,20 +122,20 @@ export function UserMenu({
               role="menu"
               aria-label={t("userMenu.label")}
               style={menuStyle}
-              className="z-50 w-60 rounded-xl border border-black/10 bg-white/95 p-1.5 text-xs shadow-2xl backdrop-blur-xl dark:border-white/10 dark:bg-zinc-900/95"
+              className="nui-anim-pop nui-glass-strong z-50 w-60 origin-top-right rounded-nui-xl border border-nui-border p-1.5 text-xs text-nui-text shadow-nui-menu"
             >
             <button
               type="button"
               role="menuitem"
               onClick={() => void i18n.changeLanguage(i18n.language === "zh" ? "en" : "zh")}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              className="nui-interactive flex w-full items-center gap-2 rounded-nui-sm px-2 py-1.5 hover:bg-[var(--nastra-color-surface-hover)]"
             >
               <Languages size={14} className="text-zinc-500" />
               <span className="flex-1 text-left">{t("userMenu.language")}</span>
               <span className="text-zinc-500">{i18n.language === "zh" ? "English" : "中文"}</span>
             </button>
 
-            <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+            <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wide text-nui-text-subtle">
               {t("userMenu.theme")}
             </div>
             <div role="group" aria-label={t("userMenu.theme")} className="grid grid-cols-3 gap-1 px-1 pb-1">
@@ -144,10 +147,10 @@ export function UserMenu({
                   aria-checked={theme === option}
                   onClick={() => setTheme(option)}
                   className={cn(
-                    "flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5",
+                    "nui-interactive flex items-center justify-center gap-1 rounded-nui-sm px-1.5 py-1.5",
                     theme === option
-                      ? "bg-zinc-900 text-zinc-50 dark:bg-zinc-50 dark:text-zinc-900"
-                      : "hover:bg-black/[0.05] dark:hover:bg-white/[0.08]",
+                      ? "bg-[var(--nastra-color-action)] text-[var(--nastra-color-action-contrast)]"
+                      : "hover:bg-[var(--nastra-color-surface-hover)]",
                   )}
                 >
                   {theme === option && <Check size={10} strokeWidth={2.5} />}
@@ -156,7 +159,36 @@ export function UserMenu({
               ))}
             </div>
 
-            <hr className="my-1 border-black/10 dark:border-white/10" />
+            <hr className="my-1 border-nui-border" />
+
+            <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wide text-nui-text-subtle">
+              {t("userMenu.windowMode")}
+            </div>
+            <div
+              role="group"
+              aria-label={t("userMenu.windowMode")}
+              className="grid grid-cols-2 gap-1 px-1 pb-1"
+            >
+              {WINDOW_MODES.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={windowMode === option}
+                  onClick={() => setWindowMode(option)}
+                  className={cn(
+                    "nui-interactive flex items-center justify-center gap-1 rounded-nui-sm px-1.5 py-1.5",
+                    windowMode === option
+                      ? "bg-[var(--nastra-color-action)] text-[var(--nastra-color-action-contrast)]"
+                      : "hover:bg-[var(--nastra-color-surface-hover)]",
+                  )}
+                >
+                  {windowMode === option && <Check size={10} strokeWidth={2.5} />}
+                  {t(option === "classic" ? "userMenu.windowClassic" : "userMenu.windowModern")}
+                </button>
+              ))}
+            </div>
+            <hr className="my-1 border-nui-border" />
 
             <button
               type="button"
@@ -165,7 +197,7 @@ export function UserMenu({
                 setOpen(false);
                 openSettings("desktop");
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              className="nui-interactive flex w-full items-center gap-2 rounded-nui-sm px-2 py-1.5 hover:bg-[var(--nastra-color-surface-hover)]"
             >
               <Palette size={14} className="text-zinc-500" />
               {t("userMenu.wallpaper")}
@@ -177,7 +209,7 @@ export function UserMenu({
                 resetLayout();
                 setOpen(false);
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+              className="nui-interactive flex w-full items-center gap-2 rounded-nui-sm px-2 py-1.5 hover:bg-[var(--nastra-color-surface-hover)]"
             >
               <RotateCcw size={14} className="text-zinc-500" />
               {t("userMenu.resetLayout")}
@@ -189,7 +221,7 @@ export function UserMenu({
               type="button"
               role="menuitem"
               onClick={() => void logout()}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
+              className="nui-interactive flex w-full items-center gap-2 rounded-nui-sm px-2 py-1.5 text-[var(--nastra-color-danger)] hover:bg-[var(--nastra-color-danger-soft)]"
             >
               <LogOut size={14} />
               {t("userMenu.logout")}

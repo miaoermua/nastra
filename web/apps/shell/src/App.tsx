@@ -8,7 +8,6 @@ import { DesktopWallpaper } from "./components/DesktopWallpaper";
 import { Launcher } from "./components/Launcher";
 import { LoginPage } from "./components/LoginPage";
 import { isModuleKey } from "./components/modulePages";
-import { ResourceMonitor } from "./components/ResourceMonitor";
 import { NotificationBell } from "./components/NotificationBell";
 import { MobileTabBar, Taskbar } from "./components/Taskbar";
 import { UserMenu } from "./components/UserMenu";
@@ -62,18 +61,21 @@ function RouteBridge() {
 function ShellLayout() {
   const breakpoint = useBreakpoint();
   const mobile = breakpoint === "mobile";
-  const resourceMonitorOpen = useShellStore((state) => state.resourceMonitorOpen);
   const { propertiesApp } = useTopBarStore();
   useWallpaperMirror();
   useHotkeys();
 
-  const workspaceOffset = mobile ? "" : breakpoint === "compact" ? "pl-16" : "pl-72";
+  // The taskbar is a fixed-width rail at every desktop viewport size
+  // (--nastra-taskbar-width); the workspace always clears exactly that width.
+  const workspaceStyle = mobile
+    ? undefined
+    : { paddingLeft: "var(--nastra-taskbar-width)" };
 
   return (
     <div className="relative h-[100dvh] w-full overflow-hidden">
       <DesktopWallpaper />
       {!mobile && <Taskbar />}
-      <div className={"relative z-10 flex h-[100dvh] flex-col " + workspaceOffset}>
+      <div className="relative z-10 flex h-[100dvh] flex-col" style={workspaceStyle}>
         <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <DesktopCanvas />
           <WindowManager />
@@ -90,7 +92,6 @@ function ShellLayout() {
         </div>
       )}
       <Launcher />
-      {resourceMonitorOpen && <ResourceMonitor />}
       {propertiesApp && <AppPropertiesDialog appId={propertiesApp} />}
     </div>
   );
@@ -128,9 +129,9 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route element={<RequireAuth />}>
           <Route element={<ShellLayout />}>
-            <Route path="/" element={<Navigate to="/app/dashboard" replace />} />
+            <Route path="/" element={<Navigate to="/app/monitor" replace />} />
             <Route path="/app/:module/:section?" element={<RouteBridge />} />
-            <Route path="*" element={<Navigate to="/app/dashboard" replace />} />
+            <Route path="*" element={<Navigate to="/app/monitor" replace />} />
           </Route>
         </Route>
       </Routes>

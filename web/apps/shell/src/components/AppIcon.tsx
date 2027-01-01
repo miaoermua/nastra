@@ -52,7 +52,7 @@ export function AppIcon({
     );
   }
 
-  const Glyph = (MODULE_ICONS as Record<string, (typeof MODULE_ICONS)["dashboard"] | undefined>)[
+  const Glyph = (MODULE_ICONS as Record<string, (typeof MODULE_ICONS)[keyof typeof MODULE_ICONS] | undefined>)[
     appId
   ];
   const initials = (label ?? appId)

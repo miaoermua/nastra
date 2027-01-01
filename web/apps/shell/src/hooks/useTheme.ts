@@ -33,14 +33,11 @@ export function preferenceLabelKey(preference: ThemePreference): string {
 
 /**
  * Keeps the shell-persisted `desktop.wallpaper` / `ui.wallpaper` mirror in
- * sync with the active wallpaper slot (the light/dark slots themselves live
- * in settings.desktop.wallpaper and stay owned by the settings module).
+ * sync with the wallpaper config owned by the settings module.
  */
 export function useWallpaperMirror(): void {
-  const effective = useEffectiveTheme();
-  const { light, dark } = useWallpaperStore();
-  const active = effective === "dark" ? dark : light;
+  const { config } = useWallpaperStore();
   useEffect(() => {
-    useShellStore.getState().setMirroredWallpaper(active);
-  }, [active]);
+    useShellStore.getState().setMirroredWallpaper(config);
+  }, [config]);
 }
