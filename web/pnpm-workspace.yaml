@@ -4,5 +4,9 @@ packages:
   - "modules/*"
 
 # esbuild needs its postinstall to place the platform binary.
+# pnpm 10 reads onlyBuiltDependencies; pnpm 11+ reads allowBuilds.
 onlyBuiltDependencies:
   - esbuild
+
+allowBuilds:
+  esbuild: true
