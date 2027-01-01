@@ -1,8 +1,9 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
-import { useApiClient, type ModuleSummary } from "@nastra/api";
+import { apiErrorDetail, apiErrorTitle, useApiClient, type ModuleSummary } from "@nastra/api";
 import { useQuery } from "@tanstack/react-query";
+import { ErrorState } from "@nastra/ui";
 import { useShellStore } from "../stores/useShellStore";
 import { APP_CATEGORIES, MODULE_KEYS, type ModuleKey } from "../stores/persist";
 import { AppIcon } from "./AppIcon";
@@ -75,14 +76,23 @@ export function AppPropertiesDialog({ appId }: { appId: string }) {
             <X size={14} strokeWidth={2} />
           </button>
         </div>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
-          {rows.map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="text-zinc-500">{key}</dt>
-              <dd className="truncate text-right font-mono">{value}</dd>
-            </div>
-          ))}
-        </dl>
+        {query.isError && !query.data ? (
+          <ErrorState
+            compact
+            title={apiErrorTitle(query.error, t)}
+            detail={apiErrorDetail(query.error)}
+            onRetry={() => void query.refetch()}
+          />
+        ) : (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+            {rows.map(([key, value]) => (
+              <div key={key} className="contents">
+                <dt className="text-zinc-500">{key}</dt>
+                <dd className="truncate text-right font-mono">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
       </div>
     </div>
   );

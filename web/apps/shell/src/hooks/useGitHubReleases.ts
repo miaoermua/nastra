@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { ApiError, type ErrorCode } from "@nastra/api";
 
 /** Repository the changelog page reads releases from. */
 export const NASTRA_REPO = { owner: "miaoermua", repo: "nastra" } as const;
@@ -24,7 +25,13 @@ async function fetchReleases(signal?: AbortSignal): Promise<GitHubRelease[]> {
     { headers: { Accept: "application/vnd.github+json" }, signal },
   );
   if (!response.ok) {
-    throw new Error(`GitHub responded with ${response.status}`);
+    const code: ErrorCode =
+      response.status === 403 || response.status === 429
+        ? "RATE_LIMITED"
+        : response.status === 404
+          ? "SERVICE_NOT_FOUND"
+          : "INTERNAL";
+    throw new ApiError(code, `GitHub responded with ${response.status}`, response.status, "");
   }
   const data: unknown = await response.json();
   if (!Array.isArray(data)) return [];

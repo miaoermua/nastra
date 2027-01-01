@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Upload } from "lucide-react";
 import {
+  apiErrorText,
   useApiClient,
   type BingWallpaperInfo,
   type UploadedWallpaper,
@@ -118,7 +119,7 @@ function BingPanel({
       queryClient.setQueryData(queryKey, info);
       toast.success(t("toast.success"));
     },
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["wallpaper", "bing"] }),
   });
 
@@ -147,7 +148,7 @@ function BingPanel({
       </label>
 
       {query.isPending && <Loading />}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {info && (
         <div className="flex gap-3">
           <div className="h-20 w-32 shrink-0 overflow-hidden rounded-md border border-zinc-200 bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800">
@@ -257,7 +258,7 @@ function MediaPanel({
         });
       }
     },
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
   });
 
   function acceptFile(file: File | undefined) {

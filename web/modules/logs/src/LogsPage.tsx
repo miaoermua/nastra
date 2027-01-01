@@ -2,11 +2,22 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import {
+  apiErrorDetail,
+  apiErrorTitle,
   subscribeSSE,
   useApiClient,
   type LogEntry,
 } from "@nastra/api";
-import { Badge, Button, Card, CardBody, CardHeader } from "@nastra/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from "@nastra/ui";
 import { useLogsView } from "./viewState";
 
 /** Hard cap from docs/web.md: the log window keeps at most 5000 lines. */
@@ -49,6 +60,9 @@ export function LogsPage() {
   const followingRef = useRef(true);
   followingRef.current = following;
   const [connected, setConnected] = useState(false);
+  const [backlogState, setBacklogState] = useState<"loading" | "ready" | "error">("loading");
+  const [backlogError, setBacklogError] = useState<unknown>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   // Filters. The sidebar switches the view (all / kernel / severity preset);
   // the unit input refines it. Entries are filtered client-side for the
@@ -94,19 +108,31 @@ export function LogsPage() {
     setFollowing(true);
   }
 
-  // Initial backlog, then live stream. Both are released on unmount, which
-  // happens when the window closes (docs/web.md constraint).
+  // Initial backlog with explicit loading/error/retry; released on unmount.
   useEffect(() => {
     let cancelled = false;
+    setBacklogState("loading");
+    setBacklogError(null);
     api
       .get<LogEntry[]>("/api/v1/modules/logs/entries")
       .then((entries) => {
-        if (!cancelled) setLines(capLines(entries));
+        if (cancelled) return;
+        setLines(capLines(entries));
+        setBacklogState("ready");
       })
-      .catch(() => {
-        // Backlog fetch may fail while the stream still works; keep streaming.
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setBacklogError(err);
+        setBacklogState("error");
+        // Backlog may fail while the live stream still works; keep streaming.
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, reloadKey]);
 
+  // Live stream, released when the window closes (docs/web.md constraint).
+  useEffect(() => {
     const unsubscribe = subscribeSSE(
       "/api/v1/modules/logs/stream",
       {
@@ -132,7 +158,6 @@ export function LogsPage() {
     );
 
     return () => {
-      cancelled = true;
       unsubscribe();
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     };
@@ -191,6 +216,26 @@ export function LogsPage() {
         </div>
       </CardHeader>
       <CardBody className="relative flex-1 overflow-hidden p-0">
+        {backlogState === "loading" && lines.length === 0 && (
+          <div className="p-3">
+            <LoadingState compact />
+          </div>
+        )}
+        {backlogState === "error" && (
+          <div className="border-b border-nui-border p-3">
+            <ErrorState
+              compact
+              title={apiErrorTitle(backlogError, t)}
+              detail={apiErrorDetail(backlogError)}
+              onRetry={() => setReloadKey((value) => value + 1)}
+            />
+          </div>
+        )}
+        {backlogState === "ready" && filtered.length === 0 && (
+          <div className="p-3">
+            <EmptyState />
+          </div>
+        )}
         <div
           ref={scrollRef}
           onScroll={handleScroll}

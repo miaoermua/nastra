@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ApiClient, ApiClientProvider } from "@nastra/api";
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiClient, ApiClientProvider, isAuthError } from "@nastra/api";
 import "./i18n";
 import "./index.css";
 import App from "./App";
@@ -13,6 +13,14 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: { retry: 1, refetchOnWindowFocus: false },
   },
+  queryCache: new QueryCache({
+    onError: (error) => {
+      // Session expiry can happen on any query, not just the initial guard.
+      if (isAuthError(error) && window.location.pathname !== "/login") {
+        window.location.replace("/login");
+      }
+    },
+  }),
 });
 
 const rootEl = document.getElementById("root");

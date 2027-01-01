@@ -4,8 +4,7 @@
 // unknown fields (docs/api.md, compatibility rules), so adding fields here is
 // safe but renaming is not.
 
-/** Stable error codes from the protocol crate, plus MODULE_UNAVAILABLE from
- * docs/api.md (module toggle endpoint rejects enabling an unavailable module).
+/** Complete set of stable error codes from the protocol crate and docs/api.md.
  * Unknown codes from newer servers stay valid strings. */
 export const ERROR_CODES = [
   "MODULE_DISABLED",
@@ -20,7 +19,11 @@ export const ERROR_CODES = [
   "UNSUPPORTED",
   "RATE_LIMITED",
   "TWO_FACTOR_REQUIRED",
+  "NOT_IMPLEMENTED",
+  "PATH_NOT_ALLOWED",
+  "FILE_NOT_FOUND",
   "UPLOAD_TOO_LARGE",
+  "TARGET_EXISTS",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number] | (string & {});

@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  ApiError,
+  apiErrorDetail,
+  apiErrorText,
+  apiErrorTitle,
   useApiClient,
   type ServiceUnit,
   type UnitAction,
 } from "@nastra/api";
-import { Badge, Button, Card, CardBody, CardHeader, toast } from "@nastra/ui";
+import { Badge, Button, Card, CardBody, CardHeader, EmptyState, ErrorState, LoadingState, toast } from "@nastra/ui";
 
 const ACTIONS: UnitAction[] = ["start", "stop", "restart", "enable", "disable"];
 
@@ -57,7 +59,7 @@ export function ServicesPage() {
       toast.success(t("toast.success"));
       void queryClient.invalidateQueries({ queryKey: ["services", "units"] });
     },
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
   });
 
   const units = unitsQuery.data ?? [];
@@ -72,14 +74,31 @@ export function ServicesPage() {
       </CardHeader>
       <CardBody className="flex-1 overflow-auto">
         {unitsQuery.isError && (
-          <p className="mb-3 text-sm text-red-600">
-            {(unitsQuery.error as ApiError).code}: {(unitsQuery.error as ApiError).message}
-          </p>
+          <div className="mb-3">
+            <ErrorState
+              title={apiErrorTitle(unitsQuery.error, t)}
+              detail={apiErrorDetail(unitsQuery.error)}
+              onRetry={() => void unitsQuery.refetch()}
+            />
+          </div>
         )}
         {actionMutation.isError && (
-          <p className="mb-3 text-sm text-red-600">
-            {(actionMutation.error as ApiError).code}: {(actionMutation.error as ApiError).message}
-          </p>
+          <div className="mb-3">
+            <ErrorState
+              title={apiErrorTitle(actionMutation.error, t)}
+              detail={apiErrorDetail(actionMutation.error)}
+            />
+          </div>
+        )}
+        {unitsQuery.isPending && (
+          <div className="p-2">
+            <LoadingState />
+          </div>
+        )}
+        {unitsQuery.isSuccess && units.length === 0 && (
+          <div className="p-2">
+            <EmptyState />
+          </div>
         )}
         <table className="w-full text-left text-sm">
           <thead className="text-xs text-zinc-500">

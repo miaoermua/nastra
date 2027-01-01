@@ -1,4 +1,4 @@
-import { ApiError, type ApiErrorBody } from "./types";
+import { ApiError, type ApiErrorBody, type ErrorCode } from "./types";
 
 export interface ApiClientOptions {
   /** Empty string means same-origin, e.g. the embedded nastra-web server. */
@@ -22,6 +22,24 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const CSRF_COOKIE = "nastra_csrf";
 /** Header nastra-web verifies on every write (docs/api.md). */
 const CSRF_HEADER = "x-nastra-csrf";
+
+/** Status fallback when a proxy or static host returns an error without a JSON code. */
+function fallbackCode(status: number): ErrorCode {
+  switch (status) {
+    case 401:
+      return "UNAUTHORIZED";
+    case 403:
+      return "FORBIDDEN";
+    case 413:
+      return "UPLOAD_TOO_LARGE";
+    case 429:
+      return "RATE_LIMITED";
+    case 501:
+      return "NOT_IMPLEMENTED";
+    default:
+      return "INTERNAL";
+  }
+}
 
 function readCsrfCookie(): string | undefined {
   if (typeof document === "undefined") return undefined;
@@ -73,7 +91,7 @@ export class ApiClient {
     if (!response.ok) {
       const body = (data ?? {}) as Partial<ApiErrorBody>;
       throw new ApiError(
-        body.code ?? "INTERNAL",
+        body.code ?? fallbackCode(response.status),
         body.message ?? response.statusText,
         response.status,
         body.request_id ?? "",

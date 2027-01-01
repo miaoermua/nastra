@@ -2,8 +2,20 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Settings2 } from "lucide-react";
-import { Badge, Card, CardBody, CardHeader, cn, type BadgeTone } from "@nastra/ui";
 import {
+  Badge,
+  Card,
+  CardBody,
+  CardHeader,
+  ErrorState,
+  LoadingState,
+  cn,
+  type BadgeTone,
+} from "@nastra/ui";
+import {
+  apiErrorDetail,
+  apiErrorTitle,
+  errorInfoTitle,
   useApiClient,
   type ModuleState,
   type ModuleSummary,
@@ -140,8 +152,10 @@ function StatusWidget() {
         }
       />
       <CardBody className="space-y-2.5 p-3 text-xs">
-        {!latest && !error && <p className="text-nui-text-muted">{t("widgets.loading")}</p>}
-        {!latest && error && <p className="text-nui-text-muted">{t("widgets.unavailable")}</p>}
+        {!latest && !error && <LoadingState compact label={t("widgets.loading")} />}
+        {!latest && error && (
+          <ErrorState compact title={errorInfoTitle(error.code, error.status, t)} detail={error.message} />
+        )}
         {latest && memory && (
           <>
             <div className="space-y-1">
@@ -205,9 +219,11 @@ function NetworkWidget() {
       <WidgetHeader title={t("widgets.network")} />
       <CardBody className="space-y-2 p-3 text-xs">
         {!latest && (
-          <p className="text-nui-text-muted">
-            {error ? t("widgets.unavailable") : t("widgets.loading")}
-          </p>
+          error ? (
+            <ErrorState compact title={errorInfoTitle(error.code, error.status, t)} detail={error.message} />
+          ) : (
+            <LoadingState compact label={t("widgets.loading")} />
+          )
         )}
         {latest && network && (
           <div className="grid grid-cols-2 gap-3">
@@ -239,9 +255,11 @@ function DiskIoWidget() {
       <WidgetHeader title={t("widgets.diskIo")} />
       <CardBody className="space-y-2 p-3 text-xs">
         {!latest && (
-          <p className="text-nui-text-muted">
-            {error ? t("widgets.unavailable") : t("widgets.loading")}
-          </p>
+          error ? (
+            <ErrorState compact title={errorInfoTitle(error.code, error.status, t)} detail={error.message} />
+          ) : (
+            <LoadingState compact label={t("widgets.loading")} />
+          )
         )}
         {latest && (
           <>
@@ -295,8 +313,15 @@ function SpaceWidget() {
     <Card className="shadow-nui-card">
       <WidgetHeader title={t("widgets.space")} />
       <CardBody className="space-y-2.5 p-3 text-xs">
-        {query.isPending && <p className="text-nui-text-muted">{t("widgets.loading")}</p>}
-        {query.isError && <p className="text-nui-text-muted">{t("widgets.unavailable")}</p>}
+        {query.isPending && <LoadingState compact label={t("widgets.loading")} />}
+        {query.isError && (
+          <ErrorState
+            compact
+            title={apiErrorTitle(query.error, t)}
+            detail={apiErrorDetail(query.error)}
+            onRetry={() => void query.refetch()}
+          />
+        )}
         {query.data && filesystems.length === 0 && (
           <p className="text-nui-text-muted">{t("widgets.noSpace")}</p>
         )}
@@ -332,8 +357,15 @@ function SystemWidget() {
     <Card className="shadow-nui-card">
       <WidgetHeader title={t("widgets.system")} />
       <CardBody className="p-3 text-xs">
-        {query.isPending && <p className="text-nui-text-muted">{t("widgets.loading")}</p>}
-        {query.isError && <p className="text-nui-text-muted">{t("widgets.unavailable")}</p>}
+        {query.isPending && <LoadingState compact label={t("widgets.loading")} />}
+        {query.isError && (
+          <ErrorState
+            compact
+            title={apiErrorTitle(query.error, t)}
+            detail={apiErrorDetail(query.error)}
+            onRetry={() => void query.refetch()}
+          />
+        )}
         {query.data && (
           <dl className="space-y-1">
             <div className="flex justify-between gap-2">
@@ -371,8 +403,15 @@ function ModulesWidget() {
     <Card className="shadow-nui-card">
       <WidgetHeader title={t("widgets.modules")} />
       <CardBody className="p-3 text-xs">
-        {query.isPending && <p className="text-nui-text-muted">{t("widgets.loading")}</p>}
-        {query.isError && <p className="text-nui-text-muted">{t("widgets.unavailable")}</p>}
+        {query.isPending && <LoadingState compact label={t("widgets.loading")} />}
+        {query.isError && (
+          <ErrorState
+            compact
+            title={apiErrorTitle(query.error, t)}
+            detail={apiErrorDetail(query.error)}
+            onRetry={() => void query.refetch()}
+          />
+        )}
         {query.data && query.data.length === 0 && (
           <p className="text-nui-text-muted">{t("widgets.noModules")}</p>
         )}

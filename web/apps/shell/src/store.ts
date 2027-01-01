@@ -39,17 +39,24 @@ export const RESOURCE_HISTORY_LIMIT = 60;
 
 export type ResourceTab = "overview" | "processes" | "tasks";
 
+/** Structured polling failure so every consumer can translate by error code. */
+export interface ResourceError {
+  code: string;
+  message: string;
+  status?: number;
+}
+
 interface ResourcesStore {
   /** Latest snapshot from GET /api/v1/system/resources. */
   latest: SystemResources | null;
   /** Rolling window of chart samples, oldest first. */
   history: ResourceSample[];
   /** Last polling error, cleared by the next successful snapshot. */
-  error: string | null;
+  error: ResourceError | null;
   /** Sidebar section selected in the resource monitor window. */
   tab: ResourceTab;
   push: (snapshot: SystemResources) => void;
-  setError: (message: string | null) => void;
+  setError: (error: ResourceError | null) => void;
   setTab: (tab: ResourceTab) => void;
   reset: () => void;
 }

@@ -36,9 +36,13 @@ async function pollLoop(api: ReturnType<typeof useApiClient>): Promise<void> {
     if (subscribers === 0) return;
     if (error instanceof DOMException && error.name === "AbortError") return;
     if (error instanceof ApiError) {
-      useResourcesStore.getState().setError(`${error.code}: ${error.message}`);
+      useResourcesStore
+        .getState()
+        .setError({ code: error.code, message: error.message, status: error.status });
+    } else if (error instanceof Error) {
+      useResourcesStore.getState().setError({ code: "NETWORK", message: error.message });
     } else {
-      useResourcesStore.getState().setError(String(error));
+      useResourcesStore.getState().setError({ code: "INTERNAL", message: String(error) });
     }
   } finally {
     if (subscribers > 0) {

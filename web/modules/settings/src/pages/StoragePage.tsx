@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { useApiClient } from "@nastra/api";
 import { Badge, Button, type BadgeTone } from "@nastra/ui";
+import { FormatDialog } from "../format-dialog";
 import { formatBytes } from "../format";
 import type {
   Disk,
@@ -15,7 +16,7 @@ import type {
   StorageArray,
   SyncRule,
 } from "../types";
-import { Empty, Row, Section, Table, Unavailable } from "../ui";
+import { Empty, Loading, Row, Section, Table, Unavailable } from "../ui";
 
 const SMART_TONES: Record<SmartInfo["health"], BadgeTone> = {
   passed: "success",
@@ -38,7 +39,13 @@ function SmartDetailsButton({
   );
 }
 
-function DisksPanel({ onOpenSmart }: { onOpenSmart: (disk: string) => void }) {
+function DisksPanel({
+  onOpenSmart,
+  onFormat,
+}: {
+  onOpenSmart: (disk: string) => void;
+  onFormat: (disk: Disk) => void;
+}) {
   const { t } = useTranslation();
   const api = useApiClient();
   const query = useQuery({
@@ -50,8 +57,8 @@ function DisksPanel({ onOpenSmart }: { onOpenSmart: (disk: string) => void }) {
 
   return (
     <Section title={t("settings.storage.disks")}>
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {query.data && disks.length === 0 && <Empty />}
       {disks.length > 0 && (
         <Table head={[
@@ -68,7 +75,12 @@ function DisksPanel({ onOpenSmart }: { onOpenSmart: (disk: string) => void }) {
               <td className="font-mono">{formatBytes(disk.size_bytes)}</td>
               <td className="text-zinc-500">{disk.transport ?? "—"}</td>
               <td className="text-right">
-                <SmartDetailsButton disk={disk.id} onOpenSmart={onOpenSmart} />
+                <div className="flex justify-end gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => onFormat(disk)}>
+                    {t("settings.storage.format.button")}
+                  </Button>
+                  <SmartDetailsButton disk={disk.id} onOpenSmart={onOpenSmart} />
+                </div>
               </td>
             </Row>
           ))}
@@ -133,8 +145,8 @@ function ArraysPanel() {
 
   return (
     <Section title={t("settings.storage.arrays")}>
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {query.data && arrays.length === 0 && <Empty />}
       {arrays.length > 0 && (
         <Table head={[
@@ -173,8 +185,8 @@ function FilesystemsPanel() {
 
   return (
     <Section title={t("settings.storage.filesystems")}>
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {query.data && filesystems.length === 0 && <Empty />}
       {filesystems.length > 0 && (
         <Table head={[
@@ -219,8 +231,8 @@ function SyncRulesPanel() {
 
   return (
     <Section title={t("settings.storage.syncRules")} description={t("settings.storage.syncHint")}>
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {query.data && rules.length === 0 && <Empty />}
       {rules.length > 0 && (
         <Table head={[
@@ -299,7 +311,7 @@ function SmartDetailPage({ disk, onBack }: { disk: string; onBack: () => void })
       {query.isPending && (
         <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>
       )}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
 
       {data && smart && (
         <>
@@ -519,6 +531,8 @@ export default function StoragePage() {
   const api = useApiClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedDisk = searchParams.get("disk");
+  // The disk whose format dialog is open (destructive, admin-only).
+  const [formatDisk, setFormatDisk] = useState<Disk | null>(null);
   // The SMART panel reuses the disk list so the two stay in sync.
   const disksQuery = useQuery({
     queryKey: ["storage", "disks"],
@@ -545,11 +559,14 @@ export default function StoragePage() {
   return (
     <>
       <h2 className="text-sm font-semibold">{t("settings.storage.title")}</h2>
-      <DisksPanel onOpenSmart={openSmart} />
+      <DisksPanel onOpenSmart={openSmart} onFormat={setFormatDisk} />
       <SmartPanel disks={disksQuery.data?.disks} onOpenSmart={openSmart} />
       <ArraysPanel />
       <FilesystemsPanel />
       <SyncRulesPanel />
+      {formatDisk && (
+        <FormatDialog disk={formatDisk} onClose={() => setFormatDisk(null)} />
+      )}
     </>
   );
 }

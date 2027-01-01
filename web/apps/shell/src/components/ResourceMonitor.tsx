@@ -23,12 +23,16 @@ import {
   Card,
   CardBody,
   CardHeader,
+  ErrorState,
+  LoadingState,
   SidebarNav,
   navItemClass,
   type BadgeTone,
 } from "@nastra/ui";
 import {
-  ApiError,
+  apiErrorDetail,
+  apiErrorTitle,
+  errorInfoTitle,
   useApiClient,
   type Job,
   type JobStatus,
@@ -595,11 +599,13 @@ function OverviewTab() {
     return (
       <div className="flex-1 overflow-auto p-1">
         {error ? (
-          <p className="py-4 text-xs text-red-600">
-            {t("resourcemonitor.unavailable")} — {error}
-          </p>
+          <ErrorState
+            compact
+            title={errorInfoTitle(error.code, error.status, t)}
+            detail={error.message}
+          />
         ) : (
-          <p className="py-4 text-xs text-nui-text-muted">{t("resourcemonitor.loading")}</p>
+          <LoadingState compact label={t("resourcemonitor.loading")} />
         )}
       </div>
     );
@@ -662,6 +668,14 @@ function OverviewTab() {
       <div className="min-h-0 flex-1 overflow-auto pr-1">
         {panel === "overview" && (
           <div className="space-y-3">
+            {system.isError && (
+              <ErrorState
+                compact
+                title={apiErrorTitle(system.error, t)}
+                detail={apiErrorDetail(system.error)}
+                onRetry={() => void system.refetch()}
+              />
+            )}
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <MetricCard icon={Server} title={t("resourcemonitor.host")}>
                 <p className="truncate text-base font-semibold">{system.data?.hostname ?? "—"}</p>
@@ -930,12 +944,14 @@ function ProcessesTab() {
       </CardHeader>
       <CardBody className="min-h-0 flex-1 overflow-auto p-3">
         {error && !latest && (
-          <p className="py-4 text-xs text-red-600">
-            {t("resourcemonitor.unavailable")} — {error}
-          </p>
+          <ErrorState
+            compact
+            title={errorInfoTitle(error.code, error.status, t)}
+            detail={error.message}
+          />
         )}
         {!error && !latest && (
-          <p className="py-4 text-xs text-nui-text-muted">{t("resourcemonitor.loading")}</p>
+          <LoadingState compact label={t("resourcemonitor.loading")} />
         )}
         {latest && rows.length === 0 && (
           <p className="py-4 text-xs text-nui-text-muted">{t("resourcemonitor.noProcesses")}</p>

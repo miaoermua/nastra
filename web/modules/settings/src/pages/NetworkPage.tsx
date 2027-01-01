@@ -9,7 +9,7 @@ import type {
   NetworkInterface,
   ProxySettings,
 } from "../types";
-import { Empty, Row, Section, Table, Unavailable } from "../ui";
+import { Empty, Loading, Row, Section, Table, Unavailable } from "../ui";
 
 // Nastra does not do DDNS (docs/design.md): the network section covers
 // interfaces, firewall, certificates and proxy only.
@@ -36,8 +36,8 @@ function InterfacesPanel() {
 
   return (
     <Section title={t("settings.network.interfaces")}>
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {query.data && interfaces.length === 0 && <Empty />}
       {interfaces.length > 0 && (
         <Table head={[
@@ -60,7 +60,22 @@ function InterfacesPanel() {
                 </Badge>
               </td>
               <td className="font-mono text-zinc-600 dark:text-zinc-400">
-                {iface.addresses.length > 0 ? iface.addresses.join(", ") : "—"}
+                {iface.addresses.length === 0 ? (
+                  "—"
+                ) : (
+                  <span className="grid gap-0.5">
+                    {iface.ipv4.length > 0 && (
+                      <span>
+                        {t("settings.network.ipv4")}: {iface.ipv4.join(", ")}
+                      </span>
+                    )}
+                    {iface.ipv6.length > 0 && (
+                      <span className="break-all">
+                        {t("settings.network.ipv6")}: {iface.ipv6.join(", ")}
+                      </span>
+                    )}
+                  </span>
+                )}
               </td>
               <td className="font-mono text-zinc-500">
                 {iface.vlans.length > 0
@@ -91,8 +106,8 @@ function FirewallPanel() {
         query.data ? t("settings.network.firewallBackend", { backend: query.data.backend }) : undefined
       }
     >
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {query.data && query.data.rules.length === 0 && <Empty />}
       {query.data && query.data.rules.length > 0 && (
         <Table head={[
@@ -137,8 +152,8 @@ function CertificatesPanel() {
 
   return (
     <Section title={t("settings.network.certificates")}>
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {query.data && certificates.length === 0 && <Empty />}
       {certificates.length > 0 && (
         <Table head={[
@@ -180,8 +195,8 @@ function ProxyPanel() {
 
   return (
     <Section title={t("settings.network.proxy")}>
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {query.data && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
           <dt className="text-zinc-500">HTTP</dt>

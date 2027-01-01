@@ -5,13 +5,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Bell, X } from "lucide-react";
 import {
-  ApiError,
+  apiErrorDetail,
+  apiErrorText,
+  apiErrorTitle,
   subscribeSSE,
   useApiClient,
   type NotificationItem,
   type NotificationList,
 } from "@nastra/api";
-import { Button, toast } from "@nastra/ui";
+import { Button, EmptyState, ErrorState, LoadingState, toast } from "@nastra/ui";
 
 const NOTIFICATION_LIMIT = 30;
 
@@ -57,19 +59,19 @@ export function NotificationBell() {
   const markRead = useMutation({
     mutationFn: (id: string) =>
       api.patch<NotificationItem>(`/api/v1/notifications/${id}/read`),
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
   const markAllRead = useMutation({
     mutationFn: () => api.post<{ unread_count: number }>("/api/v1/notifications/read-all"),
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
   const clearAll = useMutation({
     mutationFn: () => api.delete<void>("/api/v1/notifications"),
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
   });
 
@@ -200,16 +202,24 @@ export function NotificationBell() {
 
             <div className="flex-1 overflow-auto">
               {query.isPending && (
-                <p className="p-3 text-xs text-zinc-500">{t("notifications.loading")}</p>
+                <div className="p-3">
+                  <LoadingState compact label={t("notifications.loading")} />
+                </div>
               )}
               {error && (
-                <p className="p-3 text-xs text-zinc-500">
-                  {t("notifications.unavailable")}
-                  {error instanceof ApiError ? ` — ${error.code}: ${error.message}` : ""}
-                </p>
+                <div className="p-3">
+                  <ErrorState
+                    compact
+                    title={apiErrorTitle(error, t)}
+                    detail={apiErrorDetail(error)}
+                    onRetry={() => void query.refetch()}
+                  />
+                </div>
               )}
-              {query.data && items.length === 0 && (
-                <p className="p-3 text-xs text-zinc-500">{t("notifications.empty")}</p>
+              {query.data && items.length === 0 && !error && (
+                <div className="p-3">
+                  <EmptyState label={t("notifications.empty")} />
+                </div>
               )}
               {items.length > 0 && (
                 <ul>

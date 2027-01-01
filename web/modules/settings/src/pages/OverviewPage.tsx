@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { useApiClient, type SystemInfo } from "@nastra/api";
 import { formatUptime } from "../format";
-import { Section, Unavailable } from "../ui";
+import { Loading, Section, Unavailable } from "../ui";
 
 const QUICK_LINKS = ["storage", "network", "users", "apps"] as const;
 
@@ -30,8 +30,8 @@ export default function OverviewPage() {
   return (
     <>
       <Section title={t("settings.overview.system")} description={t("settings.overview.description")}>
-        {system.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-        {system.isError && <Unavailable error={system.error} />}
+        {system.isPending && <Loading />}
+        {system.isError && <Unavailable error={system.error} onRetry={() => void system.refetch()} />}
         {system.data && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
             {rows.map(([label, value]) => (

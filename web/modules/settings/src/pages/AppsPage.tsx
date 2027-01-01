@@ -10,10 +10,10 @@ import {
   Settings,
   type LucideIcon,
 } from "lucide-react";
-import { useApiClient, type ModuleState, type ModuleSummary } from "@nastra/api";
+import { apiErrorText, useApiClient, type ModuleState, type ModuleSummary } from "@nastra/api";
 import { Badge, Button, Switch, toast, type BadgeTone } from "@nastra/ui";
 import { WIDGET_IDS, useSettingsStore, useWidgetsStore } from "../store";
-import { Empty, Row, Section, Table, Unavailable } from "../ui";
+import { Empty, Loading, Row, Section, Table, Unavailable } from "../ui";
 
 const STATE_TONES: Record<ModuleState, BadgeTone> = {
   active: "success",
@@ -167,7 +167,7 @@ export default function AppsPage() {
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       api.patch<ModuleSummary>(`/api/v1/modules/${id}`, { enabled }),
     onSuccess: () => toast.success(t("toast.success")),
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["modules"] }),
   });
 
@@ -199,9 +199,9 @@ export default function AppsPage() {
 
       <Section title={t("settings.apps.modules")} description={t("settings.apps.modulesHint")}>
         {modulesQuery.isPending && (
-          <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>
+          <Loading />
         )}
-        {modulesQuery.isError && <Unavailable error={modulesQuery.error} />}
+        {modulesQuery.isError && <Unavailable error={modulesQuery.error} onRetry={() => void modulesQuery.refetch()} />}
         {modulesQuery.data && modules.length === 0 && <Empty />}
         {modules.length > 0 && (
           <ul className="space-y-1.5 text-xs">
@@ -248,7 +248,7 @@ export default function AppsPage() {
 
       <Section title={t("settings.apps.external")} description={t("settings.apps.externalHint")}>
         {modulesQuery.isPending && (
-          <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>
+          <Loading />
         )}
         {modulesQuery.data && external.length === 0 && <Empty />}
         {external.length > 0 && (

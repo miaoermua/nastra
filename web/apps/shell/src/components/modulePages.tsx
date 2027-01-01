@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { ErrorState, LoadingState } from "@nastra/ui";
 import type { ModuleKey } from "../stores/persist";
 import { QuickStartPage } from "./QuickStart";
 import { MonitorPage } from "./ResourceMonitor";
@@ -26,22 +27,38 @@ export function isModuleKey(value: string | undefined): value is ModuleKey {
   );
 }
 
+function ModuleLoadError({ error, onRetry }: { error: Error | null; onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="p-4">
+      <ErrorState title={t("error.moduleLoad")} detail={error?.message} onRetry={onRetry} />
+    </div>
+  );
+}
+
 /** One crashed module must not take the desktop down with it. */
 export class ModuleErrorBoundary extends Component<
   { children: ReactNode },
-  { failed: boolean }
+  { failed: boolean; error: Error | null; attempt: number }
 > {
-  state = { failed: false };
+  state = { failed: false, error: null as Error | null, attempt: 0 };
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(error: Error) {
+    return { failed: true, error };
   }
 
   render() {
     if (this.state.failed) {
-      return <p className="p-4 text-sm text-red-600">module failed to load</p>;
+      return (
+        <ModuleLoadError
+          error={this.state.error}
+          onRetry={() =>
+            this.setState((state) => ({ failed: false, error: null, attempt: state.attempt + 1 }))
+          }
+        />
+      );
     }
-    return this.props.children;
+    return <div key={this.state.attempt} className="contents">{this.props.children}</div>;
   }
 }
 
@@ -65,6 +82,9 @@ export function modulePage(key: ModuleKey, section?: string): ReactNode {
 
 /** Lazy fallback while a module chunk loads. */
 export function ModuleFallback() {
-  const { t } = useTranslation();
-  return <p className="text-sm text-zinc-500">{t("settings.common.loading")}</p>;
+  return (
+    <div className="p-2">
+      <LoadingState />
+    </div>
+  );
 }

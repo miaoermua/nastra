@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
 import { ApiError, useApiClient, type SystemInfo } from "@nastra/api";
-import { Toaster } from "@nastra/ui";
+import { StateTranslatorProvider, Toaster } from "@nastra/ui";
 import { AppPropertiesDialog } from "./components/AppPropertiesDialog";
 import { DesktopCanvas } from "./components/DesktopCanvas";
 import { DesktopWallpaper } from "./components/DesktopWallpaper";
@@ -139,19 +140,22 @@ function RequireAuth() {
 
 export default function App() {
   useApplyTheme();
+  const { t } = useTranslation();
 
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route element={<RequireAuth />}>
-          <Route element={<ShellLayout />}>
-            <Route path="/" element={<Navigate to="/app/monitor" replace />} />
-            <Route path="/app/:module/:section?" element={<RouteBridge />} />
-            <Route path="*" element={<Navigate to="/app/monitor" replace />} />
+    <StateTranslatorProvider translate={t}>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route element={<RequireAuth />}>
+            <Route element={<ShellLayout />}>
+              <Route path="/" element={<Navigate to="/app/monitor" replace />} />
+              <Route path="/app/:module/:section?" element={<RouteBridge />} />
+              <Route path="*" element={<Navigate to="/app/monitor" replace />} />
+            </Route>
           </Route>
-        </Route>
-      </Routes>
-    </BrowserRouter>
+        </Routes>
+      </BrowserRouter>
+    </StateTranslatorProvider>
   );
 }

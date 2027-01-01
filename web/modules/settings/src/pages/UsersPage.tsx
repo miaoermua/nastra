@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Copy, Plus } from "lucide-react";
 import QRCode from "qrcode";
 import {
+  apiErrorText,
   registerPasskey,
   useApiClient,
   webAuthnSupported,
@@ -18,7 +19,7 @@ import {
 import { Badge, Button, toast } from "@nastra/ui";
 import { formatTimestamp } from "../format";
 import type { AccountList } from "../types";
-import { Empty, Row, Section, Table, Unavailable } from "../ui";
+import { Empty, Loading, Row, Section, Table, Unavailable } from "../ui";
 
 const ROLES = ["admin", "user"] as const;
 
@@ -45,7 +46,7 @@ function PasskeysPanel() {
       toast.success(t("toast.success"));
       void queryClient.invalidateQueries({ queryKey: ["auth", "passkeys"] });
     },
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
   });
 
   const rename = useMutation({
@@ -56,14 +57,14 @@ function PasskeysPanel() {
       setEditing(null);
       toast.success(t("toast.success"));
     },
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
   });
 
   const remove = useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/v1/auth/passkeys/${id}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["auth", "passkeys"] }),
     onSuccess: () => toast.success(t("toast.success")),
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
   });
 
   const passkeys = query.data?.passkeys ?? [];
@@ -94,8 +95,8 @@ function PasskeysPanel() {
         </Button>
       </div>
 
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {actionError && <Unavailable error={actionError} />}
       {query.data && passkeys.length === 0 && <Empty />}
       {passkeys.length > 0 && (
@@ -204,7 +205,7 @@ function TwoFactorPanel() {
       setEnrollment(data);
       setCode("");
     },
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
   });
 
   const confirm = useMutation({
@@ -216,13 +217,13 @@ function TwoFactorPanel() {
       toast.success(t("toast.success"));
       void refresh();
     },
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
   });
 
   const disable = useMutation({
     mutationFn: () => api.delete<TwoFactorStatus>("/api/v1/auth/2fa"),
     onSuccess: () => toast.success(t("toast.success")),
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
     onSettled: () => void refresh(),
   });
 
@@ -230,8 +231,8 @@ function TwoFactorPanel() {
 
   return (
     <Section title={t("settings.users.twoFactor.title")} description={t("settings.users.twoFactor.hint")}>
-      {status.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {status.isError && <Unavailable error={status.error} />}
+      {status.isPending && <Loading />}
+      {status.isError && <Unavailable error={status.error} onRetry={() => void status.refetch()} />}
       {error && error !== status.error && <Unavailable error={error} />}
 
       {status.data && !enrollment && (
@@ -327,15 +328,15 @@ function SessionsPanel() {
   const revoke = useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/v1/auth/sessions/${id}`),
     onSuccess: () => toast.success(t("toast.success")),
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["auth", "sessions"] }),
   });
   const sessions = query.data?.sessions ?? [];
 
   return (
     <Section title={t("settings.users.sessions.title")} description={t("settings.users.sessions.hint")}>
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-      {query.isError && <Unavailable error={query.error} />}
+      {query.isPending && <Loading />}
+      {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {revoke.error && <Unavailable error={revoke.error} />}
       {query.data && sessions.length === 0 && <Empty />}
       {sessions.length > 0 && (
@@ -400,13 +401,13 @@ function DeviceTokensPanel() {
       toast.success(t("toast.success"));
       void queryClient.invalidateQueries({ queryKey: ["auth", "device-tokens"] });
     },
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
   });
 
   const revoke = useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/v1/auth/device-tokens/${id}`),
     onSuccess: () => toast.success(t("toast.success")),
-    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
+    onError: (error) => toast.error(apiErrorText(error, t)),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["auth", "device-tokens"] }),
   });
 
@@ -459,7 +460,7 @@ function DeviceTokensPanel() {
         </div>
       )}
 
-      {query.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
+      {query.isPending && <Loading />}
       {error && <Unavailable error={error} />}
       {query.data && tokens.length === 0 && <Empty />}
       {tokens.length > 0 && (
@@ -507,8 +508,8 @@ export default function UsersPage() {
       <h2 className="text-sm font-semibold">{t("settings.users.title")}</h2>
 
       <Section title={t("settings.users.accounts")} description={t("settings.users.accountsHint")}>
-        {accounts.isPending && <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>}
-        {accounts.isError && <Unavailable error={accounts.error} />}
+        {accounts.isPending && <Loading />}
+        {accounts.isError && <Unavailable error={accounts.error} onRetry={() => void accounts.refetch()} />}
         {accounts.data && users.length === 0 && <Empty />}
         {users.length > 0 && (
           <Table head={[

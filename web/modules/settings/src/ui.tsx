@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError } from "@nastra/api";
-import { Card, CardBody, CardHeader } from "@nastra/ui";
+import { apiErrorDetail, apiErrorTitle } from "@nastra/api";
+import { Card, CardBody, CardHeader, ErrorState, EmptyState, LoadingState } from "@nastra/ui";
 
 /** Card with a header, used for every block inside a settings section. */
 export function Section({
@@ -30,29 +30,29 @@ export function Section({
 }
 
 export function Loading() {
-  const { t } = useTranslation();
-  return <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>;
+  return <LoadingState compact />;
 }
 
 export function Empty() {
-  const { t } = useTranslation();
-  return <p className="text-xs text-zinc-500">{t("settings.common.empty")}</p>;
+  return <EmptyState />;
 }
 
-/** Error state: the code is what clients act on (docs/api.md). */
-export function Unavailable({ error }: { error?: unknown }) {
+/** Error state keyed by the stable error code, with an optional retry action. */
+export function Unavailable({
+  error,
+  onRetry,
+}: {
+  error?: unknown;
+  onRetry?: () => void;
+}) {
   const { t } = useTranslation();
-  const detail =
-    error instanceof ApiError
-      ? `${error.code}: ${error.message}`
-      : error instanceof Error
-        ? error.message
-        : "";
   return (
-    <p className="text-xs text-zinc-500">
-      {t("settings.common.unavailable")}
-      {detail ? ` — ${detail}` : ""}
-    </p>
+    <ErrorState
+      compact
+      title={error ? apiErrorTitle(error, t) : t("settings.common.unavailable")}
+      detail={apiErrorDetail(error)}
+      onRetry={onRetry}
+    />
   );
 }
 

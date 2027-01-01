@@ -113,6 +113,40 @@ export interface Filesystem {
   mounted: boolean;
 }
 
+/** GET /api/v1/storage/format/status — format backend availability (docs/api.md "格式化"). */
+export interface FormatStatus {
+  /** `ready` (the host can format) or `unmanaged` (recorded state, not an error). */
+  status: "ready" | "unmanaged" | (string & {});
+  /** Whether nastra-web runs as root. */
+  privileged: boolean;
+  /** Filesystem types the host can create (mkfs commands available). */
+  supported_types: string[];
+  /** Short reason, present for `unmanaged`. */
+  reason?: string;
+}
+
+/** POST /api/v1/storage/format/plan */
+export interface FormatPlan {
+  plan_id: string;
+  expires_at: number;
+  action: string;
+  device: string;
+  fstype: string;
+  label?: string | null;
+  steps: Array<{ description: string; operation: string }>;
+  impact: string;
+  fingerprint: string;
+}
+
+/** POST /api/v1/storage/format/apply */
+export interface FormatApplyResult {
+  ok: boolean;
+  job_id: string;
+  device: string;
+  fstype: string;
+  formatted: boolean;
+}
+
 /** GET /api/v1/modules/sync/rules — rule list from the sync endpoints (docs/api.md). */
 export interface SyncRule {
   id: string;
@@ -134,7 +168,12 @@ export interface NetworkInterface {
   name: string;
   state: string;
   mac?: string;
+  /** All addresses (IPv4 first, then IPv6), same entries as ipv4 + ipv6. */
   addresses: string[];
+  /** IPv4 addresses (iproute2 addr_info family "inet"). */
+  ipv4: string[];
+  /** IPv6 addresses (iproute2 addr_info family "inet6"). */
+  ipv6: string[];
   vlans: Vlan[];
 }
 

@@ -1,18 +1,20 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, History, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
+import { ExternalLink, History, Sparkles, type LucideIcon } from "lucide-react";
 import {
   Badge,
   Button,
   Card,
   CardBody,
   CardHeader,
+  ErrorState,
+  LoadingState,
   SidebarNav,
   Switch,
   navItemClass,
 } from "@nastra/ui";
-import { useApiClient, type SystemInfo } from "@nastra/api";
+import { apiErrorDetail, apiErrorTitle, useApiClient, type SystemInfo } from "@nastra/api";
 import { useAppActions } from "../hooks/useAppActions";
 import {
   RELEASES_PAGE_URL,
@@ -111,14 +113,25 @@ function WelcomeView() {
           <h3 className="text-sm font-semibold">{t("quickstart.host")}</h3>
         </CardHeader>
         <CardBody className="p-3 text-xs">
-          <dl className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
-            {rows.map(([label, value]) => (
-              <div key={label} className="flex items-baseline justify-between gap-3">
-                <dt className="text-nui-text-muted">{label}</dt>
-                <dd className="truncate font-mono">{value}</dd>
-              </div>
-            ))}
-          </dl>
+          {system.isPending && <LoadingState compact />}
+          {system.isError && (
+            <ErrorState
+              compact
+              title={apiErrorTitle(system.error, t)}
+              detail={apiErrorDetail(system.error)}
+              onRetry={() => void system.refetch()}
+            />
+          )}
+          {system.data && (
+            <dl className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+              {rows.map(([label, value]) => (
+                <div key={label} className="flex items-baseline justify-between gap-3">
+                  <dt className="text-nui-text-muted">{label}</dt>
+                  <dd className="truncate font-mono">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </CardBody>
       </Card>
 
@@ -348,7 +361,7 @@ function ChangelogView() {
   if (query.isPending) {
     return (
       <div className="flex-1 overflow-auto p-1">
-        <p className="py-4 text-xs text-nui-text-muted">{t("quickstart.loading")}</p>
+        <LoadingState compact label={t("quickstart.loading")} />
       </div>
     );
   }
@@ -356,14 +369,13 @@ function ChangelogView() {
   if (query.isError) {
     return (
       <div className="flex-1 space-y-2 overflow-auto p-1">
-        <p className="py-2 text-xs text-red-600">
-          {t("quickstart.error")} — {String((query.error as Error).message)}
-        </p>
+        <ErrorState
+          compact
+          title={apiErrorTitle(query.error, t)}
+          detail={apiErrorDetail(query.error)}
+          onRetry={() => void query.refetch()}
+        />
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
-            <RefreshCw size={14} strokeWidth={2} />
-            {t("quickstart.retry")}
-          </Button>
           <a
             href={RELEASES_PAGE_URL}
             target="_blank"

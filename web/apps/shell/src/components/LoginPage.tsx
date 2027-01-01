@@ -6,6 +6,7 @@ import { Button, Card, CardBody, CardHeader } from "@nastra/ui";
 import { DesktopWallpaper } from "./DesktopWallpaper";
 import {
   ApiError,
+  apiErrorText,
   authenticateWithPasskey,
   useApiClient,
   webAuthnSupported,
@@ -17,9 +18,8 @@ function loginErrorMessage(error: unknown, t: (key: string) => string): string {
   if (error instanceof ApiError) {
     if (error.code === "UNAUTHORIZED") return t("login.error.invalid");
     if (error.code === "RATE_LIMITED") return t("login.error.rateLimited");
-    return `${t("login.error.generic")} (${error.code})`;
   }
-  return t("login.error.generic");
+  return apiErrorText(error, t);
 }
 
 /**
