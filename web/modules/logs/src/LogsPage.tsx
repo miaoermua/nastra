@@ -7,19 +7,26 @@ import {
   type LogEntry,
 } from "@nastra/api";
 import { Badge, Button, Card, CardBody, CardHeader } from "@nastra/ui";
+import { useLogsView } from "./viewState";
 
 /** Hard cap from docs/web.md: the log window keeps at most 5000 lines. */
 const MAX_LINES = 5000;
 
 const PRIORITY_LABELS = ["emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"];
 
-/** Severity thresholds: show entries with priority <= value (smaller = more severe). */
-const SEVERITY_FILTERS: Array<{ value: number | null; labelKey: string }> = [
-  { value: null, labelKey: "logs.filter.all" },
-  { value: 4, labelKey: "logs.filter.warningPlus" },
-  { value: 3, labelKey: "logs.filter.errPlus" },
-  { value: 2, labelKey: "logs.filter.critPlus" },
-];
+/** Priority threshold for each sidebar view (smaller = more severe). */
+function viewMaxSeverity(view: ReturnType<typeof useLogsView>): number | null {
+  switch (view) {
+    case "warning":
+      return 4;
+    case "error":
+      return 3;
+    case "critical":
+      return 2;
+    default:
+      return null;
+  }
+}
 
 function capLines(lines: LogEntry[]): LogEntry[] {
   return lines.length > MAX_LINES ? lines.slice(lines.length - MAX_LINES) : lines;
@@ -43,11 +50,13 @@ export function LogsPage() {
   followingRef.current = following;
   const [connected, setConnected] = useState(false);
 
-  // Filters. The entries endpoint also accepts unit/kernel/priority/since/cursor
-  // server-side; here we filter the loaded window client-side instead.
+  // Filters. The sidebar switches the view (all / kernel / severity preset);
+  // the unit input refines it. Entries are filtered client-side for the
+  // loaded window (docs/config, docs/design.md).
+  const view = useLogsView();
   const [unitFilter, setUnitFilter] = useState("");
-  const [kernelOnly, setKernelOnly] = useState(false);
-  const [maxSeverity, setMaxSeverity] = useState<number | null>(null);
+  const kernelOnly = view === "kernel";
+  const maxSeverity = viewMaxSeverity(view);
 
   /** Kernel messages carry no unit (protocol LogEntry has no `kernel` field). */
   function isKernel(entry: LogEntry): boolean {
@@ -166,7 +175,7 @@ export function LogsPage() {
     <Card className="flex h-full flex-col">
       <CardHeader className="flex-wrap gap-2">
         <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold">{t("logs.title")}</h2>
+          <h2 className="text-sm font-semibold">{t(`logs.views.${view}`)}</h2>
           <Badge tone={connected ? "success" : "muted"}>
             {connected ? t("logs.connected") : t("logs.disconnected")}
           </Badge>
@@ -177,30 +186,8 @@ export function LogsPage() {
             value={unitFilter}
             onChange={(e) => setUnitFilter(e.target.value)}
             placeholder={t("logs.filter.unit")}
-            className="h-7 w-40 rounded-md border border-zinc-300 bg-transparent px-2 text-xs dark:border-zinc-700"
+            className="h-7 w-44 rounded-nui-sm border border-nui-border bg-transparent px-2 text-xs outline-none focus:border-[var(--nastra-color-border-strong)]"
           />
-          <label className="flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={kernelOnly}
-              onChange={(e) => setKernelOnly(e.target.checked)}
-            />
-            {t("logs.filter.kernel")}
-          </label>
-          <select
-            aria-label={t("logs.filter.severity")}
-            value={String(maxSeverity)}
-            onChange={(e) =>
-              setMaxSeverity(e.target.value === "null" ? null : Number(e.target.value))
-            }
-            className="h-7 rounded-md border border-zinc-300 bg-transparent px-1 text-xs dark:border-zinc-700"
-          >
-            {SEVERITY_FILTERS.map((f) => (
-              <option key={f.labelKey} value={String(f.value)}>
-                {t(f.labelKey)}
-              </option>
-            ))}
-          </select>
         </div>
       </CardHeader>
       <CardBody className="relative flex-1 overflow-hidden p-0">
