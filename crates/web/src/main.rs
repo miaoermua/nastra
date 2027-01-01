@@ -60,6 +60,12 @@ async fn main() -> std::io::Result<()> {
     // Warm today's Bing daily wallpaper cache and refresh it every day at
     // 04:00 local time (docs/design.md "壁纸与桌面装饰").
     nastra_web::wallpaper::spawn_daily_refresh(state.wallpaper.clone());
+    // Put idle rotational disks to standby per the stored policy
+    // (docs/api.md "电源管理").
+    nastra_web::disk_sleep::spawn_disk_sleep(state.clone());
+    // Watch SMART health and report disk problems through notifications
+    // (docs/api.md "通知" / "电源管理").
+    nastra_web::disk_health::spawn_smart_monitor(state.clone());
     // First-boot initialization code goes to the local log, never to a default
     // password (docs/security.md).
     let has_users = state.db.count_users().await.map(|n| n > 0).unwrap_or(false);

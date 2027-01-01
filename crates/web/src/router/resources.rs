@@ -38,6 +38,35 @@ pub struct CpuUsage {
     pub temperature_c: Option<f32>,
 }
 
+/// Kind of an active swap area reported by `/proc/swaps`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwapKind {
+    File,
+    Partition,
+    Zram,
+    Other,
+}
+
+/// One active swap area from `/proc/swaps`, with optional zram compression
+/// details from `/sys/block/<name>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwapDevice {
+    pub name: String,
+    pub kind: SwapKind,
+    pub size_bytes: u64,
+    pub used_bytes: u64,
+    pub priority: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comp_algorithm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orig_data_size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compressed_data_size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mem_used_total: Option<u64>,
+}
+
 /// Memory usage in bytes. `available_bytes` is what the kernel reports as
 /// reclaimable, not `total - used`. `used_bytes` excludes reclaimable cache
 /// and buffers so `used + buffers + cached + free` adds up to `total_bytes`.
@@ -51,6 +80,8 @@ pub struct MemoryUsage {
     pub cached_bytes: u64,
     pub swap_total_bytes: u64,
     pub swap_used_bytes: u64,
+    #[serde(default)]
+    pub swap_devices: Vec<SwapDevice>,
 }
 
 /// One process row in the snapshot.
@@ -199,6 +230,7 @@ fn sample(system: &mut sysinfo::System, io: &mut ResourceIoState) -> ResourcesSn
         cached_bytes: 0,
         swap_total_bytes: system.total_swap(),
         swap_used_bytes: system.used_swap(),
+        swap_devices: Vec::new(),
     });
 
     let now_ms = now_millis();
@@ -284,7 +316,85 @@ fn read_memory_usage() -> Option<MemoryUsage> {
         cached_bytes: cached,
         swap_total_bytes: swap_total,
         swap_used_bytes: swap_total.saturating_sub(swap_free),
+        swap_devices: read_swap_devices(),
     })
+}
+
+// --- swap devices ----------------------------------------------------------
+
+fn read_sysfs_u64(path: &Path) -> Option<u64> {
+    read_sysfs_trim(path).and_then(|value| value.parse::<u64>().ok())
+}
+
+/// `comp_algorithm` lists available algorithms with the active one in brackets,
+/// for example `lzo-rle [lz4] zstd`.
+fn read_comp_algorithm(path: &Path) -> Option<String> {
+    let raw = read_sysfs_trim(path)?;
+    let start = raw.find('[')? + 1;
+    let end = raw[start..].find(']')? + start;
+    let value = raw[start..end].trim();
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// Parse `/proc/swaps` (Filename, Type, Size, Used, Priority; sizes in KiB)
+/// and enrich zram devices with their compression details from sysfs.
+fn parse_swap_devices(content: &str, sys_block: &Path) -> Vec<SwapDevice> {
+    let mut devices = Vec::new();
+    for line in content.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 5 {
+            continue;
+        }
+        let (Ok(size_kb), Ok(used_kb), Ok(priority)) = (
+            fields[2].parse::<u64>(),
+            fields[3].parse::<u64>(),
+            fields[4].parse::<i32>(),
+        ) else {
+            continue;
+        };
+        let name = fields[0].to_string();
+        let base = name.rsplit('/').next().unwrap_or(&name);
+        let zram_dir = sys_block.join(base);
+        let kind = if base.starts_with("zram") || zram_dir.join("comp_algorithm").exists() {
+            SwapKind::Zram
+        } else {
+            match fields[1] {
+                "file" => SwapKind::File,
+                "partition" => SwapKind::Partition,
+                _ => SwapKind::Other,
+            }
+        };
+        let (comp_algorithm, orig_data_size, compressed_data_size, mem_used_total) =
+            if kind == SwapKind::Zram {
+                (
+                    read_comp_algorithm(&zram_dir.join("comp_algorithm")),
+                    read_sysfs_u64(&zram_dir.join("orig_data_size")),
+                    read_sysfs_u64(&zram_dir.join("compr_data_size")),
+                    read_sysfs_u64(&zram_dir.join("mem_used_total")),
+                )
+            } else {
+                (None, None, None, None)
+            };
+        devices.push(SwapDevice {
+            name,
+            kind,
+            size_bytes: size_kb.saturating_mul(1024),
+            used_bytes: used_kb.saturating_mul(1024),
+            priority,
+            comp_algorithm,
+            orig_data_size,
+            compressed_data_size,
+            mem_used_total,
+        });
+    }
+    devices
+}
+
+fn read_swap_devices() -> Vec<SwapDevice> {
+    let Ok(content) = fs::read_to_string("/proc/swaps") else {
+        return Vec::new();
+    };
+    parse_swap_devices(&content, Path::new("/sys/block"))
 }
 
 // --- temperatures ----------------------------------------------------------
@@ -661,6 +771,7 @@ pub(crate) async fn snapshot(State(state): State<AppState>, headers: HeaderMap) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use sysinfo::ProcessStatus;
 
     #[test]
@@ -740,6 +851,17 @@ mod tests {
                 cached_bytes: 4,
                 swap_total_bytes: 0,
                 swap_used_bytes: 0,
+                swap_devices: vec![SwapDevice {
+                    name: "/swapfile".into(),
+                    kind: SwapKind::File,
+                    size_bytes: 2 * 1024 * 1024 * 1024,
+                    used_bytes: 512 * 1024 * 1024,
+                    priority: -2,
+                    comp_algorithm: None,
+                    orig_data_size: None,
+                    compressed_data_size: None,
+                    mem_used_total: None,
+                }],
             },
             load_average: [0.42, 0.31, 0.25],
             process_count: 1,
@@ -794,5 +916,45 @@ mod tests {
         assert_eq!(value["memory"]["cached_bytes"], 4);
         assert_eq!(value["network"]["interfaces"][0]["name"], "eth0");
         assert_eq!(value["disks"][0]["busy_percent"], 3.0);
+        assert_eq!(value["memory"]["swap_devices"][0]["kind"], "file");
+        assert_eq!(value["memory"]["swap_devices"][0]["priority"], -2);
+    }
+
+    #[test]
+    fn parses_swap_devices_with_zram_compression_details() {
+        let dir = std::env::temp_dir().join(format!("nastra-swap-test-{}", std::process::id()));
+        let zram = dir.join("block/zram0");
+        fs::create_dir_all(&zram).unwrap();
+        fs::write(zram.join("comp_algorithm"), "lzo-rle [lz4] zstd\n").unwrap();
+        fs::write(zram.join("orig_data_size"), "4096\n").unwrap();
+        fs::write(zram.join("compr_data_size"), "1024\n").unwrap();
+        fs::write(zram.join("mem_used_total"), "2048\n").unwrap();
+
+        let proc_swaps = concat!(
+            "Filename\t\t\t\tType\t\tSize\tUsed\tPriority\n",
+            "/swapfile                               file\t\t204800\t1024\t-2\n",
+            "/dev/sda2                               partition\t102400\t0\t-3\n",
+            "/dev/zram0                              partition\t51200\t512\t5\n",
+        );
+        let devices = parse_swap_devices(proc_swaps, &dir.join("block"));
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(devices.len(), 3);
+        assert_eq!(devices[0].kind, SwapKind::File);
+        assert_eq!(devices[0].name, "/swapfile");
+        assert_eq!(devices[0].size_bytes, 204800 * 1024);
+        assert_eq!(devices[0].used_bytes, 1024 * 1024);
+        assert_eq!(devices[0].priority, -2);
+        assert_eq!(devices[0].comp_algorithm, None);
+
+        assert_eq!(devices[1].kind, SwapKind::Partition);
+        assert_eq!(devices[1].used_bytes, 0);
+
+        assert_eq!(devices[2].kind, SwapKind::Zram);
+        assert_eq!(devices[2].priority, 5);
+        assert_eq!(devices[2].comp_algorithm.as_deref(), Some("lz4"));
+        assert_eq!(devices[2].orig_data_size, Some(4096));
+        assert_eq!(devices[2].compressed_data_size, Some(1024));
+        assert_eq!(devices[2].mem_used_total, Some(2048));
     }
 }

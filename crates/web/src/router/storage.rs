@@ -22,7 +22,7 @@ use nastra_core::StoredPlan;
 use nastra_core::db::{SyncRule, SyncRuleInput};
 use nastra_platform::{
     self as platform, DiskInfo, ItemizeSummary, SmartInfo, SystemRunner, list_arrays, list_disks,
-    list_filesystems, parse_itemize, smart_for,
+    list_filesystems, list_physical_disks, parse_itemize, smart_detail_for, smart_for,
 };
 use nastra_protocol::{ErrorCode, JobStatus, PlanStep};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,7 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/storage/disks", get(disks))
+        .route("/api/v1/storage/disks/{name}/smart", get(disk_smart))
         .route("/api/v1/storage/smart", get(smart))
         .route("/api/v1/storage/arrays", get(arrays))
         .route("/api/v1/storage/filesystems", get(filesystems))
@@ -186,6 +187,86 @@ pub(crate) async fn arrays(State(state): State<AppState>, headers: HeaderMap) ->
         Err(e) => {
             tracing::warn!(error = %e, "array probe failed");
             Json(serde_json::json!({ "arrays": [] })).into_response()
+        }
+    }
+}
+
+/// `GET /api/v1/storage/disks/{name}/smart` — full parsed SMART report for
+/// one physical disk. Uses `smartctl -n standby` so a sleeping disk is not
+/// woken; in that case `smart.power_state` is `standby` and the attribute
+/// list stays empty.
+pub(crate) async fn disk_smart(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    if let Err(resp) = authorize(&headers, &state, PERM_STORAGE_READ).await {
+        return resp;
+    }
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidRequest,
+            format!("invalid disk name {name:?}"),
+        );
+    }
+    let lookup = name.clone();
+    let probe = tokio::task::spawn_blocking(move || {
+        list_physical_disks(std::path::Path::new("/sys"))
+            .into_iter()
+            .find(|disk| disk.name == lookup)
+    })
+    .await;
+    let disk = match probe {
+        Ok(Some(disk)) => disk,
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                ErrorCode::InvalidRequest,
+                format!("disk {name} not found"),
+            );
+        }
+        Err(error) => {
+            tracing::warn!(%error, "disk lookup task failed");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "cannot probe disk",
+            );
+        }
+    };
+    if !std::path::Path::new(&disk.path).exists() {
+        return err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Unsupported,
+            format!("device {} is not available", disk.path),
+        );
+    }
+    let device = disk.path.clone();
+    let detail =
+        tokio::task::spawn_blocking(move || smart_detail_for(&SystemRunner, &device)).await;
+    match detail {
+        Ok(Some(smart)) => Json(serde_json::json!({
+            "name": disk.name,
+            "path": disk.path,
+            "model": disk.model,
+            "size_bytes": disk.size_bytes,
+            "rotational": disk.rotational,
+            "smart": smart,
+        }))
+        .into_response(),
+        Ok(None) => err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Unsupported,
+            format!("SMART data is not available for {name}"),
+        ),
+        Err(error) => {
+            tracing::warn!(%error, "disk SMART probe task failed");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "cannot probe SMART data",
+            )
         }
     }
 }

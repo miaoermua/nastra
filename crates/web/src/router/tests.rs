@@ -3186,3 +3186,224 @@ async fn unmount_command_failure_reports_502() {
         .expect("unmount job recorded");
     assert_eq!(job.status, nastra_protocol::JobStatus::Failed);
 }
+
+// --- power management -------------------------------------------------------
+
+#[tokio::test]
+async fn power_routes_require_auth_and_validate_updates() {
+    let t = app().await;
+    for path in ["/api/v1/system/cpupower", "/api/v1/storage/sleep"] {
+        let resp = send(&t.app, request(Method::GET, path, "", None)).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // CPU power state is readable; on hosts without cpufreq the list is empty.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/system/cpupower",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cpu = read_json(resp).await;
+    assert!(cpu["available"].is_boolean());
+    assert!(
+        cpu["policies"].is_array(),
+        "policies must be an array: {cpu}"
+    );
+
+    // Disk sleep policy defaults and is persisted through PUT.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/sleep", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let sleep = read_json(resp).await;
+    assert_eq!(sleep["enabled"], false);
+    assert_eq!(sleep["idle_minutes"], 30);
+    assert!(sleep["disks"].is_array());
+
+    let body = serde_json::json!({ "enabled": true, "idle_minutes": 15 });
+    let resp = send(
+        &t.app,
+        json_request(Method::PUT, "/api/v1/storage/sleep", &session, "", &body),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let resp = send(
+        &t.app,
+        json_request(Method::PUT, "/api/v1/storage/sleep", &session, &csrf, &body),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let updated = read_json(resp).await;
+    assert_eq!(updated["enabled"], true);
+    assert_eq!(updated["idle_minutes"], 15);
+
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/sleep", &session, Some(&csrf)),
+    )
+    .await;
+    let fetched = read_json(resp).await;
+    assert_eq!(fetched["enabled"], true);
+    assert_eq!(fetched["idle_minutes"], 15);
+
+    for bad in [
+        serde_json::json!({ "enabled": true, "idle_minutes": 0 }),
+        serde_json::json!({ "enabled": true, "idle_minutes": 1441 }),
+        serde_json::json!({ "enabled": true }),
+        serde_json::json!({ "enabled": true, "idle_minutes": 30, "extra": 1 }),
+    ] {
+        let resp = send(
+            &t.app,
+            json_request(Method::PUT, "/api/v1/storage/sleep", &session, &csrf, &bad),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    // Malformed CPU updates are rejected before sysfs is touched.
+    for bad in [
+        serde_json::json!({}),
+        serde_json::json!({ "governor": "powersave", "bogus": true }),
+    ] {
+        let resp = send(
+            &t.app,
+            json_request(
+                Method::PUT,
+                "/api/v1/system/cpupower",
+                &session,
+                &csrf,
+                &bad,
+            ),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    // Unknown disk cannot be put to standby.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/storage/disks/sdz9/sleep",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    // Ordinary users may read power state but not change it.
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "viewer".into(),
+            password_hash: nastra_core::hash_password("viewer-password").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    let (viewer, viewer_csrf) = login(&t.app, "viewer", "viewer-password", None).await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/storage/sleep",
+            &viewer,
+            Some(&viewer_csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/storage/sleep",
+            &viewer,
+            &viewer_csrf,
+            &serde_json::json!({ "enabled": false, "idle_minutes": 30 }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn disk_smart_detail_requires_auth_and_rejects_unknown_disk() {
+    let t = app().await;
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/storage/disks/sda/smart", "", None),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/storage/disks/sda/smart",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    // On development hosts without physical disks this is 404; on a real host
+    // with /dev/sda it returns 200/503 depending on smartctl availability.
+    assert!(
+        [
+            StatusCode::OK,
+            StatusCode::NOT_FOUND,
+            StatusCode::SERVICE_UNAVAILABLE
+        ]
+        .contains(&resp.status()),
+        "unexpected status {}",
+        resp.status()
+    );
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/storage/disks/sdz9/smart",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/storage/disks/bad-name/smart",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}

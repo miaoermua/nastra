@@ -5,6 +5,8 @@
 
 pub mod auth;
 pub mod config;
+pub mod disk_health;
+pub mod disk_sleep;
 pub mod files;
 pub mod modules_proxy;
 pub mod router;
@@ -13,7 +15,7 @@ pub mod wallpaper;
 
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response, Sse};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -27,8 +29,8 @@ use serde::{Deserialize, Serialize};
 use state::{AppState, CSRF_COOKIE, SESSION_COOKIE, SESSION_TTL};
 use std::time::SystemTime;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::BroadcastStream;
 use tokio_util::io::ReaderStream;
 use tracing::{info, warn};
 use wallpaper::{Resolution, UploadError};

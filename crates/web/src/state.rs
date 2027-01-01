@@ -193,6 +193,8 @@ pub struct AppState {
     pub sys: Arc<Mutex<sysinfo::System>>,
     /// Previous disk/network counters for rate and busy-percent deltas.
     pub resource_io: Arc<Mutex<crate::router::resources::ResourceIoState>>,
+    /// Disk standby policy shared with the background idle watcher.
+    pub disk_sleep: Arc<Mutex<crate::disk_sleep::DiskSleepRuntime>>,
     /// First-boot initialization code; empty once consumed. Behind a lock so
     /// the login handler can clear it after creating the admin account.
     pub init_code: Arc<RwLock<String>>,
@@ -339,6 +341,7 @@ impl AppState {
                 Self::log(2, "nginx.service", 4, "worker starting"),
             ]
         };
+        let disk_sleep_config = crate::disk_sleep::load_config(&db).await?;
         let state = Self {
             db,
             systemd: SystemdHandle::connect().await,
@@ -352,6 +355,10 @@ impl AppState {
             notification_events,
             sys: Arc::new(Mutex::new(system)),
             resource_io: Arc::new(Mutex::new(Default::default())),
+            disk_sleep: Arc::new(Mutex::new(crate::disk_sleep::DiskSleepRuntime {
+                config: disk_sleep_config,
+                revision: 0,
+            })),
             init_code: Arc::new(RwLock::new(uuid::Uuid::new_v4().simple().to_string())),
             journal_follow: Arc::new(tokio::sync::OnceCell::new()),
             capabilities: CapabilityRegistry::builtin()

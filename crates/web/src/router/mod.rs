@@ -9,6 +9,7 @@ pub mod auth_tokens;
 pub mod files;
 pub mod mounts;
 pub mod notifications;
+pub mod power;
 pub mod resources;
 pub mod services;
 pub mod settings;
@@ -32,6 +33,10 @@ use crate::{err, require_auth, require_csrf};
 pub const PERM_SERVICES_READ: &str = "system.services.read";
 pub const PERM_SERVICES_MANAGE: &str = "system.services.manage";
 pub const PERM_RESOURCES_READ: &str = "system.resources.read";
+/// Power management: cpufreq / disk standby state is readable by ordinary
+/// users, applying changes is admin-only (`.manage`).
+pub const PERM_POWER_READ: &str = "system.power.read";
+pub const PERM_POWER_MANAGE: &str = "system.power.manage";
 pub const PERM_STORAGE_READ: &str = "storage.disks.read";
 pub const PERM_STORAGE_WRITE: &str = "storage.disks.write";
 pub const PERM_NOTIFICATIONS_READ: &str = "notifications.read";
@@ -51,6 +56,7 @@ pub fn routes() -> Router<AppState> {
         .merge(settings::routes())
         .merge(services::routes())
         .merge(resources::routes())
+        .merge(power::routes())
         .merge(notifications::routes())
         .merge(files::routes())
         .merge(storage::routes())
