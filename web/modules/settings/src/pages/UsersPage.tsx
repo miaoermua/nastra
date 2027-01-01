@@ -15,7 +15,7 @@ import {
   type TwoFactorEnrollment,
   type TwoFactorStatus,
 } from "@nastra/api";
-import { Badge, Button } from "@nastra/ui";
+import { Badge, Button, toast } from "@nastra/ui";
 import { formatTimestamp } from "../format";
 import type { AccountList } from "../types";
 import { Empty, Row, Section, Table, Unavailable } from "../ui";
@@ -42,20 +42,28 @@ function PasskeysPanel() {
     mutationFn: (passkeyName: string) => registerPasskey(api, passkeyName),
     onSuccess: () => {
       setName("");
+      toast.success(t("toast.success"));
       void queryClient.invalidateQueries({ queryKey: ["auth", "passkeys"] });
     },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const rename = useMutation({
     mutationFn: ({ id, newName }: { id: string; newName: string }) =>
       api.patch<Passkey>(`/api/v1/auth/passkeys/${id}`, { name: newName }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["auth", "passkeys"] }),
-    onSuccess: () => setEditing(null),
+    onSuccess: () => {
+      setEditing(null);
+      toast.success(t("toast.success"));
+    },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const remove = useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/v1/auth/passkeys/${id}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["auth", "passkeys"] }),
+    onSuccess: () => toast.success(t("toast.success")),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const passkeys = query.data?.passkeys ?? [];
@@ -196,6 +204,7 @@ function TwoFactorPanel() {
       setEnrollment(data);
       setCode("");
     },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const confirm = useMutation({
@@ -204,12 +213,16 @@ function TwoFactorPanel() {
     onSuccess: () => {
       setEnrollment(null);
       setCode("");
+      toast.success(t("toast.success"));
       void refresh();
     },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const disable = useMutation({
     mutationFn: () => api.delete<TwoFactorStatus>("/api/v1/auth/2fa"),
+    onSuccess: () => toast.success(t("toast.success")),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
     onSettled: () => void refresh(),
   });
 
@@ -313,6 +326,8 @@ function SessionsPanel() {
   });
   const revoke = useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/v1/auth/sessions/${id}`),
+    onSuccess: () => toast.success(t("toast.success")),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["auth", "sessions"] }),
   });
   const sessions = query.data?.sessions ?? [];
@@ -382,12 +397,16 @@ function DeviceTokensPanel() {
     onSuccess: (data) => {
       setIssued(data);
       setName("");
+      toast.success(t("toast.success"));
       void queryClient.invalidateQueries({ queryKey: ["auth", "device-tokens"] });
     },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const revoke = useMutation({
     mutationFn: (id: string) => api.delete<void>(`/api/v1/auth/device-tokens/${id}`),
+    onSuccess: () => toast.success(t("toast.success")),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["auth", "device-tokens"] }),
   });
 

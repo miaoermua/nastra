@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useApiClient, type ModuleState, type ModuleSummary } from "@nastra/api";
-import { Badge, Button, Switch, type BadgeTone } from "@nastra/ui";
+import { Badge, Button, Switch, toast, type BadgeTone } from "@nastra/ui";
 import { WIDGET_IDS, useSettingsStore, useWidgetsStore } from "../store";
 import { Empty, Row, Section, Table, Unavailable } from "../ui";
 
@@ -166,6 +166,8 @@ export default function AppsPage() {
   const toggleModule = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       api.patch<ModuleSummary>(`/api/v1/modules/${id}`, { enabled }),
+    onSuccess: () => toast.success(t("toast.success")),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["modules"] }),
   });
 

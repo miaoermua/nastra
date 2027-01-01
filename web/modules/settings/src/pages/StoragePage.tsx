@@ -1,11 +1,16 @@
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
 import { useApiClient } from "@nastra/api";
-import { Badge, type BadgeTone } from "@nastra/ui";
+import { Badge, Button, type BadgeTone } from "@nastra/ui";
 import { formatBytes } from "../format";
 import type {
   Disk,
+  DiskSmart,
   Filesystem,
+  SmartDetail,
   SmartInfo,
   StorageArray,
   SyncRule,
@@ -18,7 +23,22 @@ const SMART_TONES: Record<SmartInfo["health"], BadgeTone> = {
   unknown: "muted",
 };
 
-function DisksPanel() {
+function SmartDetailsButton({
+  disk,
+  onOpenSmart,
+}: {
+  disk: string;
+  onOpenSmart: (disk: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Button size="sm" variant="ghost" onClick={() => onOpenSmart(disk)}>
+      {t("settings.storage.viewDetails")}
+    </Button>
+  );
+}
+
+function DisksPanel({ onOpenSmart }: { onOpenSmart: (disk: string) => void }) {
   const { t } = useTranslation();
   const api = useApiClient();
   const query = useQuery({
@@ -39,6 +59,7 @@ function DisksPanel() {
           t("settings.storage.col.model"),
           t("settings.storage.col.size"),
           t("settings.storage.col.transport"),
+          "",
         ]}>
           {disks.map((disk) => (
             <Row key={disk.id}>
@@ -46,6 +67,9 @@ function DisksPanel() {
               <td>{disk.model}</td>
               <td className="font-mono">{formatBytes(disk.size_bytes)}</td>
               <td className="text-zinc-500">{disk.transport ?? "—"}</td>
+              <td className="text-right">
+                <SmartDetailsButton disk={disk.id} onOpenSmart={onOpenSmart} />
+              </td>
             </Row>
           ))}
         </Table>
@@ -54,7 +78,13 @@ function DisksPanel() {
   );
 }
 
-function SmartPanel({ disks }: { disks: Disk[] | undefined }) {
+function SmartPanel({
+  disks,
+  onOpenSmart,
+}: {
+  disks: Disk[] | undefined;
+  onOpenSmart: (disk: string) => void;
+}) {
   const { t } = useTranslation();
   return (
     <Section title={t("settings.storage.smart")} description={t("settings.storage.smartHint")}>
@@ -66,6 +96,7 @@ function SmartPanel({ disks }: { disks: Disk[] | undefined }) {
           t("settings.storage.col.health"),
           t("settings.storage.col.temperature"),
           t("settings.storage.col.powerOnHours"),
+          "",
         ]}>
           {disks.map((disk) => (
             <Row key={disk.id}>
@@ -79,6 +110,9 @@ function SmartPanel({ disks }: { disks: Disk[] | undefined }) {
                 {disk.smart.temperature_c !== undefined ? `${disk.smart.temperature_c} °C` : "—"}
               </td>
               <td className="font-mono">{disk.smart.power_on_hours ?? "—"}</td>
+              <td className="text-right">
+                <SmartDetailsButton disk={disk.id} onOpenSmart={onOpenSmart} />
+              </td>
             </Row>
           ))}
         </Table>
@@ -213,10 +247,278 @@ function SyncRulesPanel() {
   );
 }
 
+function InfoItem({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-zinc-500">{label}</dt>
+      <dd className="mt-0.5 break-words font-mono">{children}</dd>
+    </div>
+  );
+}
+
+/** Subpage: parsed SMART report for one disk (opened from disks/SMART tables
+ * or from a disk-health notification link `/app/settings/storage?disk=<id>`). */
+function SmartDetailPage({ disk, onBack }: { disk: string; onBack: () => void }) {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const query = useQuery({
+    queryKey: ["storage", "smart", disk],
+    queryFn: ({ signal }) =>
+      api.get<DiskSmart>(
+        `/api/v1/storage/disks/${encodeURIComponent(disk)}/smart`,
+        undefined,
+        signal,
+      ),
+  });
+  const data = query.data;
+  const smart: SmartDetail | undefined = data?.smart;
+  const standby = smart?.power_state === "standby" || smart?.power_state === "sleep";
+  const hasNvme =
+    smart !== undefined &&
+    [
+      smart.critical_warning,
+      smart.percentage_used,
+      smart.available_spare,
+      smart.available_spare_threshold,
+      smart.media_errors,
+      smart.unsafe_shutdowns,
+    ].some((value) => value !== undefined);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="secondary" onClick={onBack}>
+          <ArrowLeft size={14} strokeWidth={2} />
+          {t("settings.storage.smartDetail.back")}
+        </Button>
+        <h2 className="text-sm font-semibold">
+          {t("settings.storage.smartDetail.title", { disk })}
+        </h2>
+      </div>
+
+      {query.isPending && (
+        <p className="text-xs text-zinc-500">{t("settings.common.loading")}</p>
+      )}
+      {query.isError && <Unavailable error={query.error} />}
+
+      {data && smart && (
+        <>
+          <Section title={data.model || data.name} description={data.path}>
+            <dl className="grid gap-x-6 gap-y-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+              <InfoItem label={t("settings.storage.smartDetail.health")}>
+                <Badge tone={SMART_TONES[smart.health]}>
+                  {t(`settings.storage.health.${smart.health}`)}
+                </Badge>
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.powerState")}>
+                {t(`settings.storage.smartDetail.powerStates.${smart.power_state}`)}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.temperature")}>
+                {smart.temperature_c !== undefined ? `${smart.temperature_c} °C` : "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.powerOnHours")}>
+                {smart.power_on_hours ?? "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.powerCycles")}>
+                {smart.power_cycle_count ?? "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.capacity")}>
+                {data.size_bytes > 0 ? formatBytes(data.size_bytes) : "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.serial")}>
+                {smart.serial_number ?? "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.firmware")}>
+                {smart.firmware_version ?? "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.rotation")}>
+                {smart.rotation_rate_rpm ? `${smart.rotation_rate_rpm} RPM` : "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.formFactor")}>
+                {smart.form_factor ?? "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.protocol")}>
+                {smart.protocol ?? "—"}
+              </InfoItem>
+              <InfoItem label={t("settings.storage.smartDetail.smartSupport")}>
+                {smart.smart_available === undefined
+                  ? "—"
+                  : smart.smart_available
+                    ? smart.smart_enabled === false
+                      ? `${t("settings.storage.smartDetail.yes")} / ${t("settings.storage.smartDetail.no")}`
+                      : t("settings.storage.smartDetail.yes")
+                    : t("settings.storage.smartDetail.no")}
+              </InfoItem>
+              {smart.error_log_count !== undefined && (
+                <InfoItem label={t("settings.storage.smartDetail.errorLog")}>
+                  {smart.error_log_count}
+                </InfoItem>
+              )}
+            </dl>
+          </Section>
+
+          {smart.issues.length > 0 && (
+            <Section title={t("settings.storage.smartDetail.issues")}>
+              <ul className="space-y-1.5 text-xs">
+                {smart.issues.map((issue, index) => (
+                  <li key={`${issue.code}-${index}`} className="flex items-start gap-2">
+                    <Badge tone={issue.severity === "error" ? "danger" : "warning"}>
+                      {issue.severity}
+                    </Badge>
+                    <span className="min-w-0 break-words">
+                      {issue.message}{" "}
+                      <span className="font-mono text-zinc-500">({issue.code})</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+
+          {standby ? (
+            <Section title={t("settings.storage.smartDetail.attributes")}>
+              <p className="text-xs text-zinc-500">
+                {t("settings.storage.smartDetail.standby")}
+              </p>
+            </Section>
+          ) : (
+            <>
+              {smart.attributes.length > 0 && (
+                <Section title={t("settings.storage.smartDetail.attributes")}>
+                  <Table
+                    head={[
+                      t("settings.storage.smartDetail.attr.id"),
+                      t("settings.storage.smartDetail.attr.name"),
+                      t("settings.storage.smartDetail.attr.value"),
+                      t("settings.storage.smartDetail.attr.worst"),
+                      t("settings.storage.smartDetail.attr.threshold"),
+                      t("settings.storage.smartDetail.attr.raw"),
+                      t("settings.storage.smartDetail.attr.status"),
+                    ]}
+                  >
+                    {smart.attributes.map((attr) => (
+                      <Row key={attr.id}>
+                        <td className="font-mono text-zinc-500">{attr.id}</td>
+                        <td className="font-mono">{attr.name}</td>
+                        <td className="font-mono">{attr.value}</td>
+                        <td className="font-mono">{attr.worst}</td>
+                        <td className="font-mono">{attr.threshold}</td>
+                        <td className="font-mono">{attr.raw || attr.raw_value}</td>
+                        <td>
+                          {attr.when_failed ? (
+                            <Badge
+                              tone={
+                                attr.when_failed.toUpperCase().includes("FAILING")
+                                  ? "danger"
+                                  : "warning"
+                              }
+                            >
+                              {attr.when_failed}
+                            </Badge>
+                          ) : attr.prefailure ? (
+                            <span className="text-zinc-500">{attr.prefailure ? "P" : ""}</span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </Row>
+                    ))}
+                  </Table>
+                </Section>
+              )}
+
+              {smart.self_tests.length > 0 && (
+                <Section title={t("settings.storage.smartDetail.selfTests")}>
+                  <Table
+                    head={[
+                      t("settings.storage.smartDetail.test.kind"),
+                      t("settings.storage.smartDetail.test.status"),
+                      t("settings.storage.smartDetail.test.passed"),
+                      t("settings.storage.smartDetail.test.hours"),
+                    ]}
+                  >
+                    {smart.self_tests.map((test, index) => (
+                      <Row key={`${test.kind}-${index}`}>
+                        <td>{test.kind || "—"}</td>
+                        <td>{test.status || "—"}</td>
+                        <td>
+                          {test.passed === undefined ? (
+                            "—"
+                          ) : (
+                            <Badge tone={test.passed ? "success" : "danger"}>
+                              {t(
+                                test.passed
+                                  ? "settings.storage.smartDetail.passed"
+                                  : "settings.storage.smartDetail.failed",
+                              )}
+                            </Badge>
+                          )}
+                        </td>
+                        <td className="font-mono">{test.lifetime_hours ?? "—"}</td>
+                      </Row>
+                    ))}
+                  </Table>
+                </Section>
+              )}
+
+              {hasNvme && (
+                <Section title={t("settings.storage.smartDetail.nvme")}>
+                  <dl className="grid gap-x-6 gap-y-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                    <InfoItem label={t("settings.storage.smartDetail.nvmeFields.criticalWarning")}>
+                      {smart.critical_warning !== undefined
+                        ? `0x${smart.critical_warning.toString(16)}`
+                        : "—"}
+                    </InfoItem>
+                    <InfoItem label={t("settings.storage.smartDetail.nvmeFields.percentageUsed")}>
+                      {smart.percentage_used !== undefined
+                        ? `${smart.percentage_used}%`
+                        : "—"}
+                    </InfoItem>
+                    <InfoItem label={t("settings.storage.smartDetail.nvmeFields.availableSpare")}>
+                      {smart.available_spare !== undefined
+                        ? `${smart.available_spare}%`
+                        : "—"}
+                    </InfoItem>
+                    <InfoItem label={t("settings.storage.smartDetail.nvmeFields.spareThreshold")}>
+                      {smart.available_spare_threshold !== undefined
+                        ? `${smart.available_spare_threshold}%`
+                        : "—"}
+                    </InfoItem>
+                    <InfoItem label={t("settings.storage.smartDetail.nvmeFields.mediaErrors")}>
+                      {smart.media_errors ?? "—"}
+                    </InfoItem>
+                    <InfoItem label={t("settings.storage.smartDetail.nvmeFields.unsafeShutdowns")}>
+                      {smart.unsafe_shutdowns ?? "—"}
+                    </InfoItem>
+                  </dl>
+                </Section>
+              )}
+            </>
+          )}
+
+          {smart.messages.length > 0 && (
+            <Section title={t("settings.storage.smartDetail.messages")}>
+              <ul className="space-y-1 font-mono text-[11px] text-zinc-500">
+                {smart.messages.map((message, index) => (
+                  <li key={index} className="break-words">
+                    {message}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 /** 存储: disks, SMART, arrays, filesystems, sync rules. */
 export default function StoragePage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedDisk = searchParams.get("disk");
   // The SMART panel reuses the disk list so the two stay in sync.
   const disksQuery = useQuery({
     queryKey: ["storage", "disks"],
@@ -224,11 +526,27 @@ export default function StoragePage() {
       api.get<{ disks: Disk[] }>("/api/v1/storage/disks", undefined, signal),
   });
 
+  function openSmart(disk: string) {
+    const next = new URLSearchParams(searchParams);
+    next.set("disk", disk);
+    setSearchParams(next);
+  }
+
+  function closeSmart() {
+    const next = new URLSearchParams(searchParams);
+    next.delete("disk");
+    setSearchParams(next);
+  }
+
+  if (selectedDisk) {
+    return <SmartDetailPage disk={selectedDisk} onBack={closeSmart} />;
+  }
+
   return (
     <>
       <h2 className="text-sm font-semibold">{t("settings.storage.title")}</h2>
-      <DisksPanel />
-      <SmartPanel disks={disksQuery.data?.disks} />
+      <DisksPanel onOpenSmart={openSmart} />
+      <SmartPanel disks={disksQuery.data?.disks} onOpenSmart={openSmart} />
       <ArraysPanel />
       <FilesystemsPanel />
       <SyncRulesPanel />

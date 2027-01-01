@@ -7,7 +7,7 @@ import {
   type BingWallpaperInfo,
   type UploadedWallpaper,
 } from "@nastra/api";
-import { Badge, Button, Switch, cn } from "@nastra/ui";
+import { Badge, Button, Switch, cn, toast } from "@nastra/ui";
 import {
   DECOR_EFFECTS,
   PRESET_BACKGROUNDS,
@@ -114,7 +114,11 @@ function BingPanel({
       api.post<BingWallpaperInfo>(
         `/api/v1/system/wallpaper/bing/refresh?resolution=${config.resolution}`,
       ),
-    onSuccess: (info) => queryClient.setQueryData(queryKey, info),
+    onSuccess: (info) => {
+      queryClient.setQueryData(queryKey, info);
+      toast.success(t("toast.success"));
+    },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["wallpaper", "bing"] }),
   });
 
@@ -236,9 +240,11 @@ function MediaPanel({
     onSuccess: (stored) => {
       if (stored.kind !== kind) {
         setClientError(t("settings.desktop.wrongKind"));
+        toast.error(t("settings.desktop.wrongKind"));
         return;
       }
       setClientError(null);
+      toast.success(t("toast.success"));
       if (kind === "image") {
         onChange({ type: "image", url: stored.url, fit: config.fit, name: stored.name });
       } else {
@@ -251,6 +257,7 @@ function MediaPanel({
         });
       }
     },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   function acceptFile(file: File | undefined) {

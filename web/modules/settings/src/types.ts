@@ -20,6 +20,76 @@ export interface SmartInfo {
   power_on_hours?: number;
 }
 
+export type SmartHealth = SmartInfo["health"];
+export type SmartPowerState = "active" | "standby" | "sleep" | "unknown";
+
+/** GET /api/v1/storage/disks/{name}/smart — parsed SMART attribute row. */
+export interface SmartAttribute {
+  id: number;
+  name: string;
+  value: number;
+  worst: number;
+  threshold: number;
+  when_failed?: string;
+  raw_value: number;
+  raw: string;
+  prefailure: boolean;
+}
+
+export interface SmartSelfTest {
+  kind: string;
+  status: string;
+  passed?: boolean;
+  lifetime_hours?: number;
+}
+
+export interface SmartIssue {
+  code: string;
+  severity: "warning" | "error" | (string & {});
+  message: string;
+}
+
+/** Full parsed SMART report (smartctl -j -n standby -a). */
+export interface SmartDetail {
+  health: SmartHealth;
+  power_state: SmartPowerState;
+  model_name?: string;
+  model_family?: string;
+  serial_number?: string;
+  firmware_version?: string;
+  capacity_bytes?: number;
+  rotation_rate_rpm?: number;
+  form_factor?: string;
+  protocol?: string;
+  smart_available?: boolean;
+  smart_enabled?: boolean;
+  temperature_c?: number;
+  power_on_hours?: number;
+  power_cycle_count?: number;
+  critical_warning?: number;
+  percentage_used?: number;
+  available_spare?: number;
+  available_spare_threshold?: number;
+  media_errors?: number;
+  unsafe_shutdowns?: number;
+  error_log_count?: number;
+  smartctl_exit_status?: number;
+  attributes: SmartAttribute[];
+  self_tests: SmartSelfTest[];
+  messages: string[];
+  issues: SmartIssue[];
+}
+
+/** GET /api/v1/storage/disks/{name}/smart */
+export interface DiskSmart {
+  name: string;
+  path: string;
+  model: string;
+  size_bytes: number;
+  rotational: boolean;
+  smart: SmartDetail;
+}
+
 export type StorageArrayKind = "mdadm" | "zfs" | "btrfs" | (string & {});
 
 /** GET /api/v1/storage/arrays — software RAID / ZFS pool / btrfs pool. */

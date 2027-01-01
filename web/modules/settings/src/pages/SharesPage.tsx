@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useApiClient } from "@nastra/api";
-import { Badge, Button, Switch, type BadgeTone } from "@nastra/ui";
+import { Badge, Button, Switch, toast, type BadgeTone } from "@nastra/ui";
 import type { SharePlan, ShareProtocol, ShareStatusKind } from "../types";
 import { Loading, Section, Unavailable } from "../ui";
 
@@ -102,6 +102,7 @@ export default function SharesPage() {
     mutationFn: ({ protocol, enabled }: { protocol: string; enabled: boolean }) =>
       api.post<SharePlan>(`/api/v1/shares/${protocol}/plan`, { enabled }),
     onSuccess: (data, variables) => setPending({ protocol: variables.protocol, plan: data }),
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const apply = useMutation({
@@ -111,8 +112,10 @@ export default function SharesPage() {
       }),
     onSuccess: () => {
       setPending(null);
+      toast.success(t("toast.success"));
       void queryClient.invalidateQueries({ queryKey: ["shares"] });
     },
+    onError: (error) => toast.error(`${t("toast.failed")}: ${error.message}`),
   });
 
   const busy = plan.isPending || apply.isPending;
