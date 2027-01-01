@@ -191,6 +191,8 @@ pub struct AppState {
     /// Shared sysinfo handle for the resource snapshot endpoint; kept between
     /// polls so CPU percentages are a delta against the previous call.
     pub sys: Arc<Mutex<sysinfo::System>>,
+    /// Previous disk/network counters for rate and busy-percent deltas.
+    pub resource_io: Arc<Mutex<crate::router::resources::ResourceIoState>>,
     /// First-boot initialization code; empty once consumed. Behind a lock so
     /// the login handler can clear it after creating the admin account.
     pub init_code: Arc<RwLock<String>>,
@@ -349,6 +351,7 @@ impl AppState {
             log_events,
             notification_events,
             sys: Arc::new(Mutex::new(system)),
+            resource_io: Arc::new(Mutex::new(Default::default())),
             init_code: Arc::new(RwLock::new(uuid::Uuid::new_v4().simple().to_string())),
             journal_follow: Arc::new(tokio::sync::OnceCell::new()),
             capabilities: CapabilityRegistry::builtin()
