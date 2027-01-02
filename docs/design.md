@@ -63,7 +63,7 @@
 ### 窗口结构
 
 - 窗口是一个圆角 chrome 容器（`AppWindow`，`nui-window`）：外圆角 18px、chrome 底、聚焦/失焦两档阴影；内部左右两列（`nui-window-layout`，左右下各内缩 6px）。
-- **左列是 sidebar（可选，`nui-window-sidebar`）**：通高 chrome 列，宽 168px；顶部 40px 是窗口控制区（现代模式的红黄绿控制点放在这里），下面才是导航列表（`nui-window-nav`，现用于设置，`SettingsNav`），当前项是白色圆角片。
+- **左列是 sidebar（可选，`nui-window-sidebar`）**：通高 chrome 列，宽 168px；顶部 40px 是窗口控制区（现代模式的红黄绿控制点放在这里），下面才是导航列表（`nui-window-nav`，现用于设置，`SettingsNav`），当前项是白色圆角片。导航首项的顶边与主面板顶边共用一条线（40px 头部 + 6px 内缩，`padding-top: var(--nastra-window-inset)`），不各写临时值。
 - **右列是 main 列（`nui-window-main`）**：顶部 40px 是应用头部（`nui-window-header`）——应用图标 + 应用名放在这里，**在 sidebar 安全区之外、主面板安全区上方**；头部右侧放操作按钮（折叠 sidebar 的按钮 `nui-headerbtn`，经典模式还放窗口按钮组）。**头部与 chrome 同底色，没有下边框线**。
 - 应用头部下方留 6px，再放主面板（`nui-window-panel`）：圆角 12px、表面色底、无描边无投影，内缩 6px（左、右、下）；从头部到主面板没有任何分隔线。
 - 没有 sidebar 的窗口（服务、文件）：窗口控制点/按钮直接进应用头部（现代模式在左、经典模式在右），应用图标 + 应用名同样在头部，头部下方直接是主面板；没有从标题栏/头部到主面板的线缝。
@@ -90,9 +90,11 @@
 
 ### 组件清单
 
-- 基础：`Button`、`Card`（`CardHeader`/`CardBody`）、`Badge`、`Switch`、`ContextMenu`。
+- 基础：`Button`、`Card`（`CardHeader`/`CardBody`，标题与内容之间不画分隔线）、`Badge`、`Switch`、`Tabs`。
+- 浮层菜单：共享 `MenuList` 内核（焦点即当前项，↑↓ / Home / End / 首字母检索，Esc、Tab 关闭并还原焦点到触发器；项支持图标、快捷键、分组标签、分隔线与复选态，危险项用 danger 色与 danger-soft 悬停）。`ContextMenu`（指针坐标锚点，按实测尺寸夹在视口内）与 `DropdownMenu`（trigger 锚点，render-prop 触发器自带 ARIA 与键盘开合；空间不足向上翻转、滚动/resize 重定位、`align` 取 `start` / `end`）。
+- 对话框：`Modal`（portal、焦点圈闭、Esc 与遮罩可关、关闭还原焦点、body 滚动锁、多弹窗栈只有最上层响应 Esc、`description` 接 `aria-describedby`、右上关闭按钮、初始焦点优先正文控件）。`ConfirmDialog`（基于 Modal 的 `alertdialog`：初始焦点在取消、点外不关、`busy` 锁住整个对话框并禁用确认，`tone="danger"` 给图标与确认按钮上 danger 语气）。
 - 桌面外壳：`AppWindow`（chrome + 标题栏 + 可选导航槽 + 内嵌圆角主面板）、`WindowControls`（经典/现代）、`SidebarNav` / `navItemClass`。
-- 样式常量与动效类：`nui-window*`、`nui-taskbar`、`nui-glass`、`nui-glass-strong`、`nui-nav*`、`nui-interactive`、`nui-anim-*`。
+- 样式常量与动效类：`nui-window*`、`nui-taskbar`、`nui-glass`、`nui-glass-strong`、`nui-nav*`、`nui-menu*`、`nui-modal*`、`nui-interactive`、`nui-anim-*`。
 
 ## 任务栏
 
@@ -178,17 +180,19 @@ macOS Launchpad 风格的应用启动台。
 ### 画布与壁纸
 
 - `100dvh`；宽度 = `100vw` 减去任务栏宽度（任务栏 `fixed`，工作区用等宽 `padding-left` 让出）。
-- `overflow: hidden`，**无滚动条**（图标网格也不滚动）。
+- `overflow: hidden`，**无页面滚动条**。`html/body` 设 `overscroll-behavior: none`，窗口面板（`.nui-window-panel`）、侧栏导航、菜单、弹窗正文设 `overscroll-behavior: contain`，启动台、通知抽屉、小组件列也各自 `contain`——触摸板滑到内页底部时只停在该页，不会把整页（整个外壳）拖着弹跳。
 - 壁纸图层 `position: fixed; inset: 0`，等效 `background-attachment: fixed`、`background-size: cover`、`background-position: center`。
 - 默认 **Bing 每日壁纸**；支持自定义 URL 或上传的图片 / 视频 / **内置 CSS 壁纸**（暖灰纸纹、浅雾渐变、深炭极简，带模糊 / 暗角开关）/ 动态装饰；同一张壁纸同时用于浅色与深色主题，详见「壁纸与桌面装饰」。
 
 ### 图标网格
 
-- 按列自动排列：每列 8 行，左起向右（`grid-auto-flow: column; grid-template-rows: repeat(8, minmax(0, 1fr)); auto-cols: 96px`），gap 横 20px 竖 12px，从左上角排。
-- 每个图标 = 96px 单元：静止时**没有底板和边框**，只有 44px 色块图标 + 文字；**悬停或选中时**才出现透明边框毛玻璃底板（`rounded-2xl`、`border-white/20`–`/25`、`bg-white/15`–`/25`、`backdrop-blur-md`），禁止蓝色描边环：
+- **固定格子、按高度算行数**：每个图标单元恒为 96×96px，不再用 `1fr` 行高按高度拉伸；`ResizeObserver` 量工作区高度，行数 = `max(1, floor((高 − 48 + 12) / 108))`，按列向下排、满了向右开新列（`grid-auto-flow: column; grid-template-rows: repeat(rows, 96px); grid-auto-columns: 96px`），gap 横 20px 竖 12px，内边距 24px，从左上角排。
+  - 小分辨率下图标也不会被挤扁/重叠：行数变少→列数变多，列超出工作区宽度时图标网格自身横向滚动（隐藏滚动条，`overscroll-behavior: contain`），不牵动整页。
+- 每个图标：静止时**没有底板和边框**，只有 44px 色块图标 + 文字；**悬停或选中时**才出现透明边框毛玻璃底板（`rounded-2xl`、`border-white/20`–`/25`、`bg-white/15`–`/25`、`backdrop-blur-md`），禁止蓝色描边环：
   - 文字最多两行（`line-clamp-2`）截断，白色 + `text-shadow` 保证可读性（或半透明胶囊底）。
   - 无图标应用：随机色块填充（同任务栏策略）。
-- **桌面端单击选中、双击打开**：底板提亮（同悬停的透明边框样式，不再使用蓝环）；`Enter` 打开选中项，`Esc` 取消选中，方向键循环选中；拖拽到另一图标上交换顺序（写回 `desktop.icons`）。手机端单击图标直接打开应用。
+- **桌面端单击选中、双击打开**：底板提亮（同悬停的透明边框样式，不再使用蓝环）；`Enter` 打开选中项，`Esc` 取消选中；方向键上下在当前列循环、左右跨一列；手机端单击图标直接打开应用。
+- **拖拽排列**：指针驱动（不用原生 HTML5 drag——悬停态的 `backdrop-filter` 会让原生拖拽快照不可靠）：按下移动超过 6px 进入拖拽，跟手指针走一个浮层 ghost，原项半透明、目标项高亮，松手把图标插到目标索引（写回 `desktop.icons`）；拖拽后的这一次点击不会误触发选中，右键菜单与双击不变。
 - `desktop.showIcons: false` 时整片图标网格隐藏；模块列表查询失败也保留桌面可用。
 - 小组件列仍钉在桌面右侧（`hidden lg:flex`，见「小组件」）。
 - **图标右键菜单**：打开 · 固定到任务栏/从任务栏取消固定 · 在新标签页打开（记到该图标的 `openMode`）· 关闭该窗口（若已打开）· 属性 · 从桌面隐藏。
@@ -236,7 +240,7 @@ macOS Launchpad 风格的应用启动台。
 
 ## 右键菜单
 
-组件：`packages/ui` 手写 `ContextMenu`（定位、点外关闭、`Esc`），**portal 到 `document.body`** 以免被毛玻璃祖先的 `backdrop-filter` 当成 `fixed` 包含块而错位。
+组件：`packages/ui` 的 `ContextMenu`（与 `DropdownMenu` 共用 `MenuList` 内核：键盘上下/首字母导航、Esc 关闭、按实测尺寸夹在视口内、点外关闭），**portal 到 `document.body`** 以免被毛玻璃祖先的 `backdrop-filter` 当成 `fixed` 包含块而错位。
 
 | 位置 | 菜单项 |
 |---|---|
@@ -349,7 +353,7 @@ macOS Launchpad 风格的应用启动台。
 | 2 | 系统 | `/app/settings/system` | 预留系统管理面板；当前不展示数据或操作 |
 | 3 | 存储 | `/app/settings/storage` | 磁盘列表、SMART（健康、温度、通电时间）、阵列、文件系统、同步规则；磁盘/SMART 行可打开详情子页（`?disk=<名称>`）查看解析后的完整 SMART 属性与自检记录 |
 | 4 | 共享 | `/app/settings/shares` | SMB 与 NFS 协议开关 |
-| 5 | 网络 | `/app/settings/network` | 接口／地址／VLAN、防火墙／端口、证书与 HTTPS（设备自签／导入、80/443 跳转）、代理 |
+| 5 | 网络 | `/app/settings/network` | 接口／地址（环回折叠）、防火墙／端口、证书与 HTTPS（设备自签／导入、80/443 跳转）、代理 |
 | 6 | 电源管理 | `/app/settings/power` | 电源模式、CPU 调频、磁盘休眠；安全重启／关机计划确认（仅管理员） |
 | 7 | 用户 | `/app/settings/users` | 账号列表、角色、Passkey 管理、2FA、会话、设备令牌 |
 | 8 | 应用 | `/app/settings/apps` | 模块开关、桌面快捷方式（自定义 icon URL）、小组件开关、外部服务 |
@@ -360,6 +364,7 @@ macOS Launchpad 风格的应用启动台。
 - **懒加载**：每节一个页面组件，各自一个 chunk，只加载当前节。无 `section` 或节名不认识时重定向到 `/app/settings/overview`。
 - **URL 优先**：切换节只改路径（React Router `Link`），不新增窗口；刷新/分享按 URL 复原；后台的设置窗口保留自己的 `section` 继续渲染，不被其它模块的路由影响。
 - **网络节不做 DDNS**：动态域名交给专门的工具或在路由器上做。这是明确决定。
+- **接口与地址**：地址列按 IPv4 / IPv6 标签分栏对齐、每个地址独占一行（长 IPv6 折行）；本地环回地址（`127.0.0.0/8`、`::1`）折叠在「本地环回地址（N）」里默认收起；不显示 VLAN 列，VLAN 子接口（父接口 `vlans[].name` 命中的接口）也不列。
 - **失败隔离**：每张卡片各自查询，失败显示「暂不可用 — <code>: <message>」，一个端点失败不影响同页其他卡片。
 - **写操作**：模块开关走 `PATCH /api/v1/modules/{id}`，成功后重取模块列表；条件不满足（`unavailable`）的模块开关禁用。危险操作仍走计划流程（[api.md](api.md)）。
 
