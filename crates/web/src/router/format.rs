@@ -1,9 +1,13 @@
-//! Format routes (`docs/api.md` "格式化").
+//! Format routes (`docs/api.md` "格式化") and the shared format core.
 //!
 //! - `GET  /api/v1/storage/format/status` — backend status (`ready` /
 //!   `unmanaged`)
 //! - `POST /api/v1/storage/format/plan`   — plan formatting a device
 //! - `POST /api/v1/storage/format/apply`  — format it as a job
+//!
+//! The MCP tools (`router::mcp`: `format_plan` / `format_apply`) call the same
+//! core functions ([`create_format_plan`] / [`apply_format_plan`]), so every
+//! check, refusal, fingerprint and audit line is identical on both surfaces.
 //!
 //! Design decisions (recorded in docs/api.md and docs/design.md):
 //!
@@ -39,7 +43,7 @@ use serde::Serialize;
 use std::time::SystemTime;
 
 use crate::err;
-use crate::router::{PERM_STORAGE_WRITE, authorize, authorize_csrf, db_error};
+use crate::router::{PERM_STORAGE_WRITE, authorize, authorize_csrf};
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -113,6 +117,30 @@ pub(crate) async fn get_format_status(
 
 // --- shared helpers --------------------------------------------------------
 
+/// One failure of the format core: the HTTP status, error code and message a
+/// caller surfaces. The REST handlers turn it into the standard error body
+/// (`{code, message, request_id}`); the MCP tools into their error text.
+pub(crate) struct FormatFailure {
+    pub status: StatusCode,
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl FormatFailure {
+    fn new(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// The REST error response for this failure.
+    pub(crate) fn into_response(self) -> Response {
+        err(self.status, self.code, self.message)
+    }
+}
+
 fn json_rejection(rejection: JsonRejection) -> Response {
     err(
         StatusCode::BAD_REQUEST,
@@ -121,19 +149,32 @@ fn json_rejection(rejection: JsonRejection) -> Response {
     )
 }
 
-fn invalid(message: impl Into<String>) -> Response {
-    err(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, message)
+fn invalid(message: impl Into<String>) -> FormatFailure {
+    FormatFailure::new(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, message)
 }
 
-fn conflict(message: impl Into<String>) -> Response {
-    err(StatusCode::CONFLICT, ErrorCode::InvalidRequest, message)
+fn conflict(message: impl Into<String>) -> FormatFailure {
+    FormatFailure::new(StatusCode::CONFLICT, ErrorCode::InvalidRequest, message)
 }
 
-fn gateway(message: impl Into<String>) -> Response {
-    err(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message)
+fn gateway(message: impl Into<String>) -> FormatFailure {
+    FormatFailure::new(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message)
 }
 
-async fn host_call<T, F>(f: F) -> Result<T, Response>
+/// A database failure inside the core, logged exactly like [`db_error`] so the
+/// audit trail does not depend on which surface triggered the write.
+///
+/// [`db_error`]: crate::router::db_error
+fn db_failure(error: nastra_core::db::DbError) -> FormatFailure {
+    tracing::error!(%error, "database error");
+    FormatFailure::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::Internal,
+        "internal storage error",
+    )
+}
+
+async fn host_call<T, F>(f: F) -> Result<T, FormatFailure>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
@@ -142,7 +183,7 @@ where
         Ok(value) => Ok(value),
         Err(e) => {
             tracing::warn!(error = %e, "format host call failed");
-            Err(err(
+            Err(FormatFailure::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 ErrorCode::Internal,
                 "format host call failed",
@@ -201,7 +242,7 @@ async fn resolve_format_request(
     fstype: &str,
     label: Option<&str>,
     confirm: &str,
-) -> Result<FormatRequest, Response> {
+) -> Result<FormatRequest, FormatFailure> {
     validate_device(device).map_err(invalid)?;
     if !is_allowed_format_type(fstype) {
         return Err(invalid(format!(
@@ -225,12 +266,12 @@ async fn resolve_format_request(
     let device_owned = device.to_string();
     let inspected = match host_call(move || host.identity(&device_owned)).await {
         Ok(result) => result,
-        Err(resp) => return Err(resp),
+        Err(failure) => return Err(failure),
     };
     let identity = match inspected {
         Ok(found) => found,
         Err(reason) => {
-            return Err(err(
+            return Err(FormatFailure::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 ErrorCode::Unsupported,
                 reason,
@@ -238,7 +279,7 @@ async fn resolve_format_request(
         }
     };
     let Some(identity) = identity else {
-        return Err(err(
+        return Err(FormatFailure::new(
             StatusCode::NOT_FOUND,
             ErrorCode::InvalidRequest,
             format!("device {device} not found"),
@@ -265,64 +306,50 @@ async fn resolve_format_request(
     })
 }
 
-/// Map refusals onto an error response. The first refusal wins; the message
-/// is the short English reason.
-fn refusal_response(refusals: &[FormatRefusal]) -> Option<Response> {
+/// Map refusals onto a failure. The first refusal wins; the message is the
+/// short English reason.
+fn refusal_failure(refusals: &[FormatRefusal]) -> Option<FormatFailure> {
     refusals.first().map(|refusal| conflict(refusal.reason()))
 }
 
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct FormatPlanBody {
-    device: String,
-    fstype: String,
-    #[serde(default)]
-    label: Option<String>,
-    /// Second confirmation: must equal the device name (e.g. `sdb1`).
-    confirm: String,
-}
-
-/// `POST /api/v1/storage/format/plan`
-pub(crate) async fn plan_format(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Result<Json<FormatPlanBody>, JsonRejection>,
-) -> Response {
-    let session = match authorize_csrf(&headers, &state, PERM_STORAGE_WRITE).await {
-        Ok(session) => session,
-        Err(resp) => return resp,
-    };
-    let Json(body) = match body {
-        Ok(body) => body,
-        Err(rejection) => return json_rejection(rejection),
-    };
-    let status = format_status(&state).await;
+/// Refuse when the format backend is not available on this host.
+async fn require_ready_backend(state: &AppState) -> Result<FormatStatus, FormatFailure> {
+    let status = format_status(state).await;
     if status.status != "ready" {
         let reason = status
             .reason
             .unwrap_or_else(|| "format backend is not available".to_string());
-        return err(StatusCode::CONFLICT, ErrorCode::Unsupported, reason);
-    }
-    if !status.supported_types.contains(&body.fstype) {
-        return invalid(format!(
-            "filesystem type {} is not supported on this host; supported: {}",
-            body.fstype,
-            status.supported_types.join(", ")
+        return Err(FormatFailure::new(
+            StatusCode::CONFLICT,
+            ErrorCode::Unsupported,
+            reason,
         ));
     }
-    let request = match resolve_format_request(
-        &state,
-        &body.device,
-        &body.fstype,
-        body.label.as_deref(),
-        &body.confirm,
-    )
-    .await
-    {
-        Ok(request) => request,
-        Err(resp) => return resp,
-    };
-    if let Some(resp) = refusal_response(&request.refusals) {
-        return resp;
+    Ok(status)
+}
+
+// --- shared core -----------------------------------------------------------
+
+/// Phase 1 (read-only): check the request against the live host and store a
+/// fingerprint-checked plan. Returns the plan body both surfaces hand back.
+pub(crate) async fn create_format_plan(
+    state: &AppState,
+    username: &str,
+    device: &str,
+    fstype: &str,
+    label: Option<&str>,
+    confirm: &str,
+) -> Result<serde_json::Value, FormatFailure> {
+    let status = require_ready_backend(state).await?;
+    if !status.supported_types.iter().any(|t| t == fstype) {
+        return Err(invalid(format!(
+            "filesystem type {fstype} is not supported on this host; supported: {}",
+            status.supported_types.join(", ")
+        )));
+    }
+    let request = resolve_format_request(state, device, fstype, label, confirm).await?;
+    if let Some(failure) = refusal_failure(&request.refusals) {
+        return Err(failure);
     }
     let mut steps = Vec::new();
     steps.push(PlanStep {
@@ -356,13 +383,13 @@ pub(crate) async fn plan_format(
     );
     let plan = state.plans.lock().unwrap().create(plan);
     tracing::info!(
-        user = %session.username,
+        user = %username,
         device = %request.device,
         fstype = %request.fstype,
         plan = %plan.id,
         "audit: format plan created"
     );
-    Json(serde_json::json!({
+    Ok(serde_json::json!({
         "plan_id": plan.id,
         "expires_at": plan.expires_at,
         "action": plan.action,
@@ -373,7 +400,166 @@ pub(crate) async fn plan_format(
         "impact": plan.impact,
         "fingerprint": fingerprint,
     }))
-    .into_response()
+}
+
+/// Phase 2 (destructive): re-verify the request against the live host, take
+/// the fingerprint-checked plan and run the format as a job.
+pub(crate) async fn apply_format_plan(
+    state: &AppState,
+    username: &str,
+    plan_id: &str,
+    device: &str,
+    fstype: &str,
+    label: Option<&str>,
+    confirm: &str,
+) -> Result<serde_json::Value, FormatFailure> {
+    require_ready_backend(state).await?;
+    let request = resolve_format_request(state, device, fstype, label, confirm).await?;
+    // Refusals are re-checked before the plan is consumed, so a refused
+    // request does not eat the plan.
+    if let Some(failure) = refusal_failure(&request.refusals) {
+        return Err(failure);
+    }
+    let fingerprint = request.fingerprint();
+    let existing = state.plans.lock().unwrap().get(plan_id).cloned();
+    let Some(existing) = existing else {
+        return Err(FormatFailure::new(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidRequest,
+            "plan not found",
+        ));
+    };
+    if existing.action != "storage.format" {
+        return Err(invalid(format!(
+            "plan is a {} plan, not a storage.format plan",
+            existing.action
+        )));
+    }
+    if existing.target != request.device {
+        return Err(invalid(format!(
+            "plan targets {}, not {}",
+            existing.target, request.device
+        )));
+    }
+    let plan = state
+        .plans
+        .lock()
+        .unwrap()
+        .take(plan_id, &fingerprint, SystemTime::now());
+    if let Err(e) = plan {
+        return Err(match e {
+            PlanError::NotFound => FormatFailure::new(
+                StatusCode::NOT_FOUND,
+                ErrorCode::InvalidRequest,
+                "plan not found",
+            ),
+            PlanError::Stale | PlanError::Expired => FormatFailure::new(
+                StatusCode::CONFLICT,
+                ErrorCode::PlanStale,
+                "plan expired or the device state changed",
+            ),
+        });
+    }
+    let job = match state.create_job("storage.format", &request.device).await {
+        Ok(job) => job,
+        Err(e) => return Err(db_failure(e)),
+    };
+    let host = state.format_host();
+    let (device, fstype, label) = (
+        request.device.clone(),
+        request.fstype.clone(),
+        request.label.clone(),
+    );
+    // Device identity fingerprint: the agent re-verifies it independently
+    // before wiping, so a device that renumbered between plan and apply is
+    // never formatted. The serial is advisory (the agent only compares it
+    // when the device still reports one).
+    let fingerprint = DeviceFingerprint {
+        name: request.identity.name.clone(),
+        size_bytes: request.identity.size_bytes,
+        serial: request.identity.serial.clone(),
+    };
+    let formatted = match host_call(move || {
+        host.format(&device, &fstype, label.as_deref(), Some(&fingerprint))
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(failure) => {
+            fail_job(state, &job.id, "format host call failed").await;
+            return Err(failure);
+        }
+    };
+    if let Err(reason) = formatted {
+        fail_job(state, &job.id, &reason).await;
+        tracing::info!(
+            user = %username,
+            device = %request.device,
+            fstype = %request.fstype,
+            job = %job.id,
+            error = %reason,
+            "audit: format apply failed"
+        );
+        return Err(gateway("format failed"));
+    }
+    if let Err(e) = state.finish_job(&job.id, JobStatus::Succeeded, None).await {
+        return Err(db_failure(e));
+    }
+    tracing::info!(
+        user = %username,
+        device = %request.device,
+        fstype = %request.fstype,
+        job = %job.id,
+        "audit: format apply finished"
+    );
+    Ok(serde_json::json!({
+        "ok": true,
+        "job_id": job.id,
+        "device": request.device,
+        "fstype": request.fstype,
+        "formatted": true,
+    }))
+}
+
+// --- REST handlers ---------------------------------------------------------
+
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct FormatPlanBody {
+    device: String,
+    fstype: String,
+    #[serde(default)]
+    label: Option<String>,
+    /// Second confirmation: must equal the device name (e.g. `sdb1`).
+    confirm: String,
+}
+
+/// `POST /api/v1/storage/format/plan`
+pub(crate) async fn plan_format(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<FormatPlanBody>, JsonRejection>,
+) -> Response {
+    let session = match authorize_csrf(&headers, &state, PERM_STORAGE_WRITE).await {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(rejection) => return json_rejection(rejection),
+    };
+    match create_format_plan(
+        &state,
+        &session.username,
+        &body.device,
+        &body.fstype,
+        body.label.as_deref(),
+        &body.confirm,
+    )
+    .await
+    {
+        Ok(plan) => Json(plan).into_response(),
+        Err(failure) => failure.into_response(),
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -401,15 +587,10 @@ pub(crate) async fn apply_format(
         Ok(body) => body,
         Err(rejection) => return json_rejection(rejection),
     };
-    let status = format_status(&state).await;
-    if status.status != "ready" {
-        let reason = status
-            .reason
-            .unwrap_or_else(|| "format backend is not available".to_string());
-        return err(StatusCode::CONFLICT, ErrorCode::Unsupported, reason);
-    }
-    let request = match resolve_format_request(
+    match apply_format_plan(
         &state,
+        &session.username,
+        &body.plan_id,
         &body.device,
         &body.fstype,
         body.label.as_deref(),
@@ -417,112 +598,7 @@ pub(crate) async fn apply_format(
     )
     .await
     {
-        Ok(request) => request,
-        Err(resp) => return resp,
-    };
-    // Refusals are re-checked before the plan is consumed, so a refused
-    // request does not eat the plan.
-    if let Some(resp) = refusal_response(&request.refusals) {
-        return resp;
+        Ok(result) => Json(result).into_response(),
+        Err(failure) => failure.into_response(),
     }
-    let fingerprint = request.fingerprint();
-    let existing = state.plans.lock().unwrap().get(&body.plan_id).cloned();
-    let Some(existing) = existing else {
-        return err(
-            StatusCode::NOT_FOUND,
-            ErrorCode::InvalidRequest,
-            "plan not found",
-        );
-    };
-    if existing.action != "storage.format" {
-        return invalid(format!(
-            "plan is a {} plan, not a storage.format plan",
-            existing.action
-        ));
-    }
-    if existing.target != request.device {
-        return invalid(format!(
-            "plan targets {}, not {}",
-            existing.target, request.device
-        ));
-    }
-    let plan = state
-        .plans
-        .lock()
-        .unwrap()
-        .take(&body.plan_id, &fingerprint, SystemTime::now());
-    if let Err(e) = plan {
-        return match e {
-            PlanError::NotFound => err(
-                StatusCode::NOT_FOUND,
-                ErrorCode::InvalidRequest,
-                "plan not found",
-            ),
-            PlanError::Stale | PlanError::Expired => err(
-                StatusCode::CONFLICT,
-                ErrorCode::PlanStale,
-                "plan expired or the device state changed",
-            ),
-        };
-    }
-    let job = match state.create_job("storage.format", &request.device).await {
-        Ok(job) => job,
-        Err(e) => return db_error(e),
-    };
-    let host = state.format_host();
-    let (device, fstype, label) = (
-        request.device.clone(),
-        request.fstype.clone(),
-        request.label.clone(),
-    );
-    // Device identity fingerprint: the agent re-verifies it independently
-    // before wiping, so a device that renumbered between plan and apply is
-    // never formatted. The serial is advisory (the agent only compares it
-    // when the device still reports one).
-    let fingerprint = DeviceFingerprint {
-        name: request.identity.name.clone(),
-        size_bytes: request.identity.size_bytes,
-        serial: request.identity.serial.clone(),
-    };
-    let formatted = match host_call(move || {
-        host.format(&device, &fstype, label.as_deref(), Some(&fingerprint))
-    })
-    .await
-    {
-        Ok(result) => result,
-        Err(resp) => {
-            fail_job(&state, &job.id, "format host call failed").await;
-            return resp;
-        }
-    };
-    if let Err(reason) = formatted {
-        fail_job(&state, &job.id, &reason).await;
-        tracing::info!(
-            user = %session.username,
-            device = %request.device,
-            fstype = %request.fstype,
-            job = %job.id,
-            error = %reason,
-            "audit: format apply failed"
-        );
-        return gateway("format failed");
-    }
-    if let Err(e) = state.finish_job(&job.id, JobStatus::Succeeded, None).await {
-        return db_error(e);
-    }
-    tracing::info!(
-        user = %session.username,
-        device = %request.device,
-        fstype = %request.fstype,
-        job = %job.id,
-        "audit: format apply finished"
-    );
-    Json(serde_json::json!({
-        "ok": true,
-        "job_id": job.id,
-        "device": request.device,
-        "fstype": request.fstype,
-        "formatted": true,
-    }))
-    .into_response()
 }
