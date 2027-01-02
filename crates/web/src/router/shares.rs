@@ -135,7 +135,7 @@ pub(crate) async fn list_shares(State(state): State<AppState>, headers: HeaderMa
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct PlanBody {
+pub(crate) struct PlanBody {
     enabled: bool,
 }
 
@@ -265,7 +265,7 @@ pub(crate) async fn plan_share(
 }
 
 #[derive(Debug, serde::Deserialize)]
-struct ApplyBody {
+pub(crate) struct ApplyBody {
     plan_id: String,
 }
 

@@ -27,9 +27,8 @@
 //! mock).
 
 use crate::capability::{CommandOutput, CommandResult, CommandRunner, SystemRunner};
-use crate::mounts::{MAX_DEVICE_LEN, validate_device};
 use crate::power::{DiskPowerState, disk_power_status};
-use crate::storage::{DiskInfo, clean, parse_lsblk};
+use crate::storage::clean;
 use nastra_protocol::DeviceFingerprint;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -94,8 +93,6 @@ struct IdentityRow {
     size: Option<u64>,
     #[serde(default)]
     tran: Option<String>,
-    #[serde(rename = "type", default)]
-    kind: Option<String>,
     #[serde(default)]
     fstype: Option<String>,
     #[serde(default)]

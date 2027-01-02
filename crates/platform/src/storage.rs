@@ -682,7 +682,7 @@ pub fn list_filesystems(runner: &dyn CommandRunner) -> Result<Vec<FilesystemInfo
     // When findmnt answered, its entries own everything mounted and lsblk
     // only contributes unmounted additions. Without findmnt, lsblk's view
     // (mounted and not) is the best available picture.
-    let mut all = if findmnt_ok {
+    let all = if findmnt_ok {
         let mut unmounted: Vec<FilesystemInfo> =
             identified.into_iter().filter(|fs| !fs.mounted).collect();
         unmounted.sort_by(|a, b| a.device.cmp(&b.device));

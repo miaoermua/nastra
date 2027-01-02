@@ -3537,11 +3537,6 @@ impl MockFormatHost {
         }
     }
 
-    fn privileged(mut self, value: bool) -> Self {
-        self.privileged = value;
-        self
-    }
-
     fn with_root(mut self, source: &str) -> Self {
         self.root_source = Some(source.to_string());
         self
@@ -4245,40 +4240,8 @@ impl MockPowerHost {
         self
     }
 
-    fn with_temp_mount(self, mountpoint: &str) -> Self {
-        self.checklist
-            .lock()
-            .unwrap()
-            .temp_mounts
-            .push(mountpoint.to_string());
-        self
-    }
-
-    fn with_sync_task(self, task: &str) -> Self {
-        self.checklist
-            .lock()
-            .unwrap()
-            .sync_tasks
-            .push(task.to_string());
-        self
-    }
-
-    fn with_share_client(self, client: &str) -> Self {
-        self.checklist
-            .lock()
-            .unwrap()
-            .share_clients
-            .push(client.to_string());
-        self
-    }
-
     fn failing_umount(self, message: &str) -> Self {
         *self.fail_umount.lock().unwrap() = Some(message.to_string());
-        self
-    }
-
-    fn failing_reboot(self, message: &str) -> Self {
-        *self.fail_reboot.lock().unwrap() = Some(message.to_string());
         self
     }
 

@@ -601,8 +601,8 @@ async fn check_permissions(
     // (docs/api.md: 有任一权限不通过不影响其余项返回).
     let (allowed, denied): (Vec<String>, Vec<String>) =
         body.permissions.iter().cloned().partition(|name| {
-            nastra_core::rbac::is_known_permission(&name)
-                && (effective.wildcard || effective.permissions.iter().any(|p| *p == *name))
+            nastra_core::rbac::is_known_permission(name)
+                && (effective.wildcard || effective.permissions.contains(name))
         });
     Json(json!({ "allowed": allowed, "denied": denied })).into_response()
 }

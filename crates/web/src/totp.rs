@@ -169,7 +169,7 @@ pub fn generate_backup_codes() -> BackupCodes {
         .expect("system random source is available");
     let mut plaintext = Vec::with_capacity(BACKUP_CODE_COUNT);
     let mut hashes = Vec::with_capacity(BACKUP_CODE_COUNT);
-    for chunk in random.chunks_exact(10) {
+    for chunk in random.as_chunks::<10>().0 {
         let chars: String = chunk
             .iter()
             .map(|b| ALPHABET[usize::from(*b) % ALPHABET.len()] as char)

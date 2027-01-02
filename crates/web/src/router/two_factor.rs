@@ -38,6 +38,9 @@ struct TwoFactorBody {
 
 /// Verify a login `code`: a 6-digit TOTP or a single-use backup code.
 /// Backup codes are consumed on success; a used or unknown code fails.
+/// The unit error is deliberate: the caller renders one generic response for
+/// every failure mode (docs/api.md), and DB errors are logged here instead.
+#[allow(clippy::result_unit_err)]
 pub async fn verify_login_code(state: &AppState, user: &StoredUser, code: &str) -> Result<(), ()> {
     let normalized = code.trim();
     if normalized.len() == 6 && normalized.bytes().all(|b| b.is_ascii_digit()) {
@@ -173,7 +176,7 @@ async fn update_status(
                     "no 2FA enrolment in progress",
                 );
             };
-            if !verify_totp(&pending, &code, now_seconds()) {
+            if !verify_totp(&pending, code, now_seconds()) {
                 return err(
                     StatusCode::BAD_REQUEST,
                     nastra_protocol::ErrorCode::InvalidRequest,
