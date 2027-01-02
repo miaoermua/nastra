@@ -3827,9 +3827,9 @@ async fn format_plan_and_apply_round_trip() {
 
 #[tokio::test]
 async fn device_token_bearer_can_complete_write_operations() {
-    // nastra-mcp (and CLI-style clients) authenticate with a device token
-    // and sign every request themselves, so a Bearer session must pass the
-    // CSRF-guarded write endpoints without a CSRF header.
+    // The MCP endpoint (`/mcp`) and CLI-style clients authenticate with a
+    // device token and sign every request themselves, so a Bearer session
+    // must pass the CSRF-guarded write endpoints without a CSRF header.
     let t = app().await;
     install_format_host(
         &t,
@@ -6233,4 +6233,378 @@ async fn manual_backup_is_listed_downloadable_and_deletable() {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+// --- mcp -------------------------------------------------------------------
+
+/// Issue a device token for the logged-in account (cookie + CSRF path).
+async fn issue_device_token(app: &Router, session: &str, csrf: &str, name: &str) -> String {
+    let resp = send(
+        app,
+        json_request(
+            Method::POST,
+            "/api/v1/auth/device-tokens",
+            session,
+            csrf,
+            &serde_json::json!({ "name": name }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    read_json(resp).await["token"].as_str().unwrap().to_string()
+}
+
+/// One streamable-HTTP MCP request: bearer token plus the two media types the
+/// transport requires. No cookie and no CSRF header — `/mcp` accepts neither.
+/// `Host` is what an HTTP/1.1 client always sends; the transport needs it (or
+/// `:authority`) before it looks at the body.
+async fn mcp_post(app: &Router, token: &str, payload: &serde_json::Value) -> Response {
+    send(
+        app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header(header::HOST, "nastra.local")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(serde_json::to_vec(payload).unwrap()))
+            .unwrap(),
+    )
+    .await
+}
+
+/// The `result` of one MCP request, asserting HTTP 200 and no JSON-RPC error.
+async fn mcp_result(app: &Router, token: &str, payload: &serde_json::Value) -> serde_json::Value {
+    let resp = mcp_post(app, token, payload).await;
+    let status = resp.status();
+    let text = read_text(resp).await;
+    assert_eq!(status, StatusCode::OK, "unexpected MCP response: {text}");
+    let body: serde_json::Value = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("MCP body is not JSON ({e}): {text}"));
+    assert!(
+        body.get("error").is_none(),
+        "unexpected JSON-RPC error: {body}"
+    );
+    body["result"].clone()
+}
+
+/// The text payload of a `tools/call` result.
+fn tool_text(result: &serde_json::Value) -> String {
+    result["content"][0]["text"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn mcp_requires_a_device_token_and_the_invoke_permission() {
+    let t = app().await;
+    let tools_list = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": {}
+    });
+
+    // No Authorization header: 401 with the standard error body.
+    let resp = send(
+        &t.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header(header::HOST, "nastra.local")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(serde_json::to_vec(&tools_list).unwrap()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(resp).await["code"], "UNAUTHORIZED");
+
+    // An unknown token is unauthorized as well.
+    let resp = mcp_post(&t.app, "nst-unknown-token", &tools_list).await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // A browser cookie session is not a credential for /mcp (machine endpoint).
+    let (session, csrf) = admin_session(&t).await;
+    let resp = send(
+        &t.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/mcp")
+            .header(header::HOST, "nastra.local")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header(
+                header::COOKIE,
+                format!("{}={session}", crate::state::SESSION_COOKIE),
+            )
+            .header("x-nastra-csrf", &csrf)
+            .body(Body::from(serde_json::to_vec(&tools_list).unwrap()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // A token whose owner lacks `mcp.tools.invoke` is forbidden.
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "viewer".into(),
+            password_hash: nastra_core::hash_password("viewer-password").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    let (viewer_session, viewer_csrf) = login(&t.app, "viewer", "viewer-password", None).await;
+    let viewer_token = issue_device_token(&t.app, &viewer_session, &viewer_csrf, "mcp").await;
+    let resp = mcp_post(&t.app, &viewer_token, &tools_list).await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let body = read_json(resp).await;
+    assert_eq!(body["code"], "FORBIDDEN");
+    assert_eq!(body["message"], "permission mcp.tools.invoke required");
+}
+
+#[tokio::test]
+async fn mcp_admin_can_list_and_run_the_format_tools() {
+    let t = app().await;
+    let host = std::sync::Arc::new(MockFormatHost::new(vec![format_identity(
+        "/dev/sdb1",
+        Some("BBB222"),
+        2_000_000_000_000,
+        Some("sata"),
+        false,
+        Some(false),
+    )]));
+    install_format_host(&t, host.clone());
+    let (session, csrf) = admin_session(&t).await;
+    let token = issue_device_token(&t.app, &session, &csrf, "mcp").await;
+
+    // initialize -> notifications/initialized: the stateless transport answers
+    // the handshake without assigning a session id.
+    let init = mcp_result(
+        &t.app,
+        &token,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "nastra-test", "version": "1.0" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(init["serverInfo"]["name"], "nastra");
+    assert!(init["capabilities"]["tools"].is_object(), "{init}");
+    let resp = mcp_post(
+        &t.app,
+        &token,
+        &serde_json::json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+
+    // tools/list exposes both format tools.
+    let list = mcp_result(
+        &t.app,
+        &token,
+        &serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+    )
+    .await;
+    let names: Vec<&str> = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"format_plan"), "{names:?}");
+    assert!(names.contains(&"format_apply"), "{names:?}");
+
+    // format_plan: read-only, returns the plan the REST endpoint would return.
+    let plan_result = mcp_result(
+        &t.app,
+        &token,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "format_plan",
+                "arguments": { "device": "/dev/sdb1", "fstype": "ext4", "label": "data" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(plan_result["isError"], false, "{plan_result}");
+    let plan_body: serde_json::Value =
+        serde_json::from_str(&tool_text(&plan_result)).expect("plan text is JSON");
+    assert_eq!(plan_body["ok"], true);
+    assert_eq!(plan_body["requires_confirmation"], true);
+    assert_eq!(plan_body["plan"]["action"], "storage.format");
+    assert_eq!(plan_body["plan"]["device"], "/dev/sdb1");
+    let plan_id = plan_body["plan"]["plan_id"].as_str().unwrap().to_string();
+    assert!(
+        host.format_calls().is_empty(),
+        "the plan phase formats nothing"
+    );
+
+    // format_apply without confirmed=true is refused before any work.
+    let refused = mcp_result(
+        &t.app,
+        &token,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "format_apply",
+                "arguments": {
+                    "plan_id": plan_id,
+                    "device": "/dev/sdb1",
+                    "fstype": "ext4",
+                    "label": "data",
+                    "confirmed": false
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        tool_text(&refused).starts_with("requires_confirmation:"),
+        "{}",
+        tool_text(&refused)
+    );
+    assert!(host.format_calls().is_empty());
+    // The plan is still there: a refusal never consumes it.
+    let applied = mcp_result(
+        &t.app,
+        &token,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "format_apply",
+                "arguments": {
+                    "plan_id": plan_id,
+                    "device": "/dev/sdb1",
+                    "fstype": "ext4",
+                    "label": "data",
+                    "confirmed": true
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(applied["isError"], false, "{applied}");
+    let applied_body: serde_json::Value =
+        serde_json::from_str(&tool_text(&applied)).expect("apply text is JSON");
+    assert_eq!(applied_body["ok"], true);
+    assert_eq!(applied_body["result"]["formatted"], true);
+    assert_eq!(host.format_calls(), vec!["/dev/sdb1 ext4 data".to_string()]);
+
+    // The same plan cannot be applied twice (it was consumed).
+    let again = mcp_result(
+        &t.app,
+        &token,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "format_apply",
+                "arguments": {
+                    "plan_id": plan_id,
+                    "device": "/dev/sdb1",
+                    "fstype": "ext4",
+                    "label": "data",
+                    "confirmed": true
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(again["isError"], true, "{again}");
+    assert!(
+        tool_text(&again).contains("not found"),
+        "{}",
+        tool_text(&again)
+    );
+}
+
+#[tokio::test]
+async fn mcp_format_tool_errors_carry_the_rest_message() {
+    // Errors keep the REST status/message: a mounted device is refused with
+    // the same short reason, and an unsupported type names the host's types.
+    let t = app().await;
+    install_format_host(
+        &t,
+        std::sync::Arc::new(MockFormatHost::new(vec![
+            format_identity(
+                "/dev/sdb1",
+                Some("BBB222"),
+                2_000_000_000_000,
+                Some("sata"),
+                true,
+                Some(false),
+            ),
+            format_identity(
+                "/dev/sdc1",
+                Some("CCC333"),
+                2_000_000_000_000,
+                Some("sata"),
+                false,
+                Some(false),
+            ),
+        ])),
+    );
+    let (session, csrf) = admin_session(&t).await;
+    let token = issue_device_token(&t.app, &session, &csrf, "mcp").await;
+
+    // Mounted device: 409 conflict, surfaced as tool error text.
+    let refused = mcp_result(
+        &t.app,
+        &token,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "format_plan",
+                "arguments": { "device": "/dev/sdb1", "fstype": "ext4" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        tool_text(&refused).contains("mounted"),
+        "{}",
+        tool_text(&refused)
+    );
+
+    // Unsupported filesystem type on this host: 400 with the supported list.
+    let unsupported = mcp_result(
+        &t.app,
+        &token,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "format_plan",
+                "arguments": { "device": "/dev/sdc1", "fstype": "btrfs" }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(unsupported["isError"], true, "{unsupported}");
+    let text = tool_text(&unsupported);
+    assert!(text.contains("is not supported on this host"), "{text}");
+    assert!(text.contains("ext4, xfs"), "{text}");
 }

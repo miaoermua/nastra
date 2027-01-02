@@ -8,6 +8,7 @@
 pub mod auth_tokens;
 pub mod files;
 pub mod format;
+pub mod mcp;
 pub mod mounts;
 pub mod network;
 pub mod notifications;
@@ -59,6 +60,8 @@ pub const PERM_SHARES_READ: &str = "shares.read";
 pub const PERM_SHARES_WRITE: &str = "shares.write";
 /// Coarse permission guarding the generic out-of-process module proxy.
 pub const PERM_MODULE_PROXY: &str = "modules.proxy";
+/// Calling the tools of the embedded MCP endpoint (`/mcp`).
+pub const PERM_MCP_INVOKE: &str = "mcp.tools.invoke";
 
 /// All v0.2 routes, to be merged into the main router.
 pub fn routes() -> Router<AppState> {
@@ -80,6 +83,7 @@ pub fn routes() -> Router<AppState> {
         .merge(shares::routes())
         .merge(mounts::routes())
         .merge(format::routes())
+        .merge(mcp::routes())
         .merge(network::routes())
         .merge(tls::routes())
 }
