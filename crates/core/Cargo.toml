@@ -13,6 +13,10 @@ nastra-protocol = { path = "../protocol" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# Backup archives (`.tar.zst`): tar container over zstd compression. tar's
+# default features are disabled so nothing (xattr/filetime) is pulled in that
+# the archive writer does not use.
+tar = { version = "0.4", default-features = false }
 thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true
@@ -21,6 +25,10 @@ toml.workspace = true
 # library should not install a global allocator.
 turso = { version = "=0.8.4", default-features = false }
 uuid.workspace = true
+# zstd for backup archives. `zstd-sys` compiles the bundled C library, so the
+# same `cargo zigbuild` cross-compilation used for the rest of the workspace
+# applies (docs/dependencies.md).
+zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true

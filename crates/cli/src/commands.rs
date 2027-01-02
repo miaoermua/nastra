@@ -113,7 +113,8 @@ pub enum AdminCommands {
     Export {
         path: PathBuf,
     },
-    /// Offline database restore (docs/features.md).
+    /// Offline restore from a `.tar.zst` archive or a legacy `.db` snapshot
+    /// (docs/features.md).
     Restore {
         #[command(subcommand)]
         command: RestoreCommands,
@@ -407,10 +408,11 @@ fn web_stopped_or_fail(out: &mut impl Write) -> bool {
     false
 }
 
-/// `nastra admin backup [path]` / `nastra admin export <path>`: snapshot the
-/// database with VACUUM INTO and verify it. Without a path the backup lands
-/// in `backups/daily/` under the manual prefix; with a path it is exported
-/// to the given file. Neither mutates the live database.
+/// `nastra admin backup [path]` / `nastra admin export <path>`: write a full
+/// `.tar.zst` archive (database snapshot, `/etc/nastra`, certificate
+/// directory, manifest). Without a path the archive lands in
+/// `backups/daily/` under the manual prefix; with a path it is exported to
+/// the given file. Neither mutates the live database.
 fn backup_admin_command(
     path: Option<&Path>,
     out: &mut impl Write,
@@ -461,11 +463,13 @@ fn backup_admin_command(
 }
 
 /// `nastra admin restore plan <file>` / `nastra admin restore apply`:
-/// offline restore (docs/features.md). Plan pre-checks the backup file
-/// and stores the plan next to the database; apply re-checks the fingerprint,
-/// backs the current database up as `pre-restore-*`, swaps the backup in
-/// atomically, health-checks the result, and puts the old database back on
-/// failure. nastra-web is started again after a successful apply.
+/// offline restore (docs/features.md). Plan pre-checks the backup file —
+/// a `.tar.zst` archive or a legacy plain `.db` snapshot — and stores the
+/// plan next to the database; apply re-checks the fingerprint, backs the
+/// current state up as a `pre-restore-*` archive, swaps the database in
+/// atomically, health-checks the result, restores the archive's config and
+/// certificate files, and puts the old database back on failure.
+/// nastra-web is started again after a successful apply.
 fn restore_admin_command(
     command: &RestoreCommands,
     cli: &Cli,
@@ -495,6 +499,7 @@ fn restore_admin_command(
                 }
             };
             let _ = writeln!(out, "backup file: {}", plan.file.display());
+            let _ = writeln!(out, "format: {}", format_label(plan.format));
             let _ = writeln!(out, "size: {} bytes", plan.size);
             let _ = writeln!(out, "sha256: {}", plan.fingerprint);
             let _ = writeln!(out, "schema version: {} (supported)", plan.schema_version);
@@ -504,6 +509,19 @@ fn restore_admin_command(
                 format!("schema version {}", plan.target_schema_version)
             };
             let _ = writeln!(out, "target database: {}", target);
+            if !plan.extra_entries.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "restores {} config/certificate files: {}",
+                    plan.extra_entries.len(),
+                    plan.extra_entries.join(", ")
+                );
+            } else if plan.format == nastra_core::db::restore::RestoreFormat::Database {
+                let _ = writeln!(
+                    out,
+                    "note: plain database backup, config and certificates are not restored"
+                );
+            }
             let _ = writeln!(
                 out,
                 "plan saved; stop nastra-web, then run `nastra admin restore apply --yes`"
@@ -554,7 +572,8 @@ fn restore_admin_command(
             };
             let _ = writeln!(
                 out,
-                "database restored; previous database saved as {}",
+                "restored from {}; previous state saved as {}",
+                format_label(plan.format),
                 pre_restore.display()
             );
             // The database itself already passed its health check; a failed
@@ -575,6 +594,15 @@ fn restore_admin_command(
             }
             Ok(ExitCode::Ok)
         }
+    }
+}
+
+/// Human-readable label for a restore source format.
+fn format_label(format: nastra_core::db::restore::RestoreFormat) -> &'static str {
+    use nastra_core::db::restore::RestoreFormat;
+    match format {
+        RestoreFormat::Archive => "tar.zst archive (database, config, certificates)",
+        RestoreFormat::Database => "plain database file (database only)",
     }
 }
 
@@ -817,20 +845,20 @@ mod tests {
             }
         ));
         assert!(matches!(
-            Cli::try_parse_from(["nastra", "admin", "backup", "/var/backups/snap.db"]).unwrap().command,
+            Cli::try_parse_from(["nastra", "admin", "backup", "/var/backups/snap.tar.zst"]).unwrap().command,
             Commands::Admin { command: AdminCommands::Backup { path: Some(p) } }
-                if p == Path::new("/var/backups/snap.db")
+                if p == Path::new("/var/backups/snap.tar.zst")
         ));
         assert!(matches!(
-            Cli::try_parse_from(["nastra", "admin", "export", "/tmp/out.db"]).unwrap().command,
+            Cli::try_parse_from(["nastra", "admin", "export", "/tmp/out.tar.zst"]).unwrap().command,
             Commands::Admin { command: AdminCommands::Export { path } }
-                if path == Path::new("/tmp/out.db")
+                if path == Path::new("/tmp/out.tar.zst")
         ));
         assert!(matches!(
-            Cli::try_parse_from(["nastra", "admin", "restore", "plan", "/tmp/b.db"]).unwrap().command,
+            Cli::try_parse_from(["nastra", "admin", "restore", "plan", "/tmp/b.tar.zst"]).unwrap().command,
             Commands::Admin {
                 command: AdminCommands::Restore { command: RestoreCommands::Plan { file } }
-            } if file == Path::new("/tmp/b.db")
+            } if file == Path::new("/tmp/b.tar.zst")
         ));
         assert!(matches!(
             Cli::try_parse_from(["nastra", "admin", "restore", "apply"])

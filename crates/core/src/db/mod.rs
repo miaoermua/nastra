@@ -5,6 +5,7 @@
 //! re-exported here. Only `nastra-web` opens the database in normal operation;
 //! `nastra admin` may open it only while `nastra-web` is stopped.
 
+pub mod archive;
 pub mod backup;
 pub mod jobs;
 pub mod migrations;
@@ -23,9 +24,17 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, MutexGuard};
 
+pub use archive::{
+    ARCHIVE_EXTENSION, ArchiveManifest, ArchivePaths, CERTS_DIR_ENV, CONFIG_DIR_ENV,
+    DEFAULT_CERTS_DIR, DEFAULT_CONFIG_DIR, extract_archive, verify_archive, verify_extracted,
+    write_archive,
+};
 pub use backup::{
-    BackupKind, backup_before_migration, backup_before_restore, backup_db, daily_backup,
-    export_backup, file_fingerprint, verify_backup_file,
+    BackupFile, BackupKind, BackupSettings, backup_before_migration, backup_before_migration_with,
+    backup_before_restore, backup_before_restore_with, backup_db, backup_db_with, daily_backup,
+    daily_backup_due, daily_backup_exists_for, daily_backup_with, due_at, export_backup,
+    export_backup_with, file_fingerprint, find_backup, list_backups, parse_backup_time,
+    verify_backup_file,
 };
 pub use jobs::JobRecord;
 pub use migrations::{MIGRATIONS, Migration};
@@ -60,6 +69,8 @@ pub enum DbError {
     Schema { version: u32, detail: String },
     #[error("restore failed: {0}")]
     Restore(String),
+    #[error("invalid value: {0}")]
+    Invalid(String),
 }
 
 /// Outcome of opening and migrating a database.
@@ -378,9 +389,19 @@ mod tests {
         let backup = outcome.backup.expect("pre-migration backup expected");
         assert!(backup.starts_with(dir.path().join("backups")));
         assert!(backup.exists());
+        assert!(
+            backup
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with(".tar.zst")
+        );
 
-        // The backup can be reopened and still holds the old data.
-        let backup_db = Db::open(&backup).await.unwrap();
+        // The archive holds a database that still has the old data.
+        let staging = tempfile::tempdir().unwrap();
+        let extracted = archive::extract_archive(&backup, staging.path()).unwrap();
+        assert_eq!(extracted.manifest.kind, "pre-migration");
+        let backup_db = Db::open(&extracted.db_path).await.unwrap();
         assert_eq!(
             backup_db.schema_version().await.unwrap(),
             MIGRATIONS[0].version
