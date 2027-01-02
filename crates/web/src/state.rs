@@ -18,9 +18,11 @@ use nastra_core::{LoginLimiter, PlanStore};
 use nastra_module_sdk::{Manifest, ManifestError};
 use nastra_platform::capability::{CapabilityRegistry, HostProbe, ProbeEvaluator};
 use nastra_platform::{FormatHost, MountHost};
+#[cfg(test)]
+use nastra_protocol::ErrorCode;
 use nastra_protocol::{
-    ApiError, ErrorCode, Event, Job, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState,
-    ModuleSummary, ServiceUnit, SystemInfo,
+    ApiError, Event, Job, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState, ModuleSummary,
+    ServiceUnit, SystemInfo,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -57,37 +59,30 @@ pub const MODULES_DIR_ENV: &str = "NASTRA_MODULES_DIR";
 pub enum SystemdHandle {
     /// Unit reads and operations through the agent socket.
     Agent(Arc<AgentClient>),
-    /// No reachable agent: read-only enumeration is empty, privileged
-    /// operations fail with an explicit unavailable error.
-    Unavailable,
     /// Test-only seeded list; `connect()` never returns this variant.
     #[cfg(test)]
     Seeded,
 }
 
 impl SystemdHandle {
-    /// Probe the agent socket. On failure the handle is [`Self::Unavailable`]
-    /// (fail closed); nothing falls back to local execution.
+    /// Build the agent-backed handle.
+    ///
+    /// The socket is probed once for the startup log, but the handle stays on
+    /// the live client either way: the agent may still be starting (boot
+    /// ordering, a `postinst` restart), and latching the web process as
+    /// unavailable then would break every privileged operation until the next
+    /// web restart. Each call dials the socket afresh and fails closed with
+    /// an explicit error while the agent is down, picking it up again as soon
+    /// as it answers. No path falls back to local execution.
     pub async fn connect() -> Self {
         let client = AgentClient::from_env();
-        match client.list_units() {
-            Ok(_) => Self::Agent(Arc::new(client)),
-            Err(e) => {
-                tracing::warn!(
-                    error = %e.message,
-                    "nastra-agent unavailable; unit operations will report unavailable"
-                );
-                Self::Unavailable
-            }
+        if let Err(e) = client.list_units() {
+            tracing::warn!(
+                error = %e.message,
+                "nastra-agent not reachable yet; privileged operations fail until it is"
+            );
         }
-    }
-
-    /// Error reported for privileged operations while the agent is down.
-    fn unavailable_error() -> ApiError {
-        ApiError::new(
-            ErrorCode::Unsupported,
-            "nastra-agent is not reachable; the operation cannot run",
-        )
+        Self::Agent(Arc::new(client))
     }
 
     /// List all units through the agent. Read-only enumeration: when the
@@ -105,7 +100,6 @@ impl SystemdHandle {
                     Vec::new()
                 }
             },
-            Self::Unavailable => Vec::new(),
             #[cfg(test)]
             Self::Seeded => fallback.read().unwrap().clone(),
         }
@@ -117,12 +111,9 @@ impl SystemdHandle {
         fallback: &RwLock<Vec<ServiceUnit>>,
         name: &str,
     ) -> Result<ServiceUnit, ApiError> {
+        let _ = fallback; // only the test-only arm reads it
         match self {
             Self::Agent(client) => client.get_unit(name),
-            Self::Unavailable => {
-                let _ = fallback; // only the test-only arm reads it
-                Err(Self::unavailable_error())
-            }
             #[cfg(test)]
             Self::Seeded => fallback
                 .read()
@@ -150,7 +141,6 @@ impl SystemdHandle {
     ) -> Result<(), ApiError> {
         let result = match self {
             Self::Agent(client) => client.unit_op(op, name),
-            Self::Unavailable => Err(Self::unavailable_error()),
             #[cfg(test)]
             Self::Seeded => {
                 let known = fallback.read().unwrap().iter().any(|u| u.name == name);
