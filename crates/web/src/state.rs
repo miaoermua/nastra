@@ -284,6 +284,18 @@ fn job_from_record(record: &JobRecord) -> Job {
 }
 
 impl AppState {
+    /// Data directory of this process: the directory holding the database
+    /// file (`NASTRA_DB_PATH`'s parent when set, else `/var/lib/nastra` from
+    /// `docs/config.md`). Backups live under `<data_dir>/backups`.
+    pub fn data_dir(&self) -> std::path::PathBuf {
+        self.db
+            .path()
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+    }
+
     /// Build state on top of an opened, migrated database: seeds the built-in
     /// module list, applies the stored enable/disable intent, and loads or
     /// generates the first-boot initialization code (per `docs/security.md`,

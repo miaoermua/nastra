@@ -20,6 +20,7 @@ pub mod sessions;
 pub mod settings;
 pub mod shares;
 pub mod storage;
+pub mod system;
 pub mod tls;
 pub mod two_factor;
 
@@ -75,6 +76,7 @@ pub fn routes() -> Router<AppState> {
         .merge(notifications::routes())
         .merge(files::routes())
         .merge(storage::routes())
+        .merge(system::routes())
         .merge(shares::routes())
         .merge(mounts::routes())
         .merge(format::routes())

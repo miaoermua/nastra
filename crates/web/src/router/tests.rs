@@ -5905,3 +5905,349 @@ async fn permission_audit_records_changes_and_pages() {
     .await;
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
+
+// --- backups ---------------------------------------------------------------
+
+/// Admin session for the backup routes.
+async fn backup_admin_session(t: &TestApp) -> (String, String) {
+    login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn backup_settings_round_trip_with_validation() {
+    let t = app().await;
+    let anon = send(
+        &t.app,
+        request(Method::GET, "/api/v1/system/backup-settings", "", None),
+    )
+    .await;
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    let (session, csrf) = backup_admin_session(&t).await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/system/backup-settings",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let settings = read_json(resp).await;
+    // Documented defaults: auto-backup on, 03:00 local time.
+    assert_eq!(settings["auto_enabled"], true);
+    assert_eq!(settings["time"], "03:00");
+
+    // Turning it off leaves the time alone.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/system/backup-settings",
+            &session,
+            &csrf,
+            &serde_json::json!({ "auto_enabled": false }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let settings = read_json(resp).await;
+    assert_eq!(settings["auto_enabled"], false);
+    assert_eq!(settings["time"], "03:00");
+
+    // Changing only the time keeps the switch off.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/system/backup-settings",
+            &session,
+            &csrf,
+            &serde_json::json!({ "time": "22:15" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let settings = read_json(resp).await;
+    assert_eq!(settings["auto_enabled"], false);
+    assert_eq!(settings["time"], "22:15");
+
+    // What was written is what GET returns.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/system/backup-settings",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    let settings = read_json(resp).await;
+    assert_eq!(settings["auto_enabled"], false);
+    assert_eq!(settings["time"], "22:15");
+
+    // Invalid input changes nothing.
+    for body in [
+        serde_json::json!({ "time": "25:00" }),
+        serde_json::json!({ "time": "3:00" }),
+        serde_json::json!({ "time": "03:00:00" }),
+        serde_json::json!({ "time": "" }),
+        serde_json::json!({ "auto_enabled": "yes" }),
+        serde_json::json!({}),
+    ] {
+        let resp = send(
+            &t.app,
+            json_request(
+                Method::PUT,
+                "/api/v1/system/backup-settings",
+                &session,
+                &csrf,
+                &body,
+            ),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "body: {body}");
+        assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+    }
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/system/backup-settings",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(read_json(resp).await["time"], "22:15");
+
+    // Writes need the CSRF header.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/system/backup-settings",
+            &session,
+            "wrong-csrf",
+            &serde_json::json!({ "auto_enabled": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn ordinary_users_may_read_backups_but_not_manage_them() {
+    let t = app().await;
+    let _admin = backup_admin_session(&t).await;
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "viewer".into(),
+            password_hash: nastra_core::hash_password("viewer-password").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    let (session, csrf) = login(&t.app, "viewer", "viewer-password", None).await;
+
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/system/backup-settings",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/system/backups", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/system/backup-settings",
+            &session,
+            &csrf,
+            &serde_json::json!({ "auto_enabled": false }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let resp = send(
+        &t.app,
+        request(
+            Method::POST,
+            "/api/v1/system/backups",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn manual_backup_is_listed_downloadable_and_deletable() {
+    let t = app().await;
+    let (session, csrf) = backup_admin_session(&t).await;
+
+    // Nothing yet.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/system/backups", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(read_json(resp).await.as_array().unwrap().len(), 0);
+
+    // Take one now; the response is the created entry.
+    let resp = send(
+        &t.app,
+        request(
+            Method::POST,
+            "/api/v1/system/backups",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let created = read_json(resp).await;
+    let name = created["name"].as_str().unwrap().to_string();
+    assert!(name.starts_with("nastra-manual-"), "name: {name}");
+    assert!(name.ends_with(".tar.zst"), "name: {name}");
+    assert_eq!(created["kind"], "manual");
+    assert!(created["size"].as_u64().unwrap() > 0);
+    assert!(created["created_at"].as_u64().unwrap() > 0);
+
+    // The list shows it, newest first.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/system/backups", &session, Some(&csrf)),
+    )
+    .await;
+    let list = read_json(resp).await;
+    let entries = list.as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], name.as_str());
+    assert_eq!(entries[0]["kind"], "manual");
+    assert_eq!(entries[0]["size"], created["size"]);
+    assert_eq!(entries[0]["created_at"], created["created_at"]);
+
+    // Download serves the archive bytes.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            &format!("/api/v1/system/backups/{name}/download"),
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "application/zstd"
+    );
+    let disposition = resp
+        .headers()
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(disposition, format!("attachment; filename=\"{name}\""));
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        body.len() as u64,
+        created["size"].as_u64().unwrap(),
+        "download size matches the listed size"
+    );
+    // zstd frame magic: a real `.tar.zst` archive.
+    assert_eq!(&body[..4], &[0x28, 0xB5, 0x2F, 0xFD]);
+
+    // Names outside the managed directories are not readable, no matter how
+    // they are spelled.
+    for bad in [
+        "nastra-daily-1.tar.zst",
+        "..%2F..%2Fnastra.db",
+        "backups%2Fdaily%2F..%2F..%2Fnastra.db",
+    ] {
+        let resp = send(
+            &t.app,
+            request(
+                Method::GET,
+                &format!("/api/v1/system/backups/{bad}/download"),
+                &session,
+                Some(&csrf),
+            ),
+        )
+        .await;
+        assert!(
+            matches!(
+                resp.status(),
+                StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST
+            ),
+            "{bad} was not rejected: {}",
+            resp.status()
+        );
+    }
+
+    // Deleting it removes the archive.
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            &format!("/api/v1/system/backups/{name}"),
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(read_json(resp).await["ok"], true);
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/system/backups", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(read_json(resp).await.as_array().unwrap().len(), 0);
+    // Deleting again is a 404, and so is downloading the deleted archive.
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            &format!("/api/v1/system/backups/{name}"),
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}

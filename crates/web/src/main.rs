@@ -50,13 +50,12 @@ async fn main() -> std::io::Result<()> {
         applied = ?outcome.applied,
         "database ready"
     );
-    match db::daily_backup(&db, &data_dir, now).await {
-        Ok(Some(path)) => info!(path = %path.display(), "daily backup written"),
-        Ok(None) => {}
-        Err(e) => warn!(error = %e, "daily backup failed"),
-    }
-
     let state = AppState::open(db).await.map_err(to_io_error)?;
+    // Auto-backup (docs/features.md): a background task checks every half
+    // minute whether the configured local time has been reached and today's
+    // daily backup is still missing. Its first check runs right away, so a
+    // backup missed while the process was down is taken on startup.
+    nastra_web::backup_schedule::spawn_backup_scheduler(state.clone());
     // Warm today's Bing daily wallpaper cache and refresh it every day at
     // 04:00 local time (docs/design.md "壁纸与桌面装饰").
     nastra_web::wallpaper::spawn_daily_refresh(state.wallpaper.clone());

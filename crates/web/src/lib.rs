@@ -6,6 +6,7 @@
 pub mod agent_client;
 pub mod agent_control;
 pub mod auth;
+pub mod backup_schedule;
 pub mod config;
 pub mod disk_health;
 pub mod disk_sleep;
