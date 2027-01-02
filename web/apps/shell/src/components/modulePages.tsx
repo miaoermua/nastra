@@ -80,10 +80,10 @@ export function modulePage(key: ModuleKey, section?: string): ReactNode {
   }
 }
 
-/** Lazy fallback while a module chunk loads. */
+/** Lazy fallback while a module chunk loads: spinner + label centred in the panel. */
 export function ModuleFallback() {
   return (
-    <div className="p-2">
+    <div className="flex h-full min-h-0 items-center justify-center p-2">
       <LoadingState />
     </div>
   );
