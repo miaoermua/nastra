@@ -140,6 +140,19 @@ fn restrict_socket(socket_path: &Path) {
                 gid,
             );
         }
+        // The systemd `RuntimeDirectory` is created root:root 0750; without
+        // the group on the directory itself the nastra user cannot even
+        // traverse into it to reach the socket. Hand the directory to
+        // root:nastra-agent 0750 as well (it holds nothing but the socket).
+        if let Some(dir) = socket_path.parent()
+            && let Some(dir_c) = c_string(dir.to_string_lossy().as_ref())
+        {
+            // SAFETY: `dir_c` is a valid NUL-terminated C string.
+            unsafe {
+                libc::chown(dir_c.as_ptr() as *const libc::c_char, 0, gid);
+            }
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o750));
+        }
     }
     #[cfg(not(unix))]
     {
