@@ -1,11 +1,33 @@
 #!/bin/sh
 # postinst for the nastra deb package.
+#
+# P2 deployment identity (docs/privileged-architecture-plan.md P2-D):
+# nastra-web runs as the unprivileged `nastra` account, nastra-agent as root.
+# The account/group are created through systemd-sysusers (UIDs are assigned
+# by the system, never hardcoded); the agent peer-UID file gets the real
+# `nastra` UID read back from the database.
 set -e
 
 case "$1" in
   configure)
-    # Runtime directories (docs/setup.md layout).
+    # Accounts: `nastra` user + `nastra-agent` group (systemd-sysusers).
+    if command -v systemd-sysusers >/dev/null 2>&1; then
+      systemd-sysusers /usr/lib/sysusers.d/nastra.conf || true
+    fi
+
+    # Runtime directories (docs/setup.md layout) with P2 ownership:
+    # /etc/nastra root:root (config, web reads), /var/lib/nastra nastra:nastra
+    # (data), /usr/share/nastra stays root:root from packaging.
     mkdir -p /etc/nastra/files /var/lib/nastra /run/nastra /usr/share/nastra/web
+    chown root:root /etc/nastra /etc/nastra/files /usr/share/nastra
+    chmod 0755 /etc/nastra /usr/share/nastra
+    if id -u nastra >/dev/null 2>&1; then
+      chown -R nastra:nastra /var/lib/nastra
+      chmod 0750 /var/lib/nastra
+      # The web service joins the agent IPC group for socket access; the
+      # agent still authorizes peers by SO_PEERCRED UID, not group.
+      adduser nastra nastra-agent || true
+    fi
 
     # Config template; never overwrite an existing one (docs/setup.md upgrade).
     if [ ! -f /etc/nastra/nastra.toml ]; then
@@ -25,13 +47,26 @@ EOF
     if [ ! -f /etc/nastra/files/allowed-dirs ]; then
       : > /etc/nastra/files/allowed-dirs
     fi
+    chown root:root /etc/nastra/files/allowed-dirs
+    chmod 0644 /etc/nastra/files/allowed-dirs
 
-    # v0.1 runs both services as root so nastra-files can drop to target
-    # UIDs; the agent authorizes peers by UID (default 0 = root).
-    printf 'NASTRA_AGENT_WEB_UID=0\n' > /etc/nastra/agent.env
+    # Agent peer-UID enforcement: the real nastra UID (not hardcoded). When
+    # the account does not exist yet, keep the previous value if any.
+    if id -u nastra >/dev/null 2>&1; then
+      printf 'NASTRA_AGENT_WEB_UID=%s\n' "$(id -u nastra)" > /etc/nastra/agent.env
+    fi
+    chown root:root /etc/nastra/agent.env 2>/dev/null || true
+    chmod 0644 /etc/nastra/agent.env 2>/dev/null || true
 
     systemctl daemon-reload
     systemctl enable --quiet nastra-web.service nastra-agent.service || true
+    # Respect policy-rc.d (containers, chroots, first install in an image):
+    # enable always, start only when the local policy allows it.
+    if [ ! -x /usr/sbin/policy-rc.d ]; then
+      systemctl --quiet restart nastra-web.service nastra-agent.service || true
+    elif /usr/sbin/policy-rc.d nastra-web >/dev/null 2>&1; then
+      systemctl --quiet restart nastra-web.service nastra-agent.service || true
+    fi
     ;;
 
   abort-upgrade|abort-remove|abort-deconfigure)

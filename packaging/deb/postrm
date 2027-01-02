@@ -9,6 +9,12 @@ case "$1" in
     ;;
   purge)
     rm -rf /run/nastra
+    # The nastra user/group are removed with the package: systemd-sysusers
+    # owns their creation, and dpkg's `--force-confdef` upgrades keep them.
+    if command -v deluser >/dev/null 2>&1; then
+      deluser --system --group nastra-agent >/dev/null 2>&1 || true
+      deluser --system nastra >/dev/null 2>&1 || true
+    fi
     # /etc/nastra and /var/lib/nastra are intentionally kept (docs/setup.md).
     ;;
 esac

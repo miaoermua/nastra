@@ -6,12 +6,24 @@ Wants=network-online.target nastra-agent.service
 
 [Service]
 Type=simple
+# P2: the web service runs as the unprivileged nastra account. Privileged
+# operations execute inside nastra-agent over /run/nastra/agent.sock; the
+# nastra-files worker drops to target UIDs inside the agent.
+User=nastra
+Group=nastra
+SupplementaryGroups=nastra-agent
 ExecStart=/usr/bin/nastra-web
-# v0.1 runs as root so nastra-files can drop to target UIDs; see postinst.
 Restart=on-failure
 RestartSec=2s
 # Performance budget (docs/architecture.md): idle RSS <= 80 MiB.
 MemoryMax=100M
+# Sandboxing (docs/security.md): the web service owns no new privileges and
+# only writes its data directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nastra
 
 [Install]
 WantedBy=multi-user.target

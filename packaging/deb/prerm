@@ -1,5 +1,7 @@
 #!/bin/sh
 # prerm for the nastra deb package: stop services before files change.
+# On upgrade, restore the policy-rc.d semantics so a stopped service does
+# not get restarted by the configure run in postinst.
 set -e
 
 case "$1" in

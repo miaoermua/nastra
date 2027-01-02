@@ -55,6 +55,8 @@ install -m 0755 "$ROOT/packaging/deb/prerm"    "$STAGE/DEBIAN/prerm"
 install -m 0755 "$ROOT/packaging/deb/postrm"   "$STAGE/DEBIAN/postrm"
 install -m 0644 "$ROOT/packaging/deb/systemd/nastra-web.service"   "$STAGE/lib/systemd/system/nastra-web.service"
 install -m 0644 "$ROOT/packaging/deb/systemd/nastra-agent.service" "$STAGE/lib/systemd/system/nastra-agent.service"
+# Account creation for the unprivileged web service (systemd-sysusers in postinst).
+install -m 0644 "$ROOT/packaging/deb/sysusers.conf" "$STAGE/usr/lib/sysusers.d/nastra.conf"
 
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@ARCH@/$ARCH/g" \
   "$ROOT/packaging/deb/control.template" > "$STAGE/DEBIAN/control"

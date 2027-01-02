@@ -8,13 +8,22 @@ Requires=dbus.socket
 Type=simple
 ExecStart=/usr/bin/nastra-agent
 # Peer-UID enforcement: which UID may talk to /run/nastra/agent.sock.
+# postinst writes the real nastra UID into this file at install time.
 EnvironmentFile=-/etc/nastra/agent.env
 RuntimeDirectory=nastra
-RuntimeDirectoryMode=0755
+RuntimeDirectoryMode=0750
 Restart=on-failure
 RestartSec=2s
 # Performance budget (docs/architecture.md): agent RSS <= 40 MiB.
 MemoryMax=64M
+# Sandboxing (docs/security.md): the agent needs the system bus, the runtime
+# socket directory, and read-only access to /dev and /sys for its privileged
+# operations; PrivateDevices stays off deliberately.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/nastra /var/lib/nastra
 
 [Install]
 WantedBy=multi-user.target
