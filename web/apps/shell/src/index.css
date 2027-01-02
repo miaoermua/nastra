@@ -29,3 +29,18 @@ body {
   margin: 0;
   font-family: var(--nastra-font-sans);
 }
+
+/*
+ * Desktop icon grid: fixed-size cells that flow into columns. Rows are set
+ * from the measured workspace height (see DesktopCanvas); when the columns
+ * do not fit, the grid scrolls horizontally instead of squishing icons.
+ * The scrollbar stays hidden — the grid still reads as a static canvas.
+ */
+.nui-desktop-grid {
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.nui-desktop-grid::-webkit-scrollbar {
+  display: none;
+}
