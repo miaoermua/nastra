@@ -1834,7 +1834,7 @@ async fn shares_managed_enable_disable_round_trip() {
     let t = app().await;
     // Fake probe reports samba and NFS installed; seed both units (inactive).
     t.state.set_probe(std::sync::Arc::new(FakeProbe {
-        available: vec!["smbd", "exportfs"],
+        available: vec!["smbd", "rpc.mountd"],
     }));
     seed_share_units(&t.state);
 
@@ -2035,7 +2035,7 @@ async fn shares_managed_enable_disable_round_trip() {
 async fn shares_apply_rejects_plan_for_other_protocol() {
     let t = app().await;
     t.state.set_probe(std::sync::Arc::new(FakeProbe {
-        available: vec!["smbd", "exportfs"],
+        available: vec!["smbd", "rpc.mountd"],
     }));
     seed_share_units(&t.state);
     let (session, csrf) = login(

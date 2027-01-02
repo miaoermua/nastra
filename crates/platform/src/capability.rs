@@ -511,7 +511,7 @@ name = "sharing.nfs"
 description = "Kernel NFS server tools"
 [capabilities.probe]
 type = "command"
-command = "exportfs"
+command = "rpc.mountd"
 args = ["--version"]
 [capabilities.packages]
 debian = ["nfs-kernel-server"]
