@@ -549,6 +549,51 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 - 标签校验：可打印 ASCII、无控制字符、最多 32 字符；不合法返回 `400`。
 - 支持的文件系统类型白名单：`ext4`、`xfs`、`btrfs`、`vfat`；其它类型返回 `400`（`unsupported filesystem type`），不盲目转发给 mkfs。
 
+## MCP（`/mcp`）
+
+MCP 端点和 REST API 由同一个 `nastra-web` 进程提供（同一份 8088 / 8443 监听），**不需要单独的服务或单独的二进制**。
+
+| 项目 | 说明 |
+|---|---|
+| 地址 | `https://<host>:8443/mcp`（HTTP 监听 `http://<host>:8088/mcp` 同样可用） |
+| 传输 | streamable HTTP：一个 URL，客户端 `POST` JSON-RPC；**无状态**，服务端不分配 `Mcp-Session-Id`，`GET` 返回 `405`（该端不推送服务端通知），响应是 `application/json` |
+| 认证 | `Authorization: Bearer <设备令牌>`（见「设备令牌、会话与账号」）。**只认设备令牌**：Cookie 会话返回 `401`；不校验 `x-nastra-csrf`，bearer 客户端自己签每个请求 |
+| 权限 | `mcp.tools.invoke`（按有效权限计算，`super_admin` 通配）。缺权限返回 `403` + `FORBIDDEN`，消息 `permission mcp.tools.invoke required` |
+| OAuth | 不需要，也不实现 |
+| 审计 | 每次工具调用一行 `audit: mcp tool call`（工具名、设备、类型、调用者用户名），随 journald 走 |
+
+请求头要求与 MCP 规范一致：`Content-Type: application/json`，`Accept: application/json, text/event-stream`（两者都要列）。错误响应分两层：
+
+- **HTTP 层**（`401` / `403` / `405`）：与其它端点相同的错误体 `{ "code", "message", "request_id" }`。
+- **工具层**（`result.isError: true`）：文本 `<tool> failed (<HTTP 状态码>): <消息>`，消息与 REST 端点同一句话，例如 `format_plan failed (400): filesystem type btrfs is not supported on this host; supported: ext4, xfs`。
+
+### 工具
+
+| 工具 | 参数 | 说明 |
+|---|---|---|
+| `format_plan` | `{ "device": "/dev/sdb1", "fstype": "ext4", "label"? }` | 只读：校验并生成计划。返回文本 JSON `{ "ok": true, "message", "plan": { "plan_id", … }, "requires_confirmation": true }`，`plan` 的结构与 `POST /api/v1/storage/format/plan` 的响应完全相同 |
+| `format_apply` | `{ "plan_id", "device", "fstype", "label"?, "confirmed": true }` | 破坏性：执行计划。`confirmed` 不为 `true` 时直接返回 `isError: true` + 文本 `requires_confirmation: Operation requires explicit user confirmation. Set confirmed=true to proceed.`，不产生任何副作用 |
+
+两个工具和 REST 处理器共用同一份实现（`crates/web/src/router/format.rs`），因此「格式化」一节里的全部规则（后端状态、二次确认、只读 / 休眠 / 系统盘 / 已挂载拒绝、指纹校验、`PLAN_STALE`、Job 记录）对 MCP 调用同样生效。MCP 侧的 `confirm` 令牌由工具用设备名（`/dev/sdb1` 的 `sdb1`）自动填入；`confirmed=true` 只是调用方确认，服务端仍独立复核权限、计划指纹与 `confirm` 令牌，计划一次性消费。
+
+### 客户端配置
+
+Claude Code / OpenCode 一类客户端按标准 streamable HTTP 服务器配置，把设备令牌放进请求头即可，不需要走 OAuth：
+
+```json
+{
+  "mcpServers": {
+    "nastra": {
+      "type": "http",
+      "url": "https://nas.local:8443/mcp",
+      "headers": { "Authorization": "Bearer nst-…" }
+    }
+  }
+}
+```
+
+令牌在 `POST /api/v1/auth/device-tokens` 创建（或 `nastra login` 自动创建），只显示一次，可单独吊销：吊销后该客户端的下一次请求就是 `401`。自签证书的 NAS 需要客户端信任该证书（或先把 TLS 证书换成受信签发）。
+
 ## 壁纸（v0.3）
 
 桌面壁纸由外壳渲染，选用哪个来源写在客户端设置存储 `settings.appearance.wallpaper`（见[设计规范](design.md)「壁纸」）。该设置为浅色与深色模式共用。服务端负责 Bing 每日图片的抓取与缓存、上传文件的存储与文件服务。以下端点都要求已登录；`POST` 端点校验 `x-nastra-csrf`（与所有写操作相同）。
@@ -649,7 +694,7 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 - **Web**：HttpOnly + SameSite Cookie，写操作校验 CSRF。
 - **CLI 与其他客户端**：每台设备一个令牌，可单独吊销。
 - **本机 CLI**：可走 Unix Socket，用对端 UID 鉴权。
-- **MCP 服务器**（`nastra-mcp`）：用设备令牌走 `Authorization: Bearer`；令牌来自 `NASTRA_MCP_TOKEN`，API 地址来自 `NASTRA_MCP_BASE_URL`（默认 `http://127.0.0.1:8088`）。未配置令牌时工具调用直接报配置错误，不会静默发起无凭据请求；`confirmed=true` 只是调用方确认，服务端仍独立复核计划指纹。
+- **MCP 端点**（`/mcp`）：内嵌在 `nastra-web` 里，只接受设备令牌 `Authorization: Bearer`，且要求权限 `mcp.tools.invoke`；不认 Cookie、不校验 CSRF、没有 OAuth。工具与传输细节见下文「MCP（`/mcp`）」一节。
 
 ### 登录与 2FA
 

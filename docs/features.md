@@ -9,7 +9,7 @@
 - Passkey（WebAuthn）与 2FA（TOTP，含备用码）
 - RBAC：权限目录（`<domain>.<resource>.<action>`）、角色 CRUD、多角色绑定、`super_admin`、预置角色（admin / user / viewer）、有效权限查询、权限变更审计落库（`permission_audit` 表 + `/api/v1/audit/permissions`）
 - 设备令牌（`/api/v1/auth/tokens`）与 CLI 登录凭据（`~/.config/nastra/`，权限 0600）
-- MCP 服务器（`nastra-mcp`）用设备令牌 Bearer 走 Web API；`confirmed=true` 不作为授权凭证，Web 侧独立复核权限与 CSRF 规则
+- MCP 端点（`/mcp`，内嵌在 `nastra-web` 里，streamable HTTP）：只认设备令牌 Bearer，要求权限 `mcp.tools.invoke`，无 OAuth / 无 Cookie / 不校验 CSRF；工具 `format_plan` / `format_apply` 与 REST 共用同一份实现，`confirmed=true` 不作为授权凭证，服务端仍独立复核权限、计划指纹与二次确认
 
 ## 桌面外壳与交互
 
