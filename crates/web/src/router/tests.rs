@@ -3822,6 +3822,93 @@ async fn format_plan_and_apply_round_trip() {
 }
 
 #[tokio::test]
+async fn device_token_bearer_can_complete_write_operations() {
+    // nastra-mcp (and CLI-style clients) authenticate with a device token
+    // and sign every request themselves, so a Bearer session must pass the
+    // CSRF-guarded write endpoints without a CSRF header.
+    let t = app().await;
+    install_format_host(
+        &t,
+        std::sync::Arc::new(MockFormatHost::new(vec![format_identity(
+            "/dev/sdb1",
+            Some("BBB222"),
+            2_000_000_000_000,
+            Some("sata"),
+            false,
+            Some(false),
+        )])),
+    );
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // Issue a device token through the normal (cookie + CSRF) path.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/auth/device-tokens",
+            &session,
+            &csrf,
+            &serde_json::json!({ "name": "mcp" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let raw = read_json(resp).await["token"].as_str().unwrap().to_string();
+
+    // A write request carrying only the Bearer token (no cookie, no CSRF
+    // header) is authorized end to end: CSRF applies to cookie sessions,
+    // bearer clients sign every request.
+    let resp = send(
+        &t.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/storage/format/plan")
+            .header(header::AUTHORIZATION, format!("Bearer {raw}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "device": "/dev/sdb1",
+                    "fstype": "ext4",
+                    "confirm": "sdb1"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Bearer sessions have no CSRF token, so a *supplied* (forged) header
+    // must not match: CSRF is exempt only by absence, never by guessing.
+    let resp = send(
+        &t.app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/storage/format/plan")
+            .header(header::AUTHORIZATION, format!("Bearer {raw}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-nastra-csrf", "guessed")
+            .body(Body::from(
+                serde_json::json!({
+                    "device": "/dev/sdb1",
+                    "fstype": "ext4",
+                    "confirm": "sdb1"
+                })
+                .to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn format_refuses_mounted_readonly_small_and_asleep_devices() {
     // Mounted device: 409.
     let t = app().await;
@@ -4902,4 +4989,919 @@ async fn tls_certificates_issue_download_regenerate_import_and_toggle() {
         read_json(resp).await["certificate"]["source"],
         "self_signed"
     );
+}
+
+// --- sessions ----------------------------------------------------------------
+
+#[tokio::test]
+async fn session_list_marks_current_and_revokes_other_sessions() {
+    let t = app().await;
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    let anon = send(
+        &t.app,
+        request(Method::GET, "/api/v1/auth/sessions", "", None),
+    )
+    .await;
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    // A second sign-in of the same account creates a second session.
+    let (second, _second_csrf) = login(&t.app, "admin", "test-password", None).await;
+    let _ = second;
+
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/auth/sessions", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    let sessions = json["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2);
+    let current: Vec<&serde_json::Value> = sessions
+        .iter()
+        .filter(|s| s["current"].as_bool().unwrap_or(false))
+        .collect();
+    assert_eq!(current.len(), 1, "exactly one session is marked current");
+    assert!(sessions.iter().all(|s| s["created_at"].is_u64()));
+
+    // Revoking the other session succeeds with 204 and removes it.
+    let other = sessions
+        .iter()
+        .find(|s| !s["current"].as_bool().unwrap_or(false))
+        .unwrap();
+    let other_id = other["id"].as_str().unwrap();
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            &format!("/api/v1/auth/sessions/{other_id}"),
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/auth/sessions", &session, Some(&csrf)),
+    )
+    .await;
+    let json = read_json(resp).await;
+    assert_eq!(json["sessions"].as_array().unwrap().len(), 1);
+
+    // The current session cannot revoke itself.
+    let self_id = json["sessions"][0]["id"].as_str().unwrap().to_string();
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            &format!("/api/v1/auth/sessions/{self_id}"),
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // Unknown ids answer 404.
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/auth/sessions/nope",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn sessions_of_one_user_are_invisible_to_another() {
+    let t = app().await;
+    let _admin = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "alice".into(),
+            password_hash: nastra_core::hash_password("alice-pass").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    let (alice_session, alice_csrf) = login(&t.app, "alice", "alice-pass", None).await;
+    // Alice lists her own sessions; revoking an admin session id 404s.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/auth/sessions",
+            &alice_session,
+            Some(&alice_csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        read_json(resp).await["sessions"].as_array().unwrap().len(),
+        1
+    );
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/auth/sessions/admin-session",
+            &alice_session,
+            Some(&alice_csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+// --- RBAC --------------------------------------------------------------------
+
+/// Log in the initializing admin and seed builtin roles/bindings (the seed
+/// runs at migration time, before the admin account exists).
+async fn admin_session(t: &TestApp) -> (String, String) {
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+    t.state.db.seed_builtin_roles().await.unwrap();
+    (session, csrf)
+}
+
+#[tokio::test]
+async fn roles_crud_respects_builtin_guards_and_permissions() {
+    let t = app().await;
+    let (session, csrf) = admin_session(&t).await;
+
+    // Ordinary users get 403 with details.required on role management.
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "viewer".into(),
+            password_hash: nastra_core::hash_password("viewer-pass").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    t.state.db.seed_builtin_roles().await.unwrap();
+    let (viewer_session, viewer_csrf) = login(&t.app, "viewer", "viewer-pass", None).await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/roles",
+            &viewer_session,
+            Some(&viewer_csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let json = read_json(resp).await;
+    assert_eq!(json["code"], "FORBIDDEN");
+    assert_eq!(
+        json["details"]["required"],
+        serde_json::json!(["users.manage"]),
+        "403 must name the missing permission"
+    );
+
+    // Builtin roles list with super_admin wildcard.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/roles", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let roles = read_json(resp).await["roles"].as_array().unwrap().clone();
+    assert_eq!(roles.len(), 4);
+    let super_admin = roles.iter().find(|r| r["id"] == "super_admin").unwrap();
+    assert_eq!(super_admin["permissions"], serde_json::json!(["*"]));
+    assert!(super_admin["is_builtin"].as_bool().unwrap());
+
+    // Unknown permission is rejected.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "name": "ops_readonly",
+                "label": "只读运维",
+                "permissions": ["logs.read", "bogus.permission"],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "UNKNOWN_PERMISSION");
+
+    // Invalid name shape.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "name": "Ops!", "label": "x" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // Create succeeds: 201 with custom_<name> id.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "name": "ops_readonly",
+                "label": "只读运维",
+                "permissions": ["system.services.read", "logs.read", "logs.read"],
+                "description": "查看服务和日志",
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let created = read_json(resp).await;
+    assert_eq!(created["id"], "custom_ops_readonly");
+    assert_eq!(
+        created["permissions"].as_array().unwrap().len(),
+        2,
+        "duplicates removed"
+    );
+
+    // Duplicate name.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "name": "ops_readonly", "label": "x" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "ROLE_NAME_TAKEN");
+
+    // Detail.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/roles/custom_ops_readonly",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(read_json(resp).await["user_count"], 0);
+
+    // Builtin: permission set and name are immutable.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PATCH,
+            "/api/v1/roles/admin",
+            &session,
+            &csrf,
+            &serde_json::json!({ "permissions": ["logs.read"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "ROLE_IMMUTABLE");
+
+    // Builtin: label/description edits are allowed.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PATCH,
+            "/api/v1/roles/admin",
+            &session,
+            &csrf,
+            &serde_json::json!({ "label": "日常管理员" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(read_json(resp).await["label"], "日常管理员");
+
+    // Custom: permissions editable.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PATCH,
+            "/api/v1/roles/custom_ops_readonly",
+            &session,
+            &csrf,
+            &serde_json::json!({ "permissions": ["logs.read"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        read_json(resp).await["permissions"],
+        serde_json::json!(["logs.read"])
+    );
+
+    // Delete builtin → ROLE_IMMUTABLE; missing → 404.
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/roles/viewer",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "ROLE_IMMUTABLE");
+    let resp = send(
+        &t.app,
+        request(Method::DELETE, "/api/v1/roles/nope", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn role_delete_blocked_while_users_are_bound() {
+    let t = app().await;
+    let (session, csrf) = admin_session(&t).await;
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "alice".into(),
+            password_hash: nastra_core::hash_password("alice-pass").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    t.state.db.seed_builtin_roles().await.unwrap();
+
+    send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "name": "backup_runner", "label": "备份" }),
+        ),
+    )
+    .await;
+    // Bind alice to the custom role.
+    send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/users/alice/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "role_ids": ["viewer", "custom_backup_runner"] }),
+        ),
+    )
+    .await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/roles/custom_backup_runner",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "ROLE_IN_USE");
+
+    // Unbind, then delete succeeds with 204.
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/users/alice/roles/custom_backup_runner",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/roles/custom_backup_runner",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn user_role_bindings_guard_self_edits_and_super_admin() {
+    let t = app().await;
+    let (session, csrf) = admin_session(&t).await;
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "alice".into(),
+            password_hash: nastra_core::hash_password("alice-pass").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    t.state.db.seed_builtin_roles().await.unwrap();
+
+    // Legacy role maps to viewer.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/users/alice/roles",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["user_id"], "alice");
+    assert_eq!(json["roles"][0]["id"], "viewer");
+
+    // Replace bindings.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/users/alice/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "role_ids": ["operator", "operator"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(read_json(resp).await["roles"].as_array().unwrap().len(), 1);
+
+    // Nobody may change their own bindings.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/users/admin/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "role_ids": ["admin"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // super_admin cannot be assigned.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/users/alice/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "role_ids": ["super_admin"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "ROLE_IMMUTABLE");
+
+    // The initializing admin must keep super_admin.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/users/admin/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "role_ids": ["admin"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Unknown role ids.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/users/alice/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "role_ids": ["nope"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(resp).await["code"], "INVALID_REQUEST");
+
+    // Revoking super_admin is refused; unbound roles 404.
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/users/alice/roles/super_admin",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(resp).await["code"], "ROLE_IMMUTABLE");
+    let resp = send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/users/alice/roles/viewer",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn permission_catalog_check_and_effective_permissions() {
+    let t = app().await;
+    let (session, csrf) = admin_session(&t).await;
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "alice".into(),
+            password_hash: nastra_core::hash_password("alice-pass").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    t.state.db.seed_builtin_roles().await.unwrap();
+    let (alice_session, alice_csrf) = login(&t.app, "alice", "alice-pass", None).await;
+
+    // Catalog grouped by domain.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/permissions", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let domains = read_json(resp).await["domains"].as_array().unwrap().clone();
+    let system = domains.iter().find(|d| d["domain"] == "system").unwrap();
+    let names: Vec<&str> = system["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"system.services.manage"));
+    assert!(names.contains(&"system.plans.execute"));
+
+    // Self check needs only a login; unknown names land in denied.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/permissions/check",
+            &alice_session,
+            &alice_csrf,
+            &serde_json::json!({ "permissions": ["logs.read", "files.write", "bogus.perm"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["allowed"], serde_json::json!(["logs.read"]));
+    assert_eq!(
+        json["denied"],
+        serde_json::json!(["files.write", "bogus.perm"])
+    );
+
+    // Checking another account needs users.manage.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/permissions/check",
+            &alice_session,
+            &alice_csrf,
+            &serde_json::json!({ "user_id": "admin", "permissions": ["logs.read"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(read_json(resp).await["code"], "FORBIDDEN");
+
+    // "me" resolves to the caller; the admin wildcard covers everything.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/permissions/check",
+            &session,
+            &csrf,
+            &serde_json::json!({ "permissions": ["users.manage", "logs.read"] }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["allowed"].as_array().unwrap().len(), 2);
+
+    // Effective permissions: viewer sees only reads; wildcard for super_admin.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/users/alice/effective-permissions",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert!(!json["wildcard"].as_bool().unwrap());
+    assert!(
+        json["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "logs.read")
+    );
+    assert!(
+        !json["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "files.write")
+    );
+    assert_eq!(json["denied_permissions"], serde_json::json!([]));
+
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/users/me/effective-permissions",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(read_json(resp).await["wildcard"].as_bool().unwrap());
+
+    // Unknown users 404.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/users/ghost/effective-permissions",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn account_list_carries_roles_and_legacy_role_mapping() {
+    let t = app().await;
+    let (session, csrf) = admin_session(&t).await;
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/auth/users", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let users = read_json(resp).await["users"].as_array().unwrap().clone();
+    let admin = users.iter().find(|u| u["username"] == "admin").unwrap();
+    assert_eq!(admin["role"], "admin");
+    assert!(
+        admin["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "super_admin")
+    );
+
+    // Ordinary users cannot list accounts.
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "bob".into(),
+            password_hash: nastra_core::hash_password("bob-pass").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    t.state.db.seed_builtin_roles().await.unwrap();
+    let (bob_session, bob_csrf) = login(&t.app, "bob", "bob-pass", None).await;
+    // Ordinary users cannot list accounts.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/auth/users",
+            &bob_session,
+            Some(&bob_csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // The legacy mapping shows up in the admin listing.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/auth/users", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let users = read_json(resp).await["users"].as_array().unwrap().clone();
+    let bob = users.iter().find(|u| u["username"] == "bob").unwrap();
+    assert_eq!(bob["role"], "user");
+    assert_eq!(bob["roles"], serde_json::json!(["viewer"]));
+}
+
+#[tokio::test]
+async fn permission_audit_records_changes_and_pages() {
+    let t = app().await;
+    let (session, csrf) = admin_session(&t).await;
+
+    // Create and delete a role; both land in the audit.
+    send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/roles",
+            &session,
+            &csrf,
+            &serde_json::json!({ "name": "audit_probe", "label": "审计" }),
+        ),
+    )
+    .await;
+    send(
+        &t.app,
+        json_request(
+            Method::PATCH,
+            "/api/v1/roles/custom_audit_probe",
+            &session,
+            &csrf,
+            &serde_json::json!({ "label": "审计2" }),
+        ),
+    )
+    .await;
+    send(
+        &t.app,
+        request(
+            Method::DELETE,
+            "/api/v1/roles/custom_audit_probe",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/audit/permissions?action=role.create",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    let items = json["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["action"], "role.create");
+    assert_eq!(items[0]["actor"], "admin");
+    assert_eq!(items[0]["result"], "ok");
+    assert!(json["next_cursor"].is_null());
+
+    // All three actions in newest-first order with cursor paging.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/audit/permissions?limit=2",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    let json = read_json(resp).await;
+    let items = json["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 2);
+    let cursor = json["next_cursor"].as_str().unwrap().to_string();
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            &format!("/api/v1/audit/permissions?limit=2&cursor={cursor}"),
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    let json = read_json(resp).await;
+    assert_eq!(json["items"].as_array().unwrap().len(), 1);
+    assert!(json["next_cursor"].is_null());
+
+    // Filter by action.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/audit/permissions?action=role.delete",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    let json = read_json(resp).await;
+    assert_eq!(json["items"].as_array().unwrap().len(), 1);
+
+    // Ordinary users cannot read the audit.
+    t.state
+        .db
+        .create_user(&NewUser {
+            username: "carol".into(),
+            password_hash: nastra_core::hash_password("carol-pass").unwrap(),
+            role: Role::User,
+            linux_user: None,
+            linux_uid: None,
+        })
+        .await
+        .unwrap();
+    t.state.db.seed_builtin_roles().await.unwrap();
+    let (carol_session, carol_csrf) = login(&t.app, "carol", "carol-pass", None).await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/audit/permissions",
+            &carol_session,
+            Some(&carol_csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
