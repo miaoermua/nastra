@@ -269,7 +269,10 @@ export interface SharePlan {
 export interface Account {
   id: string;
   username: string;
+  /** Legacy coarse role; kept for v0.1 clients (docs/api.md). */
   role: "admin" | "user" | (string & {});
+  /** RBAC role ids bound to the account (additive field, may be absent). */
+  roles?: string[];
   two_factor_enabled: boolean;
   created_at: number;
 }

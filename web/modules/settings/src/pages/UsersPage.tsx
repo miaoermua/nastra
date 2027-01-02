@@ -1,30 +1,36 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Copy, Plus } from "lucide-react";
+import { Copy, MoreHorizontal, Plus, Search, UserCog } from "lucide-react";
 import QRCode from "qrcode";
 import {
   apiErrorText,
+  invalidateMyPermissions,
   registerPasskey,
   useApiClient,
+  usePermission,
   webAuthnSupported,
   type DeviceTokenIssued,
   type DeviceTokenList,
   type Passkey,
   type PasskeyList,
+  type PermissionCatalog,
+  type Role,
+  type RoleList,
   type SessionList,
   type TwoFactorEnrollment,
   type TwoFactorStatus,
 } from "@nastra/api";
-import { Badge, Button, toast } from "@nastra/ui";
+import { Badge, Button, ConfirmDialog, DropdownMenu, Modal, toast } from "@nastra/ui";
 import { formatTimestamp } from "../format";
-import type { AccountList } from "../types";
+import type { Account, AccountList } from "../types";
 import { Empty, Loading, Row, Section, Table, Unavailable } from "../ui";
-
-const ROLES = ["admin", "user"] as const;
 
 const inputClass =
   "h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-transparent px-2 text-xs outline-none focus:border-zinc-400 dark:border-zinc-700";
+
+/** super_admin can never be assigned, removed, or rebound (docs/access.md). */
+const SUPER_ADMIN = "super_admin";
 
 /** Passkey list for the signed-in account: register, rename, delete. */
 function PasskeysPanel() {
@@ -493,15 +499,511 @@ function DeviceTokensPanel() {
   );
 }
 
+/** Multi-select checkbox group for one role family (builtin or custom). */
+function RoleCheckboxGroup({
+  label,
+  roles,
+  selected,
+  onToggle,
+}: {
+  label: string;
+  roles: Role[];
+  selected: string[];
+  onToggle: (roleId: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (roles.length === 0) return null;
+  return (
+    <fieldset className="space-y-1">
+      <legend className="text-[10px] font-medium uppercase tracking-wide text-zinc-400">
+        {label}
+      </legend>
+      {roles.map((role) => {
+        const locked = role.id === SUPER_ADMIN;
+        return (
+          <label
+            key={role.id}
+            className="flex items-center gap-2 text-xs"
+            title={role.description ?? undefined}
+          >
+            <input
+              type="checkbox"
+              checked={locked || selected.includes(role.id)}
+              disabled={locked}
+              onChange={() => onToggle(role.id)}
+            />
+            <span className="font-medium">{role.label}</span>
+            <span className="font-mono text-[10px] text-zinc-400">{role.id}</span>
+            {locked && (
+              <span className="text-[10px] text-zinc-400">
+                {t("settings.users.rolesManage.builtin")} · {SUPER_ADMIN}
+              </span>
+            )}
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/** Edit one account's role bindings: replace the whole set (docs/api.md). */
+function EditUserRolesDialog({
+  user,
+  roles,
+  open,
+  onClose,
+}: {
+  user: Account;
+  roles: Role[];
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = useState<string[]>(user.roles ?? []);
+
+  useEffect(() => {
+    if (open) setSelected(user.roles ?? []);
+  }, [open, user]);
+
+  const save = useMutation({
+    mutationFn: (roleIds: string[]) =>
+      api.post<{ user_id: string }>(`/api/v1/users/${user.id}/roles`, { role_ids: roleIds }),
+    onSuccess: () => {
+      toast.success(t("toast.success"));
+      onClose();
+      void queryClient.invalidateQueries({ queryKey: ["auth", "users"] });
+    },
+    onError: (error) => toast.error(apiErrorText(error, t)),
+  });
+
+  const builtin = roles.filter((role) => role.is_builtin);
+  const custom = roles.filter((role) => !role.is_builtin);
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("settings.users.rolesManage.editUserRoles", { username: user.username })}
+      description={t("settings.users.rolesManage.userRolesHint")}
+      size="md"
+      footer={
+        <>
+          <Button
+            size="sm"
+            disabled={save.isPending}
+            onClick={() => save.mutate(selected)}
+          >
+            {save.isPending ? t("settings.common.saving") : t("settings.users.rolesManage.saveRoles")}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onClose}>
+            {t("settings.common.cancel")}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <RoleCheckboxGroup
+          label={t("settings.users.rolesManage.builtinRoles")}
+          roles={builtin}
+          selected={selected}
+          onToggle={(roleId) =>
+            setSelected((current) =>
+              current.includes(roleId)
+                ? current.filter((id) => id !== roleId)
+                : [...current, roleId],
+            )
+          }
+        />
+        <RoleCheckboxGroup
+          label={t("settings.users.rolesManage.customRoles")}
+          roles={custom}
+          selected={selected}
+          onToggle={(roleId) =>
+            setSelected((current) =>
+              current.includes(roleId)
+                ? current.filter((id) => id !== roleId)
+                : [...current, roleId],
+            )
+          }
+        />
+      </div>
+    </Modal>
+  );
+}
+
+/** Permission multi-select grouped by domain, with a search filter. */
+function PermissionTreePicker({
+  catalog,
+  selected,
+  onChange,
+}: {
+  catalog: PermissionCatalog | undefined;
+  selected: string[];
+  onChange: (permissions: string[]) => void;
+}) {
+  const { t } = useTranslation();
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const domains = (catalog?.domains ?? [])
+    .map((domain) => ({
+      ...domain,
+      permissions: domain.permissions.filter(
+        (permission) =>
+          needle.length === 0 ||
+          permission.name.toLowerCase().includes(needle) ||
+          permission.description.toLowerCase().includes(needle),
+      ),
+    }))
+    .filter((domain) => domain.permissions.length > 0);
+
+  return (
+    <div className="space-y-2">
+      <div className="relative">
+        <Search
+          size={12}
+          strokeWidth={2}
+          className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-zinc-400"
+        />
+        <input
+          type="text"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          placeholder={t("settings.users.rolesManage.searchPlaceholder")}
+          aria-label={t("settings.users.rolesManage.searchPlaceholder")}
+          className={`${inputClass} pl-7`}
+        />
+      </div>
+      <div className="max-h-64 space-y-3 overflow-y-auto pr-1">
+        {domains.map((domain) => (
+          <fieldset key={domain.domain} className="space-y-1">
+            <legend className="text-[10px] font-medium uppercase tracking-wide text-zinc-400">
+              {domain.label}
+            </legend>
+            {domain.permissions.map((permission) => (
+              <label key={permission.name} className="flex items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={selected.includes(permission.name)}
+                  onChange={() =>
+                    onChange(
+                      selected.includes(permission.name)
+                        ? selected.filter((name) => name !== permission.name)
+                        : [...selected, permission.name],
+                    )
+                  }
+                />
+                <span className="min-w-0">
+                  <span className="font-mono">{permission.name}</span>
+                  <span className="block text-[10px] text-zinc-400">{permission.description}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        ))}
+        {domains.length === 0 && (
+          <p className="text-xs text-zinc-500">{t("settings.users.rolesManage.searchPlaceholder")}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Create or edit one role. Builtin roles only expose label/description
+ * (docs/api.md: PATCH builtin with name/permissions → ROLE_IMMUTABLE). */
+function RoleEditorModal({
+  role,
+  catalog,
+  open,
+  onClose,
+}: {
+  /** null creates a custom role. */
+  role: Role | null;
+  catalog: PermissionCatalog | undefined;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const queryClient = useQueryClient();
+  const [name, setName] = useState("");
+  const [label, setLabel] = useState("");
+  const [description, setDescription] = useState("");
+  const [permissions, setPermissions] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    setName(role?.name ?? "");
+    setLabel(role?.label ?? "");
+    setDescription(role?.description ?? "");
+    setPermissions(role && role.permissions[0] !== "*" ? role.permissions : []);
+  }, [open, role]);
+
+  const builtin = role?.is_builtin ?? false;
+  const save = useMutation({
+    mutationFn: () =>
+      role
+        ? api.patch<Role>(
+            `/api/v1/roles/${role.id}`,
+            builtin
+              ? { label: label.trim(), description: description.trim() }
+              : { label: label.trim(), description: description.trim(), permissions },
+          )
+        : api.post<Role>("/api/v1/roles", {
+            name: name.trim(),
+            label: label.trim(),
+            description: description.trim(),
+            permissions,
+          }),
+    onSuccess: () => {
+      toast.success(t("toast.success"));
+      onClose();
+      void queryClient.invalidateQueries({ queryKey: ["rbac", "roles"] });
+      invalidateMyPermissions();
+    },
+    onError: (error) => toast.error(apiErrorText(error, t)),
+  });
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={
+        role
+          ? `${t("settings.users.rolesManage.editRole")}: ${role.label}`
+          : t("settings.users.rolesManage.newRole")
+      }
+      description={t("settings.users.rolesManage.hint")}
+      size="md"
+      footer={
+        <>
+          <Button
+            size="sm"
+            disabled={save.isPending || label.trim().length === 0 || (!role && name.trim().length === 0)}
+            onClick={() => save.mutate()}
+          >
+            {save.isPending ? t("settings.common.saving") : t("settings.common.save")}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onClose}>
+            {t("settings.common.cancel")}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-xs">
+        {!role && (
+          <label className="block space-y-1">
+            <span className="text-zinc-500">{t("settings.users.rolesManage.roleName")}</span>
+            <input
+              type="text"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="ops_readonly"
+              className={inputClass}
+            />
+          </label>
+        )}
+        <label className="block space-y-1">
+          <span className="text-zinc-500">{t("settings.users.rolesManage.roleLabel")}</span>
+          <input
+            type="text"
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+            className={inputClass}
+          />
+        </label>
+        <label className="block space-y-1">
+          <span className="text-zinc-500">{t("settings.users.rolesManage.roleDescription")}</span>
+          <input
+            type="text"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            className={inputClass}
+          />
+        </label>
+        {builtin ? (
+          role && role.permissions[0] === "*" ? (
+            <p className="text-zinc-500">{t("settings.users.rolesManage.superAdminPermissions")}</p>
+          ) : (
+            <div className="space-y-1">
+              <span className="text-zinc-500">{t("settings.users.rolesManage.permissions")}</span>
+              {role && role.permissions.length > 0 ? (
+                <ul className="flex flex-wrap gap-1">
+                  {role.permissions.map((permission) => (
+                    <li key={permission}>
+                      <Badge tone="muted" className="font-mono">
+                        {permission}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-zinc-500">{t("settings.users.rolesManage.noPermissions")}</p>
+              )}
+            </div>
+          )
+        ) : (
+          <div className="space-y-1">
+            <span className="text-zinc-500">{t("settings.users.rolesManage.permissions")}</span>
+            <PermissionTreePicker catalog={catalog} selected={permissions} onChange={setPermissions} />
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** Role management: builtin roles editable in label/description only,
+ * custom roles fully editable and deletable (docs/access.md 「管理界面」). */
+function RolesPanel() {
+  const { t } = useTranslation();
+  const api = useApiClient();
+  const queryClient = useQueryClient();
+  const canManage = usePermission("users.manage");
+  const rolesQuery = useQuery({
+    queryKey: ["rbac", "roles"],
+    queryFn: ({ signal }) => api.get<RoleList>("/api/v1/roles", undefined, signal),
+    enabled: canManage,
+  });
+  const catalogQuery = useQuery({
+    queryKey: ["rbac", "permissions"],
+    queryFn: ({ signal }) =>
+      api.get<PermissionCatalog>("/api/v1/permissions", undefined, signal),
+    enabled: canManage,
+  });
+  const [editor, setEditor] = useState<{ role: Role | null } | null>(null);
+  const [deleting, setDeleting] = useState<Role | null>(null);
+
+  const remove = useMutation({
+    mutationFn: (roleId: string) => api.delete<void>(`/api/v1/roles/${roleId}`),
+    onSuccess: () => {
+      toast.success(t("toast.success"));
+      setDeleting(null);
+      void queryClient.invalidateQueries({ queryKey: ["rbac", "roles"] });
+      invalidateMyPermissions();
+    },
+    onError: (error) => toast.error(apiErrorText(error, t)),
+  });
+
+  if (!canManage) return null;
+  const roles = rolesQuery.data?.roles ?? [];
+
+  return (
+    <Section
+      title={t("settings.users.rolesManage.title")}
+      description={t("settings.users.rolesManage.hint")}
+      actions={
+        <Button size="sm" onClick={() => setEditor({ role: null })}>
+          <Plus size={14} strokeWidth={2} />
+          {t("settings.users.rolesManage.create")}
+        </Button>
+      }
+    >
+      {rolesQuery.isPending && <Loading />}
+      {rolesQuery.isError && (
+        <Unavailable error={rolesQuery.error} onRetry={() => void rolesQuery.refetch()} />
+      )}
+      {rolesQuery.data && roles.length === 0 && <Empty />}
+      {roles.length > 0 && (
+        <ul className="space-y-1.5 text-xs">
+          {roles.map((role) => (
+            <li key={role.id} className="flex flex-wrap items-center gap-2">
+              <Badge tone={role.is_builtin ? "default" : "muted"}>
+                {role.is_builtin
+                  ? t("settings.users.rolesManage.builtin")
+                  : t("settings.users.rolesManage.custom")}
+              </Badge>
+              <span className="font-medium">{role.label}</span>
+              <span className="font-mono text-[10px] text-zinc-400">{role.id}</span>
+              <span className="text-zinc-500">{role.description}</span>
+              <span className="text-[10px] text-zinc-400">
+                {t("settings.users.rolesManage.userCount", { count: role.user_count ?? 0 })}
+              </span>
+              <span className="flex-1" />
+              <DropdownMenu
+                ariaLabel={t("settings.users.rolesManage.editActions")}
+                align="end"
+                items={[
+                  {
+                    type: "action",
+                    label: t("settings.users.rolesManage.editRole"),
+                    onSelect: () => setEditor({ role }),
+                  },
+                  ...(role.is_builtin
+                    ? []
+                    : [
+                        {
+                          type: "separator" as const,
+                        },
+                        {
+                          type: "action" as const,
+                          label: t("settings.users.rolesManage.deleteRole"),
+                          danger: true,
+                          disabled: (role.user_count ?? 0) > 0,
+                          onSelect: () => setDeleting(role),
+                        },
+                      ]),
+                ]}
+                trigger={(props) => (
+                  <Button size="sm" variant="ghost" {...props}>
+                    <MoreHorizontal size={14} strokeWidth={2} />
+                  </Button>
+                )}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {editor && (
+        <RoleEditorModal
+          role={editor.role}
+          catalog={catalogQuery.data}
+          open
+          onClose={() => setEditor(null)}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          open
+          tone="danger"
+          title={t("settings.users.rolesManage.deleteRole")}
+          description={t("settings.users.rolesManage.deleteConfirm", { name: deleting.label })}
+          confirmLabel={t("settings.common.delete")}
+          cancelLabel={t("settings.common.cancel")}
+          busy={remove.isPending}
+          onConfirm={() => remove.mutate(deleting.id)}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </Section>
+  );
+}
+
 /** 用户: accounts, roles, passkeys, 2FA, sessions and device tokens. */
 export default function UsersPage() {
   const { t } = useTranslation();
   const api = useApiClient();
+  const queryClient = useQueryClient();
+  // Never hardcode role names in components: gate on the effective permission.
+  const canManage = usePermission("users.manage");
   const accounts = useQuery({
     queryKey: ["auth", "users"],
     queryFn: ({ signal }) => api.get<AccountList>("/api/v1/auth/users", undefined, signal),
   });
+  const rolesQuery = useQuery({
+    queryKey: ["rbac", "roles"],
+    queryFn: ({ signal }) => api.get<RoleList>("/api/v1/roles", undefined, signal),
+    enabled: canManage,
+  });
+  const [editingUser, setEditingUser] = useState<Account | null>(null);
   const users = accounts.data?.users ?? [];
+  const roles = useMemo(() => rolesQuery.data?.roles ?? [], [rolesQuery.data]);
+  const roleLabel = (roleId: string) =>
+    roles.find((role) => role.id === roleId)?.label ??
+    t(`settings.users.role.${roleId}`, { defaultValue: roleId });
 
   return (
     <>
@@ -517,14 +1019,25 @@ export default function UsersPage() {
             t("settings.users.col.role"),
             t("settings.users.col.twoFactor"),
             t("settings.users.col.created"),
+            ...(canManage ? [""] : []),
           ]}>
             {users.map((user) => (
               <Row key={user.id}>
                 <td className="font-mono">{user.username}</td>
                 <td>
-                  <Badge tone={user.role === "admin" ? "default" : "muted"}>
-                    {t(`settings.users.role.${user.role}`, { defaultValue: user.role })}
-                  </Badge>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(user.roles ?? [user.role]).map((roleId) => (
+                      <Badge
+                        key={roleId}
+                        tone={
+                          roleId === SUPER_ADMIN || roleId === "admin" ? "default" : "muted"
+                        }
+                        title={roleLabel(roleId)}
+                      >
+                        {roleLabel(roleId)}
+                      </Badge>
+                    ))}
+                  </div>
                 </td>
                 <td>
                   {user.two_factor_enabled
@@ -532,24 +1045,39 @@ export default function UsersPage() {
                     : t("settings.users.disabled")}
                 </td>
                 <td className="font-mono text-zinc-500">{formatTimestamp(user.created_at)}</td>
+                {canManage && (
+                  <td>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setEditingUser(user)}
+                      aria-label={t("settings.users.rolesManage.editUserRoles", {
+                        username: user.username,
+                      })}
+                    >
+                      <UserCog size={14} strokeWidth={2} />
+                    </Button>
+                  </td>
+                )}
               </Row>
             ))}
           </Table>
         )}
       </Section>
 
-      <Section title={t("settings.users.roles")} description={t("settings.users.rolesHint")}>
-        <ul className="space-y-2 text-xs">
-          {ROLES.map((role) => (
-            <li key={role} className="flex gap-3">
-              <Badge tone={role === "admin" ? "default" : "muted"}>
-                {t(`settings.users.role.${role}`)}
-              </Badge>
-              <span className="text-zinc-500">{t(`settings.users.roleHint.${role}`)}</span>
-            </li>
-          ))}
-        </ul>
-      </Section>
+      <RolesPanel />
+
+      {editingUser && (
+        <EditUserRolesDialog
+          user={editingUser}
+          roles={roles}
+          open
+          onClose={() => {
+            setEditingUser(null);
+            void queryClient.invalidateQueries({ queryKey: ["rbac", "roles"] });
+          }}
+        />
+      )}
 
       <PasskeysPanel />
       <TwoFactorPanel />

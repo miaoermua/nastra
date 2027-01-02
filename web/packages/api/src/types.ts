@@ -24,6 +24,11 @@ export const ERROR_CODES = [
   "FILE_NOT_FOUND",
   "UPLOAD_TOO_LARGE",
   "TARGET_EXISTS",
+  "NOT_FOUND",
+  "ROLE_IMMUTABLE",
+  "ROLE_NAME_TAKEN",
+  "ROLE_IN_USE",
+  "UNKNOWN_PERMISSION",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number] | (string & {});
@@ -308,6 +313,102 @@ export interface Session {
 
 export interface SessionList {
   sessions: Session[];
+}
+
+// ── RBAC (docs/api.md 「权限与角色」, docs/access.md) ──────────────────────
+
+/** One role: builtin (`is_builtin`) or custom (`custom_<name>` id). */
+export interface Role {
+  id: string;
+  name: string;
+  label: string;
+  is_builtin: boolean;
+  /** `["*"]` for super_admin (whole catalog); otherwise the bound names. */
+  permissions: string[];
+  /** Null on the wire when unset. */
+  description?: string | null;
+  /** Users bound to this role (list/detail endpoints). */
+  user_count?: number;
+  created_at?: number;
+}
+
+/** GET /api/v1/roles */
+export interface RoleList {
+  roles: Role[];
+}
+
+/** One catalog permission (`<domain>.<resource>.<action>`). */
+export interface PermissionEntry {
+  name: string;
+  resource: string;
+  action: string;
+  description: string;
+}
+
+/** GET /api/v1/permissions — the catalog grouped by domain. */
+export interface PermissionDomain {
+  domain: string;
+  label: string;
+  permissions: PermissionEntry[];
+}
+
+export interface PermissionCatalog {
+  domains: PermissionDomain[];
+}
+
+/** POST /api/v1/permissions/check body; omit `user_id` (or use `"me"`) for self. */
+export interface PermissionCheckRequest {
+  user_id?: string;
+  permissions: string[];
+}
+
+/** POST /api/v1/permissions/check response. */
+export interface PermissionCheckResult {
+  allowed: string[];
+  denied: string[];
+}
+
+/** Compact role reference inside binding and effective-permission bodies. */
+export interface UserRoleRef {
+  id: string;
+  name: string;
+  label: string;
+  is_builtin?: boolean;
+  permissions?: string[];
+}
+
+/** GET /api/v1/users/{id}/roles */
+export interface UserRoleList {
+  user_id: string;
+  roles: UserRoleRef[];
+}
+
+/** GET /api/v1/users/{id}/effective-permissions (`me` = the caller). */
+export interface EffectivePermissions {
+  user_id: string;
+  roles: Array<{ id: string; name: string; label: string }>;
+  /** true for super_admin: `permissions` is the full catalog. */
+  wildcard: boolean;
+  permissions: string[];
+  /** Reserved explicit denials; always empty in v0.2. */
+  denied_permissions: string[];
+}
+
+/** One append-only permission-audit entry. */
+export interface PermissionAuditEntry {
+  id: string;
+  at: number;
+  actor: string;
+  action: string;
+  target: string;
+  detail: Record<string, unknown>;
+  result: "ok" | "failed";
+}
+
+/** GET /api/v1/audit/permissions — cursor-paged, newest first. */
+export interface PermissionAuditPage {
+  items: PermissionAuditEntry[];
+  next_cursor?: string | null;
 }
 
 /** One device token (CLI or other client); the secret is shown once. */

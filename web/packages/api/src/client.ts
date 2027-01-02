@@ -23,6 +23,11 @@ const CSRF_COOKIE = "nastra_csrf";
 /** Header nastra-web verifies on every write (docs/api.md). */
 const CSRF_HEADER = "x-nastra-csrf";
 
+/** Window event fired when a request is rejected with FORBIDDEN; the
+ * permission hooks listen and refetch effective permissions (docs/access.md:
+ * 收到权限相关事件或 403 时失效重取). */
+export const PERMISSIONS_CHANGED_EVENT = "nastra-permissions-changed";
+
 /** Status fallback when a proxy or static host returns an error without a JSON code. */
 function fallbackCode(status: number): ErrorCode {
   switch (status) {
@@ -90,6 +95,11 @@ export class ApiClient {
     }
     if (!response.ok) {
       const body = (data ?? {}) as Partial<ApiErrorBody>;
+      // A 403 means the caller's effective permissions changed (or the first
+      // fetch raced a role change): signal the permission hooks to refetch.
+      if (body.code === "FORBIDDEN" && typeof window !== "undefined") {
+        window.dispatchEvent(new Event(PERMISSIONS_CHANGED_EVENT));
+      }
       throw new ApiError(
         body.code ?? fallbackCode(response.status),
         body.message ?? response.statusText,
