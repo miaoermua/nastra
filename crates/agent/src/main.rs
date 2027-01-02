@@ -573,14 +573,8 @@ mod tests {
     /// The UID this test process runs as (what `SO_PEERCRED`/`getpeereid`
     /// reports for its own connections).
     fn peer_uid_of_self() -> u32 {
-        #[cfg(target_os = "linux")]
-        {
-            libc::geteuid()
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            unsafe { libc::geteuid() }
-        }
+        // SAFETY: geteuid only reads this process's effective UID.
+        unsafe { libc::geteuid() }
     }
 
     /// End-to-end framing: a real socket connection speaks envelope lines in
