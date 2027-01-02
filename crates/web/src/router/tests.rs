@@ -2368,6 +2368,15 @@ async fn mount_status_requires_auth_and_is_unmanaged_on_a_dev_host() {
     .await;
     assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
 
+    // Simulate the development host deterministically: CI runners have
+    // util-linux installed, so the probe and the host are faked to report
+    // "mount command missing" and no privileges.
+    t.state
+        .set_probe(std::sync::Arc::new(FakeProbe { available: vec![] }));
+    t.state.set_mount_host(std::sync::Arc::new(
+        MockMountHost::new(Vec::new()).privileged(false),
+    ));
+
     let (session, csrf) = login(
         &t.app,
         "admin",
@@ -4322,6 +4331,17 @@ async fn power_status_requires_auth_and_is_unmanaged_on_a_dev_host() {
     )
     .await;
     assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+
+    // Simulate the development host deterministically: CI runners expose a
+    // working systemd/logind, so the power host is faked to report neither.
+    let host = MockPowerHost::new();
+    *host.capability.lock().unwrap() = nastra_platform::RebootCapability {
+        reboot_target_loaded: false,
+        poweroff_target_loaded: false,
+        logind_active: false,
+        reboot_required: false,
+    };
+    install_power_host(&t, std::sync::Arc::new(host));
 
     let (session, csrf) = login(
         &t.app,
