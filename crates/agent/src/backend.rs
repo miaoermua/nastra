@@ -292,42 +292,108 @@ impl SystemdBackend for ZbusSystemdBackend {
 
     async fn list_units(&self) -> Result<Vec<ServiceUnit>, BackendError> {
         let message = self.call_manager("ListUnits", &()).await?;
-        // The D-Bus reply type from `ListUnits` (systemd 257): nine columns
-        // per unit. Older systemd (≤255) returned eight (`soss ssu o`); the
-        // extra `s` after the unit path is the unit-file state, and the job
-        // columns moved. We only need name, description, load/active/sub.
-        #[allow(clippy::type_complexity)]
-        let rows: Vec<(
-            String,                          // unit name
-            zbus::zvariant::OwnedObjectPath, // unit object path
-            String,                          // unit-file state (new in 257, unused)
-            String,                          // description
-            String,                          // load state
-            String,                          // active state
-            String,                          // sub state
-            u32,                             // job id
-            zbus::zvariant::OwnedObjectPath, // job object path
-        )> = message
-            .body()
-            .deserialize()
-            .map_err(|e| BackendError::Failed(format!("ListUnits reply: {e}")))?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(name, _path, _file_state, description, load, active, sub, _job_id, _job_path)| {
-                    ServiceUnit {
-                        name,
-                        description,
-                        active_state: active,
-                        sub_state: sub,
-                        load_state: load,
-                        // ListUnits does not carry unit-file state; a status
-                        // read fills `enabled` precisely.
-                        enabled: false,
-                    }
-                },
-            )
-            .collect())
+        // `ListUnits` replies with one struct per unit; the column layout
+        // differs between systemd versions, so pick the deserializer from the
+        // signature the bus actually sent instead of assuming one shape.
+        //   systemd 257: a(ssssssouso) — name, description, load, active, sub,
+        //                following, unit path, job id, job type, job path
+        // Older (what the previous code assumed): a(sosssssuo) — name, unit
+        // path, unit-file state, description, load, active, sub, job id, job
+        // path. Only name/description/load/active/sub are used.
+        let signature = message.body().signature().to_string();
+        match signature.as_str() {
+            "a(ssssssouso)" => {
+                #[allow(clippy::type_complexity)]
+                let rows: Vec<(
+                    String,                          // unit name
+                    String,                          // description
+                    String,                          // load state
+                    String,                          // active state
+                    String,                          // sub state
+                    String,                          // following unit (unused)
+                    zbus::zvariant::OwnedObjectPath, // unit object path
+                    u32,                             // job id
+                    String,                          // job type
+                    zbus::zvariant::OwnedObjectPath, // job object path
+                )> = message
+                    .body()
+                    .deserialize()
+                    .map_err(|e| BackendError::Failed(format!("ListUnits reply: {e}")))?;
+                Ok(rows
+                    .into_iter()
+                    .map(
+                        |(
+                            name,
+                            description,
+                            load,
+                            active,
+                            sub,
+                            _following,
+                            _path,
+                            _job_id,
+                            _job_type,
+                            _job_path,
+                        )| {
+                            ServiceUnit {
+                                name,
+                                description,
+                                active_state: active,
+                                sub_state: sub,
+                                load_state: load,
+                                // ListUnits does not carry unit-file state; a
+                                // status read fills `enabled` precisely.
+                                enabled: false,
+                            }
+                        },
+                    )
+                    .collect())
+            }
+            "a(sosssssuo)" => {
+                #[allow(clippy::type_complexity)]
+                let rows: Vec<(
+                    String,                          // unit name
+                    zbus::zvariant::OwnedObjectPath, // unit object path
+                    String,                          // unit-file state
+                    String,                          // description
+                    String,                          // load state
+                    String,                          // active state
+                    String,                          // sub state
+                    u32,                             // job id
+                    zbus::zvariant::OwnedObjectPath, // job object path
+                )> = message
+                    .body()
+                    .deserialize()
+                    .map_err(|e| BackendError::Failed(format!("ListUnits reply: {e}")))?;
+                Ok(rows
+                    .into_iter()
+                    .map(
+                        |(
+                            name,
+                            _path,
+                            _file_state,
+                            description,
+                            load,
+                            active,
+                            sub,
+                            _job_id,
+                            _job_path,
+                        )| {
+                            ServiceUnit {
+                                name,
+                                description,
+                                active_state: active,
+                                sub_state: sub,
+                                load_state: load,
+                                enabled: false,
+                            }
+                        },
+                    )
+                    .collect())
+            }
+            other => Err(BackendError::Failed(format!(
+                "ListUnits reply: unexpected signature {other}"
+            ))),
+        }
     }
 
     async fn get_unit_status(&self, name: &str) -> Result<ServiceUnit, BackendError> {
