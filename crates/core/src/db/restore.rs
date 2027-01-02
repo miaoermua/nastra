@@ -1,4 +1,4 @@
-//! Offline database restore (`docs/backup-plan.md` "恢复").
+//! Offline database restore (`docs/features.md` "恢复").
 //!
 //! Restore is the destructive counterpart of backup: `plan` pre-checks a
 //! backup file (fingerprint, validity, schema version, target state) and

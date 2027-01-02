@@ -7,7 +7,7 @@
 //! The policy arrives over the agent socket (`SetDiskSleep`) and is also
 //! persisted to a small JSON file so the agent restores it on startup; the
 //! web layer writes that file whenever the policy changes (B9 in
-//! docs/security/privileged-operations.md).
+//! docs/features.md).
 
 use nastra_platform::{SystemRunner, list_physical_disks, sleep_disk};
 use serde::{Deserialize, Serialize};

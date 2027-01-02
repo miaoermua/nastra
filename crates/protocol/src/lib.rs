@@ -315,7 +315,7 @@ pub fn is_valid_unit_name(name: &str) -> bool {
 
 /// Agent IPC protocol major version.
 ///
-/// Major 2 (P2 of docs/privileged-architecture-plan.md) enforces the
+/// Major 2 (P2 of docs/features.md) enforces the
 /// handshake: the agent refuses any envelope whose major differs, and a
 /// failed handshake closes the connection without executing anything.
 /// Bumping the major is a wire-breaking change (new enforced fields, new

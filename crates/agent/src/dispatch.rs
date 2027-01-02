@@ -3,7 +3,7 @@
 //! The agent never trusts the caller: every [`AgentRequest`] is re-validated
 //! here before anything runs, through one unified validation layer split into
 //! **Device**, **Mountpoint** and **Filesystem** validators that Mount and
-//! Format reuse (docs/privileged-architecture-plan.md P2-A):
+//! Format reuse (docs/features.md):
 //!
 //! - a `/dev/` prefix is not identity — the node is resolved through symlinks
 //!   and confirmed to be a real block device with sysfs major/minor numbers;

@@ -1,10 +1,10 @@
-//! Database backups (`docs/backup-plan.md`).
+//! Database backups (`docs/features.md`).
 //!
 //! Every backup is a consistent snapshot produced by `VACUUM INTO` into a
 //! temporary file next to the destination, verified by reopening it, then
 //! atomically renamed into place; a failed backup is removed and never
 //! touches existing backups. Files live under `<data_dir>/backups/` in
-//! per-kind subdirectories with per-kind retention (`docs/backup-plan.md`
+//! per-kind subdirectories with per-kind retention (`docs/features.md`
 //! "保留策略"): `daily/` keeps the newest 7, `pre-migration/` the newest 10,
 //! `pre-restore/` the newest 5. Manual `nastra admin backup` writes into
 //! `daily/` under its own prefix and shares the daily retention.
@@ -28,7 +28,7 @@ pub const MANUAL_PREFIX: &str = "nastra-manual-";
 pub const PRE_MIGRATION_PREFIX: &str = "nastra-pre-migration-";
 pub const PRE_RESTORE_PREFIX: &str = "nastra-pre-restore-";
 
-/// How many validated backups of each kind are kept (`docs/backup-plan.md`).
+/// How many validated backups of each kind are kept (`docs/features.md`).
 /// Manual backups live in `daily/` and share the daily retention.
 pub const DAILY_RETENTION: usize = 7;
 pub const PRE_MIGRATION_RETENTION: usize = 10;

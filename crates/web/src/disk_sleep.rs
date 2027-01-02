@@ -6,7 +6,7 @@
 //! router pushes it to `nastra-agent` over the IPC socket, and the agent runs
 //! the idle watcher (whole-disk counters in `/proc/diskstats`, standby via
 //! `smartctl -s standby,now`) and restores the policy on startup from the
-//! file the agent itself persists (B9, docs/security/privileged-operations.md).
+//! file the agent itself persists (B9, docs/features.md).
 //! This module keeps the config shape, validation and the database plumbing.
 
 use nastra_core::db::{Db, DbError};

@@ -4,7 +4,7 @@
 
 用 Rust 编写的模块化 Linux NAS 桌面。装在你已有的 Linux 上，不接管系统，每个模块都可以关掉或换成别的软件。
 
-> **状态：设计阶段。** 目前只有文档，还没有可运行的程序。
+> **状态：v0.2 开发中。** 已有可运行的程序与 deb 包；已实现的能力见[功能](docs/features.md)，未完成的计划见[计划](docs/plan.md)。
 
 Nastra = NAS + Strata（层）。
 
@@ -24,6 +24,8 @@ Nastra = NAS + Strata（层）。
 ## 文档
 
 - [架构](docs/architecture.md)
+- [功能](docs/features.md)
+- [计划](docs/plan.md)
 - [依赖策略](docs/dependencies.md)
 - [模块与 Provider](docs/modules.md)
 - [API 约定](docs/api.md)
@@ -35,7 +37,6 @@ Nastra = NAS + Strata（层）。
 - [安装、升级与卸载](docs/setup.md)
 - [配置布局](docs/config.md)
 - [致谢与参考来源](docs/acknowledgments.md)
-- [路线图](docs/roadmap.md)
 - [协作方式](CONTRIBUTING.md)
 
 ## 许可证

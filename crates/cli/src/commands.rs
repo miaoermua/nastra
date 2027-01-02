@@ -113,7 +113,7 @@ pub enum AdminCommands {
     Export {
         path: PathBuf,
     },
-    /// Offline database restore (docs/backup-plan.md).
+    /// Offline database restore (docs/features.md).
     Restore {
         #[command(subcommand)]
         command: RestoreCommands,
@@ -461,7 +461,7 @@ fn backup_admin_command(
 }
 
 /// `nastra admin restore plan <file>` / `nastra admin restore apply`:
-/// offline restore (docs/backup-plan.md). Plan pre-checks the backup file
+/// offline restore (docs/features.md). Plan pre-checks the backup file
 /// and stores the plan next to the database; apply re-checks the fingerprint,
 /// backs the current database up as `pre-restore-*`, swaps the backup in
 /// atomically, health-checks the result, and puts the old database back on

@@ -427,7 +427,7 @@ fn write_boost(sys_root: &Path, enabled: bool) -> Result<(), PowerError> {
 }
 
 /// **Privileged:** writes sysfs and needs root. Executed by `nastra-agent`
-/// over its socket (P2: B8 migrated, docs/security/privileged-operations.md);
+/// over its socket (P2: B8 migrated, docs/features.md);
 /// `nastra-web` runs unprivileged and never calls this directly.
 ///
 /// Apply a CPU power update to every cpufreq policy, then return the freshly
@@ -680,7 +680,7 @@ pub fn disk_power_status(runner: &dyn CommandRunner, device: &str) -> DiskPowerS
 
 /// **Privileged:** touches device power state and needs root. Executed by
 /// `nastra-agent` over its socket (P2: B9 migrated; the agent owns the idle
-/// watcher, docs/security/privileged-operations.md); `nastra-web` runs
+/// watcher, docs/features.md); `nastra-web` runs
 /// unprivileged and never calls this directly.
 ///
 /// Put one disk into immediate standby (`smartctl -s standby,now`).
