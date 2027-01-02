@@ -8,15 +8,15 @@ const resources = {
   zh: {
     translation: {
       nav: {
-        quickstart: "快速开始",
+        welcome: "欢迎中心",
         monitor: "资源监视器",
         services: "服务",
         logs: "日志",
         files: "文件",
         settings: "设置",
       },
-      quickstart: {
-        title: "快速开始",
+      welcome: {
+        title: "欢迎中心",
         views: { welcome: "欢迎", changelog: "版本变更" },
         slogan: "面向 agent 时代的个人 nas 开源存算方案",
         intro:
@@ -26,9 +26,9 @@ const resources = {
         system: "系统",
         kernel: "内核",
         quickLinks: "常用入口",
-        links: { monitor: "资源监视器", files: "文件", logs: "日志", desktop: "桌面与外观" },
+        links: { monitor: "资源监视器", files: "文件", logs: "日志", appearance: "外观设置" },
         openChangelog: "查看版本变更",
-        autoOpen: "启动时自动打开快速开始",
+        autoOpen: "启动时自动打开欢迎中心",
         autoOpenHint: "关闭后，桌面启动时不再自动弹出这个窗口。",
         loading: "正在读取 GitHub Releases…",
         error: "无法读取 GitHub Releases",
@@ -125,17 +125,8 @@ const resources = {
         label: "用户菜单",
         account: "账户",
         role: "管理员",
-        language: "语言",
-        theme: "主题",
-        light: "浅色",
-        dark: "深色",
-        system: "跟随系统",
-        wallpaper: "壁纸…",
-        resetLayout: "重置布局",
+        appearance: "外观设置",
         logout: "锁定 / 退出登录",
-        windowMode: "窗口模式",
-        windowClassic: "经典",
-        windowModern: "现代",
       },
       resourcemonitor: {
         title: "资源监视器",
@@ -343,7 +334,7 @@ const resources = {
       files: { title: "文件", placeholder: "文件浏览尚未实现。允许目录由管理员在设置中配置。" },
       settings: {
         title: "设置",
-        nav: { overview: "概览", storage: "存储", shares: "共享", network: "网络", power: "电源管理", users: "用户", apps: "应用", desktop: "桌面" },
+        nav: { overview: "概览", system: "系统", storage: "存储", shares: "共享", network: "网络", power: "电源管理", users: "用户", apps: "应用", appearance: "外观" },
         common: {
           loading: "加载中…",
           unavailable: "暂不可用",
@@ -372,6 +363,7 @@ const resources = {
             power: { title: "电源管理", description: "电源模式、CPU 调频、磁盘休眠与重启关机" },
             users: { title: "用户", description: "账号、Passkey、2FA 与设备令牌" },
             apps: { title: "应用", description: "模块开关、桌面快捷方式与小组件" },
+            appearance: { title: "外观", description: "语言、主题、窗口样式与壁纸" },
           },
         },
         storage: {
@@ -714,9 +706,28 @@ const resources = {
           toggleWidget: "显示 {{name}} 小组件",
           col: { service: "服务", state: "状态" },
         },
-        desktop: {
-          title: "桌面",
-          hint: "外观默认跟随系统主题；壁纸不区分浅色/深色，修改即时生效并保存在本机。",
+        appearance: {
+          title: "外观",
+          hint: "管理界面语言、主题与窗口样式、壁纸及布局操作。修改即时生效并保存在本机。",
+          language: {
+            title: "语言",
+            zh: "简体中文",
+            en: "English",
+          },
+          theme: {
+            title: "主题模式",
+            hint: "选择浅色、深色，或跟随系统外观。",
+            light: "浅色",
+            dark: "深色",
+            system: "跟随系统",
+          },
+          actions: {
+            title: "其他操作",
+            resetLayout: "重置布局",
+            confirmReset: "确定要恢复默认桌面图标、任务栏和窗口布局吗？",
+            resetDone: "布局已重置",
+            power: "重启与关机",
+          },
           windowMode: {
             title: "窗口模式",
             hint: "两种都是习惯布局，共用同一套主题，只有标题栏不同。",
@@ -782,15 +793,15 @@ const resources = {
   en: {
     translation: {
       nav: {
-        quickstart: "Quick start",
+        welcome: "Welcome Center",
         monitor: "Resource monitor",
         services: "Services",
         logs: "Logs",
         files: "Files",
         settings: "Settings",
       },
-      quickstart: {
-        title: "Quick start",
+      welcome: {
+        title: "Welcome Center",
         views: { welcome: "Welcome", changelog: "Changelog" },
         slogan: "面向 agent 时代的个人 nas 开源存算方案",
         intro:
@@ -800,9 +811,9 @@ const resources = {
         system: "System",
         kernel: "Kernel",
         quickLinks: "Quick links",
-        links: { monitor: "Resource monitor", files: "Files", logs: "Logs", desktop: "Desktop & appearance" },
+        links: { monitor: "Resource monitor", files: "Files", logs: "Logs", appearance: "Appearance settings" },
         openChangelog: "View changelog",
-        autoOpen: "Open quick start at startup",
+        autoOpen: "Open Welcome Center at startup",
         autoOpenHint: "When off, the desktop no longer opens this window by itself.",
         loading: "Loading GitHub releases…",
         error: "Cannot read GitHub releases",
@@ -899,17 +910,8 @@ const resources = {
         label: "User menu",
         account: "Account",
         role: "Admin",
-        language: "Language",
-        theme: "Theme",
-        light: "Light",
-        dark: "Dark",
-        system: "System",
-        wallpaper: "Wallpaper…",
-        resetLayout: "Reset layout",
+        appearance: "Appearance settings",
         logout: "Lock / sign out",
-        windowMode: "Window mode",
-        windowClassic: "Classic",
-        windowModern: "Modern",
       },
       resourcemonitor: {
         title: "Resource monitor",
@@ -1117,7 +1119,7 @@ const resources = {
       files: { title: "Files", placeholder: "File browsing is not implemented yet. Allowed directories are configured by the admin in Settings." },
       settings: {
         title: "Settings",
-        nav: { overview: "Overview", storage: "Storage", shares: "Shares", network: "Network", power: "Power", users: "Users", apps: "Apps", desktop: "Desktop" },
+        nav: { overview: "Overview", system: "System", storage: "Storage", shares: "Shares", network: "Network", power: "Power", users: "Users", apps: "Apps", appearance: "Appearance" },
         common: {
           loading: "Loading…",
           unavailable: "Unavailable",
@@ -1146,6 +1148,7 @@ const resources = {
             power: { title: "Power", description: "Power profiles, CPU frequency, disk sleep and reboot/shutdown" },
             users: { title: "Users", description: "Accounts, passkeys, 2FA and device tokens" },
             apps: { title: "Apps", description: "Modules, desktop shortcuts and widgets" },
+            appearance: { title: "Appearance", description: "Language, theme, window style and wallpaper" },
           },
         },
         storage: {
@@ -1490,9 +1493,28 @@ const resources = {
           toggleWidget: "Show the {{name}} widget",
           col: { service: "Service", state: "State" },
         },
-        desktop: {
-          title: "Desktop",
-          hint: "Appearance follows the system theme by default; one wallpaper applies to both light and dark themes. Changes save on this device immediately.",
+        appearance: {
+          title: "Appearance",
+          hint: "Manage the interface language, theme and window style, wallpaper, and layout actions. Changes save on this device immediately.",
+          language: {
+            title: "Language",
+            zh: "简体中文",
+            en: "English",
+          },
+          theme: {
+            title: "Theme mode",
+            hint: "Choose light, dark, or follow the system appearance.",
+            light: "Light",
+            dark: "Dark",
+            system: "Follow system",
+          },
+          actions: {
+            title: "Other actions",
+            resetLayout: "Reset layout",
+            confirmReset: "Restore the default desktop icons, taskbar, and window layout?",
+            resetDone: "Layout reset",
+            power: "Restart and shut down",
+          },
           windowMode: {
             title: "Window mode",
             hint: "Both are familiar layouts sharing one theme; only the titlebar differs.",

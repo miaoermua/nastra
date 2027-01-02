@@ -22,27 +22,27 @@ import {
   type GitHubRelease,
 } from "../hooks/useGitHubReleases";
 import {
-  QUICK_START_VIEWS,
-  useQuickStartStore,
-  type QuickStartView,
-} from "../stores/useQuickStartStore";
+  WELCOME_VIEWS,
+  useWelcomeStore,
+  type WelcomeView,
+} from "../stores/useWelcomeStore";
 
-const VIEW_ICONS: Record<QuickStartView, LucideIcon> = {
+const VIEW_ICONS: Record<WelcomeView, LucideIcon> = {
   welcome: Sparkles,
   changelog: History,
 };
 
 const LINK_CLASS = "text-[var(--nastra-color-accent)] hover:underline";
 
-/** Quick start sidebar navigation, rendered on the window chrome via AppWindow nav. */
-export function QuickStartNav() {
+/** Welcome Center navigation, rendered in the window chrome via AppWindow nav. */
+export function WelcomeNav() {
   const { t } = useTranslation();
-  const view = useQuickStartStore((state) => state.view);
-  const setView = useQuickStartStore((state) => state.setView);
+  const view = useWelcomeStore((state) => state.view);
+  const setView = useWelcomeStore((state) => state.setView);
 
   return (
-    <SidebarNav aria-label={t("quickstart.title")}>
-      {QUICK_START_VIEWS.map((id) => {
+    <SidebarNav aria-label={t("welcome.title")}>
+      {WELCOME_VIEWS.map((id) => {
         const Icon = VIEW_ICONS[id];
         const active = view === id;
         return (
@@ -54,7 +54,7 @@ export function QuickStartNav() {
             onClick={() => setView(id)}
           >
             <Icon size={15} strokeWidth={2} className="shrink-0" />
-            <span className="truncate">{t(`quickstart.views.${id}`)}</span>
+            <span className="truncate">{t(`welcome.views.${id}`)}</span>
           </button>
         );
       })}
@@ -65,9 +65,9 @@ export function QuickStartNav() {
 function WelcomeView() {
   const { t } = useTranslation();
   const api = useApiClient();
-  const autoOpen = useQuickStartStore((state) => state.autoOpen);
-  const setAutoOpen = useQuickStartStore((state) => state.setAutoOpen);
-  const setView = useQuickStartStore((state) => state.setView);
+  const autoOpen = useWelcomeStore((state) => state.autoOpen);
+  const setAutoOpen = useWelcomeStore((state) => state.setAutoOpen);
+  const setView = useWelcomeStore((state) => state.setView);
   const { openApp, openSettings } = useAppActions();
   const system = useQuery({
     queryKey: ["system"],
@@ -77,19 +77,19 @@ function WelcomeView() {
 
   const info = system.data;
   const rows: Array<[string, string]> = [
-    [t("quickstart.host"), info?.hostname ?? "—"],
-    [t("quickstart.version"), info?.nastra_version ?? "—"],
-    [t("quickstart.system"), info?.distro ?? "—"],
-    [t("quickstart.kernel"), info?.kernel ?? "—"],
+    [t("welcome.host"), info?.hostname ?? "—"],
+    [t("welcome.version"), info?.nastra_version ?? "—"],
+    [t("welcome.system"), info?.distro ?? "—"],
+    [t("welcome.kernel"), info?.kernel ?? "—"],
   ];
   const links: Array<{ key: string; label: string; onSelect: () => void }> = [
-    { key: "monitor", label: t("quickstart.links.monitor"), onSelect: () => openApp("monitor") },
-    { key: "files", label: t("quickstart.links.files"), onSelect: () => openApp("files") },
-    { key: "logs", label: t("quickstart.links.logs"), onSelect: () => openApp("logs") },
+    { key: "monitor", label: t("welcome.links.monitor"), onSelect: () => openApp("monitor") },
+    { key: "files", label: t("welcome.links.files"), onSelect: () => openApp("files") },
+    { key: "logs", label: t("welcome.links.logs"), onSelect: () => openApp("logs") },
     {
-      key: "desktop",
-      label: t("quickstart.links.desktop"),
-      onSelect: () => openSettings("desktop"),
+      key: "appearance",
+      label: t("welcome.links.appearance"),
+      onSelect: () => openSettings("appearance"),
     },
   ];
 
@@ -97,12 +97,12 @@ function WelcomeView() {
     <div className="flex-1 space-y-3 overflow-auto p-1">
       <Card>
         <CardBody className="space-y-2 p-4">
-          <p className="text-sm font-semibold">{t("quickstart.slogan")}</p>
-          <p className="text-xs leading-relaxed text-nui-text-muted">{t("quickstart.intro")}</p>
+          <p className="text-sm font-semibold">{t("welcome.slogan")}</p>
+          <p className="text-xs leading-relaxed text-nui-text-muted">{t("welcome.intro")}</p>
           <div className="pt-1">
             <Button size="sm" variant="secondary" onClick={() => setView("changelog")}>
               <History size={14} strokeWidth={2} />
-              {t("quickstart.openChangelog")}
+              {t("welcome.openChangelog")}
             </Button>
           </div>
         </CardBody>
@@ -110,7 +110,7 @@ function WelcomeView() {
 
       <Card>
         <CardHeader>
-          <h3 className="text-sm font-semibold">{t("quickstart.host")}</h3>
+          <h3 className="text-sm font-semibold">{t("welcome.host")}</h3>
         </CardHeader>
         <CardBody className="p-3 text-xs">
           {system.isPending && <LoadingState compact />}
@@ -137,7 +137,7 @@ function WelcomeView() {
 
       <Card>
         <CardHeader>
-          <h3 className="text-sm font-semibold">{t("quickstart.quickLinks")}</h3>
+          <h3 className="text-sm font-semibold">{t("welcome.quickLinks")}</h3>
         </CardHeader>
         <CardBody className="flex flex-wrap gap-2 p-3">
           {links.map((link) => (
@@ -151,13 +151,13 @@ function WelcomeView() {
       <Card>
         <CardBody className="flex items-start justify-between gap-3 p-3 text-xs">
           <div className="min-w-0">
-            <p className="font-medium">{t("quickstart.autoOpen")}</p>
-            <p className="text-nui-text-muted">{t("quickstart.autoOpenHint")}</p>
+            <p className="font-medium">{t("welcome.autoOpen")}</p>
+            <p className="text-nui-text-muted">{t("welcome.autoOpenHint")}</p>
           </div>
           <Switch
             checked={autoOpen}
             onChange={setAutoOpen}
-            label={t("quickstart.autoOpen")}
+            label={t("welcome.autoOpen")}
           />
         </CardBody>
       </Card>
@@ -324,12 +324,12 @@ function ReleaseCard({ release }: { release: GitHubRelease }) {
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="truncate text-sm font-semibold">{title}</h3>
             {release.prerelease && (
-              <Badge tone="warning">{t("quickstart.prerelease")}</Badge>
+              <Badge tone="warning">{t("welcome.prerelease")}</Badge>
             )}
           </div>
           <p className="mt-0.5 text-[11px] text-nui-text-muted">
             <span className="font-mono">{release.tag_name}</span>
-            {date ? ` · ${t("quickstart.published")} ${date}` : ""}
+            {date ? ` · ${t("welcome.published")} ${date}` : ""}
           </p>
         </div>
         <a
@@ -338,7 +338,7 @@ function ReleaseCard({ release }: { release: GitHubRelease }) {
           rel="noreferrer noopener"
           className={`inline-flex shrink-0 items-center gap-1 text-[11px] ${LINK_CLASS}`}
         >
-          {t("quickstart.viewOnGitHub")}
+          {t("welcome.viewOnGitHub")}
           <ExternalLink size={12} strokeWidth={2} />
         </a>
       </CardHeader>
@@ -346,7 +346,7 @@ function ReleaseCard({ release }: { release: GitHubRelease }) {
         {release.body?.trim() ? (
           <ReleaseNotes body={release.body} />
         ) : (
-          <p className="text-xs text-nui-text-muted">{t("quickstart.noNotes")}</p>
+          <p className="text-xs text-nui-text-muted">{t("welcome.noNotes")}</p>
         )}
       </CardBody>
     </Card>
@@ -361,7 +361,7 @@ function ChangelogView() {
   if (query.isPending) {
     return (
       <div className="flex-1 overflow-auto p-1">
-        <LoadingState compact label={t("quickstart.loading")} />
+        <LoadingState compact label={t("welcome.loading")} />
       </div>
     );
   }
@@ -382,7 +382,7 @@ function ChangelogView() {
             rel="noreferrer noopener"
             className={`inline-flex items-center gap-1 text-xs ${LINK_CLASS}`}
           >
-            {t("quickstart.viewOnGitHub")}
+            {t("welcome.viewOnGitHub")}
             <ExternalLink size={12} strokeWidth={2} />
           </a>
         </div>
@@ -393,15 +393,15 @@ function ChangelogView() {
   if (releases.length === 0) {
     return (
       <div className="flex-1 space-y-2 overflow-auto p-1">
-        <p className="py-2 text-xs">{t("quickstart.empty")}</p>
-        <p className="text-xs text-nui-text-muted">{t("quickstart.emptyHint")}</p>
+        <p className="py-2 text-xs">{t("welcome.empty")}</p>
+        <p className="text-xs text-nui-text-muted">{t("welcome.emptyHint")}</p>
         <a
           href={RELEASES_PAGE_URL}
           target="_blank"
           rel="noreferrer noopener"
           className={`inline-flex items-center gap-1 text-xs ${LINK_CLASS}`}
         >
-          {t("quickstart.viewOnGitHub")}
+          {t("welcome.viewOnGitHub")}
           <ExternalLink size={12} strokeWidth={2} />
         </a>
       </div>
@@ -418,13 +418,13 @@ function ChangelogView() {
 }
 
 /**
- * Quick start app (`/app/quickstart`): the first window the desktop opens by
+ * Welcome Center (`/app/welcome`): the first window the desktop opens by
  * itself. Two sidebar views — 欢迎 (what Nastra is, this host, quick links,
  * the "open at startup" switch) and 版本变更 (GitHub releases of the Nastra
  * repository). The changelog is only fetched while that view is open.
  */
-export function QuickStartPage() {
-  const view = useQuickStartStore((state) => state.view);
+export function WelcomePage() {
+  const view = useWelcomeStore((state) => state.view);
   return (
     <div className="flex h-full min-h-0 flex-col">
       {view === "welcome" ? <WelcomeView /> : <ChangelogView />}

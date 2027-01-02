@@ -15,7 +15,6 @@ import {
   type ModuleKey,
   type OpenMode,
   type PersistedState,
-  type ThemePreference,
   type WidgetId,
   type WindowState,
 } from "./persist";
@@ -60,8 +59,7 @@ interface ShellState extends PersistedState {
   togglePinned: (id: string) => void;
   setPinnedOrder: (ids: string[]) => void;
 
-  /* Top bar / UI */
-  setTheme: (theme: ThemePreference) => void;
+  /* UI mirrors */
   setMirroredWallpaper: (config: WallpaperConfig) => void;
   resetLayout: () => void;
 }
@@ -305,9 +303,6 @@ export const useShellStore = create<ShellState>()(
           taskbar: { ...state.taskbar, order: ids },
         })),
 
-      setTheme: (theme) =>
-        set((state) => ({ ui: { ...state.ui, theme } })),
-
       setMirroredWallpaper: (config) =>
         set((state) => {
           const same = (a: WallpaperConfig | undefined) =>
@@ -359,7 +354,11 @@ export const useShellStore = create<ShellState>()(
         // The old shell-owned "dashboard" (概览) app was replaced by the
         // standalone resource monitor ("monitor"). Map stored references so
         // existing layouts keep working; drop entries we no longer know.
-        const migrateId = (id: string): string => (id === "dashboard" ? "monitor" : id);
+        const migrateId = (id: string): string => {
+          if (id === "dashboard") return "monitor";
+          if (id === "quickstart") return "welcome";
+          return id;
+        };
         const validKey = (id: string): id is ModuleKey =>
           (MODULE_KEYS as readonly string[]).includes(id);
         const migrateIds = (ids: string[] | undefined, fallback: string[]): string[] => {
@@ -379,7 +378,7 @@ export const useShellStore = create<ShellState>()(
           return { ...icon, id };
         });
         // Apps added after this layout was stored (the standalone resource
-        // monitor, quick start) get a visible desktop icon.
+        // monitor, Welcome Center) get a visible desktop icon.
         for (const key of MODULE_KEYS) {
           if (!icons.some((icon) => icon.id === key)) {
             icons.push({ id: key, hidden: false });

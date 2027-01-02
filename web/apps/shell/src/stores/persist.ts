@@ -3,14 +3,15 @@ import type { WallpaperConfig } from "@nastra/settings/store";
 /**
  * Shell persistence schema, v2 (docs/design.md "持久化"). Stored in
  * localStorage under `nastra.windows`; the wallpaper slots themselves still
- * live in `settings.desktop.wallpaper` (nastra.settings) and `desktop.wallpaper`
- * / `ui.wallpaper` here mirror the active config for completeness.
+ * live in `settings.appearance.wallpaper` (nastra.settings) and `desktop.wallpaper`
+ * / `ui.wallpaper` here mirror the active config for completeness. `ui.theme` is
+ * retained only for migration from older shell versions.
  */
 export const SHELL_STORAGE_KEY = "nastra.windows";
 export const PERSIST_VERSION = 2;
 
 export type ModuleKey =
-  | "quickstart"
+  | "welcome"
   | "monitor"
   | "services"
   | "logs"
@@ -18,13 +19,13 @@ export type ModuleKey =
   | "settings";
 
 /**
- * Built-in shell apps, in desktop order. Quick start is the first entry and
+ * Built-in shell apps, in desktop order. Welcome Center is the first entry and
  * opens by itself when the desktop loads; the resource monitor is a
  * standalone app and the old "dashboard" (概览) entry is gone (settings still
  * has its own overview section).
  */
 export const MODULE_KEYS: ModuleKey[] = [
-  "quickstart",
+  "welcome",
   "monitor",
   "services",
   "logs",
@@ -34,6 +35,8 @@ export const MODULE_KEYS: ModuleKey[] = [
 
 /** How an app opens: embedded in a shell window, or a new browser tab. */
 export type OpenMode = "window" | "tab";
+
+export type ThemePreference = "light" | "dark" | "system";
 
 export type WidgetId = "status" | "network" | "disk_io" | "space" | "system" | "modules";
 
@@ -47,13 +50,11 @@ export const DEFAULT_WIDGET_ORDER: WidgetId[] = [
   "modules",
 ];
 
-export type ThemePreference = "light" | "dark" | "system";
-
 /** Launcher / properties categories (docs/design.md "Launcher"). */
 export type AppCategory = "system" | "storage" | "tools";
 
 export const APP_CATEGORIES: Record<ModuleKey, AppCategory> = {
-  quickstart: "tools",
+  welcome: "tools",
   monitor: "system",
   services: "system",
   logs: "system",

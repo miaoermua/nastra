@@ -2,7 +2,7 @@ import { Component, lazy, Suspense, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ErrorState, LoadingState } from "@nastra/ui";
 import type { ModuleKey } from "../stores/persist";
-import { QuickStartPage } from "./QuickStart";
+import { WelcomePage } from "./Welcome";
 import { MonitorPage } from "./ResourceMonitor";
 
 // Modules load on demand: the shell paints first, each module arrives as its
@@ -18,7 +18,7 @@ const SettingsPage = lazy(() =>
 
 export function isModuleKey(value: string | undefined): value is ModuleKey {
   return (
-    value === "quickstart" ||
+    value === "welcome" ||
     value === "monitor" ||
     value === "services" ||
     value === "logs" ||
@@ -65,8 +65,8 @@ export class ModuleErrorBoundary extends Component<
 /** Page element for one app window. `section` pins the settings section. */
 export function modulePage(key: ModuleKey, section?: string): ReactNode {
   switch (key) {
-    case "quickstart":
-      return <QuickStartPage />;
+    case "welcome":
+      return <WelcomePage />;
     case "monitor":
       return <MonitorPage />;
     case "services":
