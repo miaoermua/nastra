@@ -25,7 +25,10 @@ ALLOWED = {
     # itself only knows serde, so this stays a leaf-to-leaf edge.
     "core": {"protocol", "module-sdk"},
     "platform": {"core", "protocol"},
-    "agent": {"protocol"},
+    # agent reads journald and system facts through platform's readers
+    # (docs/modules.md): the P2 watcher/worker migration moved the
+    # read-only observation helpers there.
+    "agent": {"protocol", "platform"},
     "web": {"core", "platform", "protocol", "agent"},
     # The CLI opens the database directly only for `nastra admin` recovery
     # commands (docs/cli.md); everything else goes through the API.
