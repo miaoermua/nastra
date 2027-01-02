@@ -35,7 +35,7 @@ Web、CLI 和独立的客户端都只使用这套 API，没有私有接口。
 | GET | `/api/v1/modules/files/download` | 下载文件（流式） |
 | POST | `/api/v1/modules/files/upload` | 上传文件 |
 
-文件端点属于 v0.1，细节见「文件模块」；拷贝、移动与同步端点是 v0.2 预留，见各小节标注。
+文件端点细节见「文件模块」；拷贝、移动与同步端点见各小节（远程同步目标尚未实现，返回 `501`）。
 
 ## 长任务
 
@@ -47,13 +47,14 @@ Web、CLI 和独立的客户端都只使用这套 API，没有私有接口。
 
 以下操作必须走计划流程，其他操作直接执行：
 
-- 格式化（v0.2 已实现，见「格式化」）、分区、创建或修改存储池
-- 回滚或删除快照
-- 系统升级
-- 从备份恢复
-- 安全重启与关机（v0.2 已实现，见「安全重启与关机」）
+- 格式化（见「格式化」）
+- 回滚或删除快照（尚未实现）
+- 系统升级（尚未实现）
+- 从备份恢复（目前为 CLI 离线流程，见 [CLI](cli.md)）
+- 安全重启与关机（见「安全重启与关机」）
+- 分区、创建或修改存储空间（尚未实现，见[计划](plan.md)）
 
-v0.1 没有这类操作。流程：
+流程：
 
 1. `POST <操作路径>/plan` 返回步骤、影响、`plan_id` 和过期时间（10 分钟）。服务端同时记录受影响资源的指纹，例如磁盘序列号、分区表、快照 ID。
 2. `POST /api/v1/plans/{plan_id}/apply` 执行。执行前重新计算指纹，不一致或已过期则返回 `PLAN_STALE`，需要重新生成计划。
@@ -150,16 +151,16 @@ v0.1 没有这类操作。流程：
 - 目标目录不可写返回 `FORBIDDEN`；越界返回 `PATH_NOT_ALLOWED`。
 - 上传是同步操作，不包成 Job；超大文件走分片上传是后续版本的事，v0.1 不做。
 
-## 拷贝、移动与同步（v0.2 预留）
+## 拷贝、移动与同步
 
-以下端点在 v0.2 实现，v0.1 调用返回 `501`。方案见[模块与 Provider](modules.md)的「文件拷贝与移动」「同步」。
+方案见[模块与 Provider](modules.md)的「文件拷贝与移动」「同步」。远程同步目标尚未实现，相关请求返回 `501 NOT_IMPLEMENTED`。
 
 ### 拷贝与移动
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/v1/modules/files/copy` | 拷贝到目标目录，`202` + `{ "job_id": "...", "status": "queued" }` |
-| POST | `/api/v1/modules/files/move` | 同盘 rename，跨盘转拷贝，同上 |
+| POST | `/api/v1/files/copy` | 拷贝到目标目录，`202` + `{ "job_id": "...", "status": "queued" }` |
+| POST | `/api/v1/files/move` | 同盘 rename，跨盘转拷贝，同上 |
 
 请求体：`{ "source": "<root-id/相对路径>", "target": "<root-id/相对路径>", "conflict": "rename|fail|overwrite" }`。源和目标都必须在 allowed-dirs 内，跨模块根拷贝按两条根分别校验。拷贝执行 rsync、移动执行 rename，进度走 `job.progress`。
 
@@ -167,11 +168,14 @@ v0.1 没有这类操作。流程：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/modules/sync/rules` | 规则列表（含上次成功时间与结果） |
-| POST | `/api/v1/modules/sync/rules` | 新建规则 |
-| PATCH | `/api/v1/modules/sync/rules/{id}` | 修改规则 |
-| DELETE | `/api/v1/modules/sync/rules/{id}` | 删除规则 |
-| POST | `/api/v1/modules/sync/rules/{id}/plan` | 生成同步计划（`--dry-run --itemize-changes`） |
+| GET | `/api/v1/storage/sync` | 规则列表（含上次成功时间与结果） |
+| POST | `/api/v1/storage/sync` | 新建规则 |
+| PATCH | `/api/v1/storage/sync/{id}` | 修改规则 |
+| DELETE | `/api/v1/storage/sync/{id}` | 删除规则 |
+| POST | `/api/v1/storage/sync/{id}/plan` | 生成同步计划（`--dry-run --itemize-changes`） |
+| POST | `/api/v1/storage/sync/{id}/apply` | 消费计划并作为 Job 执行同步 |
+
+规则 CRUD 同时挂在 `/api/v1/modules/sync/rules` 作为兼容别名。
 
 规则的字段：
 
@@ -197,8 +201,8 @@ v0.1 没有这类操作。流程：
 }
 ```
 
-- apply 走通用的 `POST /api/v1/plans/{plan_id}/apply`，返回 `202` + Job，见「危险操作」。计划过期或指纹变化返回 `PLAN_STALE`。
-- v0.2 只有手动触发，没有定时端点；调度模型定稿后另加。
+- apply 走 `POST /api/v1/storage/sync/{id}/apply`（请求体带 `plan_id`），返回 `202` + Job。计划过期或规则指纹变化返回 `PLAN_STALE`。
+- 目前只有手动触发，没有定时端点；调度模型定稿后另加。
 
 ## 通知（v0.2）
 
@@ -289,9 +293,9 @@ v0.1 没有这类操作。流程：
 - 数据来源是 `sysinfo` 加 `/proc`、`/sys` 读取，是快照而不是精确的瞬间利用率。
 - 端点只读，不要求计划流程。资源监视器与桌面小组件共用同一个前端轮询源（`useResourceFeed`）读取此端点。
 
-## 设置页端点（v0.2 预留）
+## 设置页端点
 
-设置各节读取的主机状态端点，v0.2 实现；v0.1 调用返回 `501` + `NOT_IMPLEMENTED`。
+设置各节读取的主机状态端点，均已实现。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -304,7 +308,7 @@ v0.1 没有这类操作。流程：
 | GET | `/api/v1/network/certificates` | `{ "certificates": [{ "source", "domain", "issuer", "not_before", "expires_at", "days_left", "auto_renew", "dns_names", "ip_addresses", "ca_fingerprint"? }] }`，详见「证书与 TLS」 |
 | GET | `/api/v1/network/proxy` | `{ "http_proxy"?, "https_proxy"?, "no_proxy": ["localhost", ".lan"] }` |
 
-没有 DDNS 端点：Nastra 不做 DDNS（见[设计规范](design.md)）。同步规则沿用上文「拷贝、移动与同步」里的 `/api/v1/modules/sync/rules`。
+没有 DDNS 端点：Nastra 不做 DDNS（见[设计规范](design.md)）。同步规则沿用上文「拷贝、移动与同步」里的 `/api/v1/storage/sync`。
 
 ## 证书与 TLS
 
@@ -615,7 +619,7 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 | `UNSUPPORTED` | 该主机不具备此能力 |
 | `RATE_LIMITED` | 认证尝试过于频繁 |
 | `TWO_FACTOR_REQUIRED` | 账号启用了 2FA，请求缺少或带错了 `code`（登录响应用 `status: "two_factor_required"` 表达第一步，不抛错） |
-| `NOT_IMPLEMENTED` | 端点属于后续版本（v0.1 调用 v0.2 端点），HTTP `501` |
+| `NOT_IMPLEMENTED` | 端点属于尚未实现的后续功能（如远程同步目标），HTTP `501` |
 | `PATH_NOT_ALLOWED` | 路径越出 allowed-dirs 条目、含 `..` 或指向不存在的路径，HTTP `403` |
 | `FILE_NOT_FOUND` | 请求的文件或目录不存在，HTTP `404` |
 | `UPLOAD_TOO_LARGE` | 上传超过单文件大小上限，HTTP `413` |
@@ -679,7 +683,7 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 
 Passkey、2FA、设备令牌与会话端点都要求已登录，普通用户只能操作自己的记录。
 
-v0.1 的审计输出是 `nastra-web` 的结构化日志行（tracing）：登录成功/失败、模块启停各一条，不落数据库。落库的审计日志见[权限与角色](access.md)。
+登录成功/失败、模块启停等通用审计目前是 `nastra-web` 的结构化日志行（tracing），随 journald 走；权限变更审计已落库，见[权限与角色](access.md)与「权限与角色（RBAC）」的审计端点。
 
 ## 权限与角色（RBAC，v0.2）
 
