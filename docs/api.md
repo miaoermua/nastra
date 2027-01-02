@@ -628,6 +628,7 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 - **Web**：HttpOnly + SameSite Cookie，写操作校验 CSRF。
 - **CLI 与其他客户端**：每台设备一个令牌，可单独吊销。
 - **本机 CLI**：可走 Unix Socket，用对端 UID 鉴权。
+- **MCP 服务器**（`nastra-mcp`）：用设备令牌走 `Authorization: Bearer`；令牌来自 `NASTRA_MCP_TOKEN`，API 地址来自 `NASTRA_MCP_BASE_URL`（默认 `http://127.0.0.1:8088`）。未配置令牌时工具调用直接报配置错误，不会静默发起无凭据请求；`confirmed=true` 只是调用方确认，服务端仍独立复核计划指纹。
 
 ### 登录与 2FA
 
@@ -674,11 +675,142 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 设备令牌通过 `Authorization: Bearer <token>` 认证所有端点，与浏览器 Cookie 并列；令牌以 SHA-256 摘要落库。`nastra login` 会自动创建并保存本机令牌。
 | GET | `/api/v1/auth/sessions` | 当前用户的浏览器会话 `{ "sessions": [{ "id", "created_at", "last_seen_at"?, "user_agent"?, "current" }] }` |
 | DELETE | `/api/v1/auth/sessions/{id}` | 终止会话；当前会话不能通过它终止（返回 `INVALID_REQUEST`） |
-| GET | `/api/v1/auth/users` | 账号列表 `{ "users": [{ "id", "username", "role", "two_factor_enabled", "created_at" }] }`，仅管理员 |
+| GET | `/api/v1/auth/users` | 账号列表 `{ "users": [{ "id", "username", "role", "roles", "two_factor_enabled", "created_at" }] }`，仅管理员；`roles` 为角色 id 数组，旧 `role` 字段保留：含 `super_admin`/`admin` 时为 `admin`，否则为 `user` |
 
 Passkey、2FA、设备令牌与会话端点都要求已登录，普通用户只能操作自己的记录。
 
 v0.1 的审计输出是 `nastra-web` 的结构化日志行（tracing）：登录成功/失败、模块启停各一条，不落数据库。落库的审计日志见[权限与角色](access.md)。
+
+## 权限与角色（RBAC，v0.2）
+
+角色是权限集合，用户可绑多个角色取并集；预置角色 `super_admin`、`admin`、`operator`、`viewer` 不可删除，自定义角色 `id` 为 `custom_<name>`。模型、权限矩阵与隐含规则见[权限与角色](access.md)。本章端点除 `POST /api/v1/permissions/check` 查自己与 `GET /api/v1/users/{id}/effective-permissions` 查自己外，都需要 `users.manage`。
+
+角色对象：
+
+```json
+{
+  "id": "custom_ops_readonly",
+  "name": "ops_readonly",
+  "label": "只读运维",
+  "is_builtin": false,
+  "permissions": ["system.services.read", "logs.read"],
+  "description": "查看服务和日志",
+  "user_count": 2,
+  "created_at": 1798700000
+}
+```
+
+- `super_admin` 的 `permissions` 固定返回 `["*"]`，表示权限目录全部；其他角色返回展开后的权限名数组。
+- `{id}` 在用户端点里是账号标识（即 `/api/v1/auth/users` 返回的 `id`）；`me` 解析为当前用户。
+
+### 角色管理
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/roles` | 角色列表（含权限集合、是否预置、用户数） |
+| POST | `/api/v1/roles` | 创建自定义角色 `{name, label, permissions[], description}` → `201` + 角色对象 |
+| GET | `/api/v1/roles/{id}` | 角色详情 |
+| PATCH | `/api/v1/roles/{id}` | 更新；预置角色仅可改 `label`/`description` |
+| DELETE | `/api/v1/roles/{id}` | 删除；仅自定义且无用户引用，成功返回 `204` |
+
+- `name` 匹配 `^[a-z][a-z0-9_]{1,31}$`，不能与预置角色或已有角色重名，冲突返回 `409` + `ROLE_NAME_TAKEN`。
+- `permissions` 里的权限名必须存在于权限目录，否则返回 `400` + `UNKNOWN_PERMISSION`；重复项去重，不接受通配符 `*`。
+- PATCH 预置角色时请求体带 `name` 或 `permissions` 返回 `409` + `ROLE_IMMUTABLE`；DELETE 预置角色同样返回 `ROLE_IMMUTABLE`。
+- 自定义角色改名时 `id` 跟随新名字（`custom_<name>`），已有用户绑定随迁移。
+- DELETE 时仍有用户绑定该角色返回 `409` + `ROLE_IN_USE`，须先把用户迁走。
+- 不存在返回 `404` + `NOT_FOUND`。
+
+### 权限目录
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/permissions` | 按 domain 分组返回全部权限（登录即可） |
+| POST | `/api/v1/permissions/check` | 批量校验 `{user_id?, permissions[]}` → `{allowed[], denied[]}` |
+
+`GET /api/v1/permissions` 返回：
+
+```json
+{
+  "domains": [
+    {
+      "domain": "system",
+      "label": "系统服务",
+      "permissions": [
+        { "name": "system.services.read", "resource": "services", "action": "read", "description": "查看服务列表与状态" },
+        { "name": "system.services.manage", "resource": "services", "action": "manage", "description": "启停、重启、启用禁用服务" }
+      ]
+    }
+  ]
+}
+```
+
+`POST /api/v1/permissions/check`：`user_id` 省略或为 `me` 时查当前用户；查其他用户需要 `users.manage`。按有效权限（含角色并集、隐含规则与显式拒绝）判断，权限目录里不存在的名字一律归入 `denied`，不报错；有任一权限不通过不影响其余项返回。用户不存在返回 `404` + `NOT_FOUND`。
+
+```json
+{ "allowed": ["logs.read"], "denied": ["files.write"] }
+```
+
+### 用户角色绑定
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/users/{id}/roles` | 用户当前角色列表 |
+| POST | `/api/v1/users/{id}/roles` | `{role_ids[]}` 替换用户全部角色绑定 |
+| DELETE | `/api/v1/users/{id}/roles/{role_id}` | 移除一个角色，`204` |
+| GET | `/api/v1/users/{id}/effective-permissions` | 计算后的有效权限（查自己登录即可，查他人要 `users.manage`） |
+
+- `POST` 是整体替换：未列出的角色被移除。`role_ids` 含 `super_admin` 返回 `409` + `ROLE_IMMUTABLE`；替换后若漏掉初始化管理员的 `super_admin` 也返回 `ROLE_IMMUTABLE`。未知角色 id 返回 `400` + `INVALID_REQUEST`；重复项去重。
+- 不允许操作者修改自己的角色绑定（超级管理员也不例外），返回 `400` + `INVALID_REQUEST`。
+- `DELETE` 移除 `super_admin` 返回 `409` + `ROLE_IMMUTABLE`；把用户角色清空是允许的，此时用户只剩「已认证即可」的基础操作。移除一个用户并未绑定的角色返回 `404` + `NOT_FOUND`（幂等不成立，显式报错）。
+- `effective-permissions` 返回并集计算后的结果，`wildcard: true` 表示 `super_admin` 命中全部权限（此时 `permissions` 为完整目录）：
+
+```json
+{
+  "user_id": "alice",
+  "roles": [
+    { "id": "operator", "name": "operator", "label": "运维操作员" },
+    { "id": "custom_ops_readonly", "name": "ops_readonly", "label": "只读运维" }
+  ],
+  "wildcard": false,
+  "permissions": ["files.read", "logs.read", "system.services.read"],
+  "denied_permissions": []
+}
+```
+
+- `denied_permissions` 是显式拒绝的预留字段，当前恒为空数组，规则见[权限与角色](access.md)。
+
+### 权限审计
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/audit/permissions` | 权限变更审计，游标分页，可按 `user`、`role`、`action`、`since`、`until` 筛选 |
+
+条目：
+
+```json
+{
+  "items": [
+    {
+      "id": "audit_6f1c…",
+      "at": 1798700000,
+      "actor": "admin",
+      "action": "user.roles.replace",
+      "target": "alice",
+      "detail": { "role_ids": ["operator", "custom_ops_readonly"] },
+      "result": "ok"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+`action` 取 `role.create`、`role.update`、`role.delete`、`user.roles.assign`、`user.roles.revoke`、`user.roles.replace`；`result` 取 `ok` 或 `failed`（被拒绝的尝试也记录）。`limit` 默认 50、上限 200；游标语义与文件模块一致。审计只追加，不提供修改或删除端点。
+
+### 权限检查
+
+- 本章端点先认证（无会话或令牌无效返回 `401` + `UNAUTHORIZED`），再查权限（不够返回 `403` + `FORBIDDEN`，`details.required` 列出所需权限，`any` 语义：满足其一即可）。
+- 权限每次请求现算，角色改动对下一个请求立即生效；服务端不跨请求缓存权限结果。
+- 权限到端点的对应关系见[权限与角色](access.md)的「端点与权限对应」。
 
 ## 兼容性
 
