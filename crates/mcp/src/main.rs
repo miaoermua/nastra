@@ -1,14 +1,21 @@
 //! nastra MCP Server
 //!
 //! Exposes nastra NAS management capabilities via the Model Context Protocol.
+//! Calls the nastra web API with device-token Bearer auth (`NASTRA_MCP_TOKEN`,
+//! base URL via `NASTRA_MCP_BASE_URL`, default http://127.0.0.1:8088).
 
 use rmcp::{model::*, tool, transport::stdio, Error as McpError, ServerHandler, ServiceExt};
 use tracing_subscriber::{fmt, EnvFilter};
 
+mod config;
 mod format;
 
-#[derive(Debug, Clone, Default)]
-pub struct NostraMcpServer;
+use config::McpConfig;
+
+#[derive(Debug, Clone)]
+pub struct NostraMcpServer {
+    config: McpConfig,
+}
 
 #[tool(tool_box)]
 impl NostraMcpServer {
@@ -19,7 +26,7 @@ impl NostraMcpServer {
         &self,
         #[tool(aggr)] args: format::FormatPlanArgs,
     ) -> Result<CallToolResult, McpError> {
-        format::format_plan(args).await
+        format::format_plan(&self.config, args).await
     }
 
     #[tool(description = "Apply a format plan (DESTRUCTIVE). Requires explicit confirmed=true.")]
@@ -27,7 +34,7 @@ impl NostraMcpServer {
         &self,
         #[tool(aggr)] args: format::FormatApplyArgs,
     ) -> Result<CallToolResult, McpError> {
-        format::format_apply(args).await
+        format::format_apply(&self.config, args).await
     }
 }
 
@@ -50,7 +57,17 @@ impl ServerHandler for NostraMcpServer {
 async fn main() -> anyhow::Result<()> {
     fmt().with_env_filter(EnvFilter::from_default_env()).init();
 
-    let server = NostraMcpServer;
+    let config = McpConfig::from_env();
+    if !config.is_configured() {
+        tracing::warn!(
+            "no device token configured; tool calls will fail until {} is set",
+            config::TOKEN_ENV
+        );
+    } else {
+        tracing::info!(target = %config.base_url, "nastra-mcp configured with device token");
+    }
+
+    let server = NostraMcpServer { config };
     let running = server.serve(stdio()).await?;
     running.waiting().await?;
     Ok(())
