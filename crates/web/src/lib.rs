@@ -4,6 +4,7 @@
 //! the `{code, message, request_id}` error body from `docs/api.md`.
 
 pub mod agent_client;
+pub mod agent_control;
 pub mod auth;
 pub mod config;
 pub mod disk_health;
@@ -1105,7 +1106,7 @@ mod tests {
             .await
             .unwrap();
         db.migrate().await.unwrap();
-        let mut state = AppState::open(db).await.unwrap();
+        let mut state = AppState::open_for_tests(db).await.unwrap();
         state.wallpaper = WallpaperService::new(dir.path().join("wallpapers"))
             .with_limits(image_limit, video_limit);
         TestApp {
@@ -1459,7 +1460,7 @@ mod tests {
         let (job_id, session, csrf) = {
             let db = nastra_core::db::Db::open(&path).await.unwrap();
             db.migrate().await.unwrap();
-            let state = AppState::open(db).await.unwrap();
+            let state = AppState::open_for_tests(db).await.unwrap();
             let app = router(state.clone());
             let (session, csrf) = login(&app, &state).await;
 
@@ -1494,7 +1495,7 @@ mod tests {
 
         // "Restart": reopen the same database file with fresh state.
         let db = nastra_core::db::Db::open(&path).await.unwrap();
-        let state = AppState::open(db).await.unwrap();
+        let state = AppState::open_for_tests(db).await.unwrap();
         let app = router(state.clone());
 
         // Module intent was persisted.

@@ -34,7 +34,7 @@ use nastra_platform::{
     DeviceIdentity, FormatRefusal, confirmation_matches, confirmation_token, format_refusals,
     is_allowed_format_type, mkfs_command_for, validate_device, validate_label,
 };
-use nastra_protocol::{ErrorCode, JobStatus, PlanStep};
+use nastra_protocol::{DeviceFingerprint, ErrorCode, JobStatus, PlanStep};
 use serde::Serialize;
 use std::time::SystemTime;
 
@@ -475,7 +475,19 @@ pub(crate) async fn apply_format(
         request.fstype.clone(),
         request.label.clone(),
     );
-    let formatted = match host_call(move || host.format(&device, &fstype, label.as_deref())).await {
+    // Device identity fingerprint: the agent re-verifies it independently
+    // before wiping, so a device that renumbered between plan and apply is
+    // never formatted. The serial is advisory (the agent only compares it
+    // when the device still reports one).
+    let fingerprint = DeviceFingerprint {
+        name: request.identity.name.clone(),
+        size_bytes: request.identity.size_bytes,
+        serial: request.identity.serial.clone(),
+    };
+    let formatted =
+        match host_call(move || host.format(&device, &fstype, label.as_deref(), Some(&fingerprint)))
+            .await
+    {
         Ok(result) => result,
         Err(resp) => {
             fail_job(&state, &job.id, "format host call failed").await;

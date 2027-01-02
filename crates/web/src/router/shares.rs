@@ -450,7 +450,7 @@ mod tests {
             .await
             .unwrap();
         db.migrate().await.unwrap();
-        let state = AppState::open(db).await.unwrap();
+        let state = AppState::open_for_tests(db).await.unwrap();
         // Development host: every capability is unavailable.
         let status = share_status(&state, ShareProtocol::Smb).await;
         assert_eq!(status.status, "unmanaged");

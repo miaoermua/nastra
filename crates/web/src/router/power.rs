@@ -28,9 +28,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use nastra_core::{PlanError, StoredPlan};
 use nastra_platform::{
-    CpuPowerUpdate, DiskPowerState, PowerError, PowerProfile, RebootCapability, RebootChecklist,
-    SystemRunner, apply_cpu_power, apply_power_profile, disk_power_status, list_physical_disks,
-    load_power_profile, read_cpu_power, save_power_profile, sleep_disk,
+    CpuPowerInfo, CpuPowerUpdate, DiskPowerState, PowerProfile, RebootCapability,
+    RebootChecklist, SystemRunner, disk_power_status, list_physical_disks, load_power_profile,
+    read_cpu_power, save_power_profile,
 };
 use nastra_protocol::{ErrorCode, JobStatus, PlanStep};
 use serde::{Deserialize, Serialize};
@@ -104,24 +104,30 @@ async fn put_cpupower(
             );
         }
     };
-    let result =
-        tokio::task::spawn_blocking(move || apply_cpu_power(FsPath::new("/sys"), &update)).await;
+    // B8: the cpufreq sysfs writes run inside nastra-agent; web never
+    // touches /sys for this. The agent validates against hardware limits.
+    let agent = state.agent.read().unwrap().clone();
+    let result = tokio::task::spawn_blocking(move || {
+        agent.apply_cpu_power(
+            update.governor.as_deref(),
+            update.min_freq_khz,
+            update.max_freq_khz,
+            update.energy_performance_preference.as_deref(),
+            update.boost,
+        )
+    })
+    .await;
     match result {
-        Ok(Ok(info)) => {
+        Ok(Ok(())) => {
             tracing::info!(user = %session.username, "audit: cpupower settings updated");
-            Json(info).into_response()
+            // Freshly read state for the response; reads stay local (read-only).
+            match tokio::task::spawn_blocking(|| read_cpu_power(FsPath::new("/sys"))).await {
+                Ok(info) => Json(info).into_response(),
+                Err(_) => Json(serde_json::json!({ "available": false, "policies": [] }))
+                    .into_response(),
+            }
         }
-        Ok(Err(PowerError::Invalid(message))) => {
-            err(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, message)
-        }
-        Ok(Err(PowerError::Unavailable(message))) => err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            ErrorCode::Unsupported,
-            message,
-        ),
-        Ok(Err(PowerError::Failed(message))) => {
-            err(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message)
-        }
+        Ok(Err(message)) => agent_error(&message),
         Err(error) => {
             tracing::warn!(%error, "cpupower apply task failed");
             err(
@@ -130,6 +136,17 @@ async fn put_cpupower(
                 "cannot apply cpufreq settings",
             )
         }
+    }
+}
+
+/// Map an agent-side refusal message onto an HTTP response. The agent reports
+/// invalid input, unavailable hosts and write failures; without the typed
+/// variant the message is classified conservatively as a backend failure.
+fn agent_error(message: &str) -> Response {
+    if message.contains("not available") || message.contains("not supported") {
+        err(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unsupported, message)
+    } else {
+        err(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message)
     }
 }
 
@@ -194,17 +211,36 @@ async fn put_power_profile(
             );
         }
     };
-    // Apply the profile
+    // B8: the profile becomes a CPU update and the sysfs writes run inside
+    // nastra-agent; web never touches /sys for this.
+    let update = profile.to_update(&info);
+    let agent = state.agent.read().unwrap().clone();
     let result = tokio::task::spawn_blocking(move || {
-        apply_power_profile(FsPath::new("/sys"), profile, &info)
+        agent.apply_cpu_power(
+            update.governor.as_deref(),
+            update.min_freq_khz,
+            update.max_freq_khz,
+            update.energy_performance_preference.as_deref(),
+            update.boost,
+        )
     })
     .await;
     match result {
-        Ok(Ok(info)) => {
+        Ok(Ok(())) => {
             if let Err(e) = save_power_profile(&state.db, profile).await {
                 return db_error(e);
             }
             tracing::info!(user = %session.username, profile = %profile.key(), "audit: power profile updated");
+            // Freshly read state for the response; reads stay local (read-only).
+            let info = match tokio::task::spawn_blocking(|| read_cpu_power(FsPath::new("/sys"))).await {
+                Ok(info) => info,
+                Err(_) => CpuPowerInfo {
+                    available: false,
+                    scaling_driver: None,
+                    boost: None,
+                    policies: Vec::new(),
+                },
+            };
             Json(serde_json::json!({
                 "profile": profile.key(),
                 "label": profile.label(),
@@ -212,17 +248,7 @@ async fn put_power_profile(
             }))
             .into_response()
         }
-        Ok(Err(PowerError::Invalid(message))) => {
-            err(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, message)
-        }
-        Ok(Err(PowerError::Unavailable(message))) => err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            ErrorCode::Unsupported,
-            message,
-        ),
-        Ok(Err(PowerError::Failed(message))) => {
-            err(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message)
-        }
+        Ok(Err(message)) => agent_error(&message),
         Err(error) => {
             tracing::warn!(%error, "power profile apply task failed");
             err(
@@ -348,8 +374,27 @@ async fn put_disk_sleep(
     if let Err(message) = config.validate() {
         return err(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, message);
     }
-    if let Err(error) = disk_sleep::save_config(&state.db, &config).await {
-        return db_error(error);
+    // B9: web stays the configuration owner (database), but the watcher runs
+    // inside nastra-agent. Push the policy to the agent and mirror it into
+    // the local runtime copy so the view reflects it immediately; when the
+    // agent refuses, the persisted setting is rolled back to the previous
+    // value instead of diverging from what the agent executes.
+    let previous = {
+        let runtime = state
+            .disk_sleep
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        runtime.config.clone()
+    };
+    let agent = state.agent.read().unwrap().clone();
+    let push_agent = agent.clone();
+    let push = tokio::task::spawn_blocking(move || {
+        push_agent.set_disk_sleep(config.enabled, config.idle_minutes)
+    })
+    .await;
+    if let Err(message) = push.map_err(|e| e.to_string()).and_then(|result| result) {
+        tracing::warn!(%message, "disk sleep policy push to agent failed");
+        return err(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message);
     }
     {
         let mut runtime = state
@@ -358,6 +403,25 @@ async fn put_disk_sleep(
             .unwrap_or_else(|error| error.into_inner());
         runtime.config = config.clone();
         runtime.revision = runtime.revision.wrapping_add(1);
+    }
+    if let Err(error) = disk_sleep::save_config(&state.db, &config).await {
+        // Roll back the in-memory copy and the agent policy so the stored
+        // setting never diverges from what the agent executes.
+        {
+            let mut runtime = state
+                .disk_sleep
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            runtime.config = previous.clone();
+            runtime.revision = runtime.revision.wrapping_add(1);
+        }
+        let rollback_agent = agent.clone();
+        let rollback = previous.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            rollback_agent.set_disk_sleep(rollback.enabled, rollback.idle_minutes)
+        })
+        .await;
+        return db_error(error);
     }
     tracing::info!(
         user = %session.username,
@@ -428,8 +492,11 @@ async fn sleep_disk_now(
             format!("device /dev/{name} is not available"),
         );
     }
+    // B9: the standby command runs inside nastra-agent; web never calls
+    // smartctl itself.
     let device = format!("/dev/{name}");
-    let result = tokio::task::spawn_blocking(move || sleep_disk(&SystemRunner, &device)).await;
+    let agent = state.agent.read().unwrap().clone();
+    let result = tokio::task::spawn_blocking(move || agent.sleep_disk(&device)).await;
     match result {
         Ok(Ok(())) => {
             tracing::info!(user = %session.username, disk = %name, "audit: disk put to standby");
@@ -785,6 +852,8 @@ async fn power_apply(
     for mountpoint in &checklist.temp_mounts {
         let host = state.power_host();
         let mountpoint = mountpoint.clone();
+        // No plan device is recorded for temporary mounts; the agent unmounts
+        // them plainly (still refusing submounts and non-Nastra-managed points).
         if let Err(reason) = host.umount(&mountpoint).await {
             tracing::warn!(
                 error = %reason,

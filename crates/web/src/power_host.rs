@@ -101,6 +101,9 @@ impl PowerHost for SystemPowerHost {
     fn umount(&self, mountpoint: &str) -> BoxedFuture<'_, Result<(), String>> {
         let request = AgentRequest::Unmount {
             mountpoint: mountpoint.to_string(),
+            // Temporary mounts have no plan device to bind to; the agent
+            // still refuses submounts and non-Nastra-managed points.
+            device: None,
         };
         Box::pin(self.execute(request, MOUNT_TIMEOUT))
     }

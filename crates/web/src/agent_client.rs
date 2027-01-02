@@ -12,8 +12,8 @@
 
 use nastra_platform::{FormatHost, MountHost, SystemFormatHost, SystemMountHost};
 use nastra_protocol::{
-    AGENT_PROTOCOL_VERSION, AgentEnvelope, AgentRequest, AgentResponse, ApiError, ErrorCode,
-    ServiceUnit,
+    AGENT_PROTOCOL_VERSION, AgentEnvelope, AgentRequest, AgentResponse, ApiError, DeviceFingerprint,
+    ErrorCode, ServiceUnit,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -174,24 +174,40 @@ impl AgentClient {
         .map(|_| ())
     }
 
-    /// Unmount one mount point.
-    pub fn unmount(&self, mountpoint: &str) -> Result<(), ApiError> {
+    /// Unmount one mount point, binding the operation to the device the
+    /// mount is expected to correspond to. The agent refuses a mount point
+    /// that now carries a different device, has submounts, or is not a
+    /// Nastra-managed mount.
+    pub fn unmount(
+        &self,
+        mountpoint: &str,
+        expected_device: Option<&str>,
+    ) -> Result<(), ApiError> {
         self.call(
             &AgentRequest::Unmount {
                 mountpoint: mountpoint.into(),
+                device: expected_device.map(str::to_string),
             },
             MOUNT_TIMEOUT,
         )
         .map(|_| ())
     }
 
-    /// Format a device (destructive).
-    pub fn format(&self, device: &str, fstype: &str, label: Option<&str>) -> Result<(), ApiError> {
+    /// Format a device (destructive). `fingerprint` carries the device
+    /// identity captured at plan time; the agent re-verifies it independently.
+    pub fn format(
+        &self,
+        device: &str,
+        fstype: &str,
+        label: Option<&str>,
+        fingerprint: Option<&DeviceFingerprint>,
+    ) -> Result<(), ApiError> {
         self.call(
             &AgentRequest::Format {
                 device: device.into(),
                 fstype: fstype.into(),
                 label: label.map(str::to_string),
+                fingerprint: fingerprint.cloned(),
             },
             FORMAT_TIMEOUT,
         )
@@ -206,6 +222,86 @@ impl AgentClient {
     /// Request a scheduled shutdown through the agent.
     pub fn shutdown(&self) -> Result<(), ApiError> {
         self.call(&AgentRequest::Shutdown, CALL_TIMEOUT).map(|_| ())
+    }
+
+    /// Read-only capability probe: which privileged operations the agent can
+    /// perform. Web asks this instead of reading its own (unprivileged)
+    /// process capabilities.
+    pub fn capabilities(&self) -> Result<serde_json::Value, ApiError> {
+        self.call(&AgentRequest::Capabilities, CALL_TIMEOUT)
+            .map(|data| data.unwrap_or_default())
+    }
+
+    /// Apply CPU frequency scaling settings through the agent (B8).
+    pub fn apply_cpu_power(
+        &self,
+        governor: Option<&str>,
+        min_freq_khz: Option<u64>,
+        max_freq_khz: Option<u64>,
+        energy_performance_preference: Option<&str>,
+        boost: Option<bool>,
+    ) -> Result<(), ApiError> {
+        self.call(
+            &AgentRequest::ApplyCpuPower {
+                governor: governor.map(str::to_string),
+                min_freq_khz,
+                max_freq_khz,
+                energy_performance_preference: energy_performance_preference.map(str::to_string),
+                boost,
+            },
+            CALL_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    /// Update the disk-standby watcher policy through the agent (B9). The
+    /// agent persists it and adjusts its watcher accordingly.
+    pub fn set_disk_sleep(&self, enabled: bool, idle_minutes: u32) -> Result<(), ApiError> {
+        self.call(
+            &AgentRequest::SetDiskSleep {
+                enabled,
+                idle_minutes,
+            },
+            CALL_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    /// Put one rotational disk into standby immediately through the agent.
+    pub fn sleep_disk(&self, device: &str) -> Result<(), ApiError> {
+        self.call(
+            &AgentRequest::SleepDisk {
+                device: device.to_string(),
+            },
+            CALL_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    /// Launch a controlled `nastra-files` worker through the agent. The
+    /// target UID is a hint the agent verifies against its own user database;
+    /// paths are checked against the agent's allowed-dirs configuration.
+    pub fn run_file_worker(
+        &self,
+        source: &str,
+        target: &str,
+        mode: &str,
+        conflict: &str,
+        run_as_uid: u32,
+    ) -> Result<(), ApiError> {
+        self.call(
+            &AgentRequest::RunFileWorker {
+                source: source.to_string(),
+                target: target.to_string(),
+                mode: mode.to_string(),
+                conflict: conflict.to_string(),
+                run_as_uid: Some(run_as_uid),
+            },
+            // Worker duration is not bounded by CALL_TIMEOUT; the agent waits
+            // for the worker, so the caller gets a generous window.
+            std::time::Duration::from_secs(3600),
+        )
+        .map(|_| ())
     }
 }
 
@@ -253,9 +349,14 @@ impl MountHost for AgentMountHost {
     }
 
     fn privileged(&self) -> bool {
-        // P1 still runs web as root; once web drops privileges (P2) this must
-        // report the agent's capability instead of the local process's.
-        self.local.privileged()
+        // The agent owns privileged execution: ask it what it can do rather
+        // than reading the web process's own (unprivileged) capabilities.
+        // When the agent is unreachable the answer is no — fail closed.
+        self.client
+            .capabilities()
+            .ok()
+            .and_then(|data| data.get("mount").and_then(serde_json::Value::as_bool))
+            .unwrap_or(false)
     }
 
     fn dir_state(&self, path: &str) -> nastra_platform::DirState {
@@ -282,8 +383,10 @@ impl MountHost for AgentMountHost {
             .map_err(|e| e.message)
     }
 
-    fn umount(&self, mountpoint: &str) -> Result<(), String> {
-        self.client.unmount(mountpoint).map_err(|e| e.message)
+    fn umount(&self, mountpoint: &str, expected_device: Option<&str>) -> Result<(), String> {
+        self.client
+            .unmount(mountpoint, expected_device)
+            .map_err(|e| e.message)
     }
 }
 
@@ -325,17 +428,28 @@ impl FormatHost for AgentFormatHost {
     }
 
     fn privileged(&self) -> bool {
-        // Same P2 note as [`AgentMountHost::privileged`].
-        self.local.privileged()
+        // Same as [`AgentMountHost::privileged`]: ask the agent, fail closed
+        // when it is unreachable.
+        self.client
+            .capabilities()
+            .ok()
+            .and_then(|data| data.get("format").and_then(serde_json::Value::as_bool))
+            .unwrap_or(false)
     }
 
     fn supported_types(&self) -> Vec<String> {
         self.local.supported_types()
     }
 
-    fn format(&self, device: &str, fstype: &str, label: Option<&str>) -> Result<(), String> {
+    fn format(
+        &self,
+        device: &str,
+        fstype: &str,
+        label: Option<&str>,
+        fingerprint: Option<&DeviceFingerprint>,
+    ) -> Result<(), String> {
         self.client
-            .format(device, fstype, label)
+            .format(device, fstype, label, fingerprint)
             .map_err(|e| e.message)
     }
 }

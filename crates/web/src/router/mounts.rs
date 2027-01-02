@@ -589,7 +589,8 @@ pub(crate) async fn apply_mount(
         // directory if we created it.
         let host = state.mount_host();
         let mountpoint_owned = request.mountpoint.clone();
-        let _ = host_call(move || host.umount(&mountpoint_owned)).await;
+        let device_owned = request.device.clone();
+        let _ = host_call(move || host.umount(&mountpoint_owned, Some(&device_owned))).await;
         if created_dir {
             let host = state.mount_host();
             let path = request.mountpoint.clone();
@@ -832,7 +833,11 @@ pub(crate) async fn apply_unmount(
     };
     let host = state.mount_host();
     let mountpoint_owned = body.mountpoint.clone();
-    let unmounted = match host_call(move || host.umount(&mountpoint_owned)).await {
+    // Bind the umount to the device the plan fingerprint captured. `device`
+    // here comes from the live state and matched the plan fingerprint, so a
+    // re-purposed mount point was already refused as PLAN_STALE.
+    let device_owned = device.clone();
+    let unmounted = match host_call(move || host.umount(&mountpoint_owned, Some(&device_owned))).await {
         Ok(result) => result,
         Err(resp) => {
             fail_job(&state, &job.id, "mount host call failed").await;

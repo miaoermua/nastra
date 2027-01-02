@@ -21,12 +21,65 @@ async fn app() -> TestApp {
         .await
         .unwrap();
     db.migrate().await.unwrap();
-    let state = AppState::open(db).await.unwrap();
+    let state = AppState::open_for_tests(db).await.unwrap();
     state.tls.set_certs_dir(dir.path().join("certs"));
+    // B8/B9 run inside nastra-agent: tests never reach the real socket.
+    state.set_agent_control(std::sync::Arc::new(FakeAgentControl::default()));
     TestApp {
         app: crate::router(state.clone()),
         state,
         _dir: dir,
+    }
+}
+
+/// Fake agent control: records policy pushes and standby requests so power
+/// route tests never touch the agent socket or sysfs.
+#[derive(Debug, Default)]
+struct FakeAgentControl {
+    policies: std::sync::Mutex<Vec<(bool, u32)>>,
+    slept: std::sync::Mutex<Vec<String>>,
+    cpu_updates: std::sync::Mutex<Vec<Option<String>>>,
+}
+
+impl crate::agent_control::AgentControl for FakeAgentControl {
+    fn apply_cpu_power(
+        &self,
+        governor: Option<&str>,
+        min_freq_khz: Option<u64>,
+        max_freq_khz: Option<u64>,
+        energy_performance_preference: Option<&str>,
+        boost: Option<bool>,
+    ) -> Result<(), String> {
+        // Mirror the agent's contract: at least one field is required.
+        if governor.is_none()
+            && min_freq_khz.is_none()
+            && max_freq_khz.is_none()
+            && energy_performance_preference.is_none()
+            && boost.is_none()
+        {
+            return Err(
+                "at least one of governor, min_freq_khz, max_freq_khz, energy_performance_preference or boost is required"
+                    .to_string(),
+            );
+        }
+        self.cpu_updates
+            .lock()
+            .unwrap()
+            .push(governor.map(str::to_string));
+        Ok(())
+    }
+
+    fn set_disk_sleep(&self, enabled: bool, idle_minutes: u32) -> Result<(), String> {
+        self.policies
+            .lock()
+            .unwrap()
+            .push((enabled, idle_minutes));
+        Ok(())
+    }
+
+    fn sleep_disk(&self, device: &str) -> Result<(), String> {
+        self.slept.lock().unwrap().push(device.to_string());
+        Ok(())
     }
 }
 
@@ -1332,7 +1385,7 @@ async fn init_code_survives_restart_and_is_consumed() {
             .await
             .unwrap();
         db.migrate().await.unwrap();
-        AppState::open(db).await.unwrap()
+        AppState::open_for_tests(db).await.unwrap()
     };
 
     // First boot: code is generated and persisted.
@@ -1532,7 +1585,7 @@ async fn external_urls_survive_restart() {
             .await
             .unwrap();
         db.migrate().await.unwrap();
-        AppState::open(db).await.unwrap()
+        AppState::open_for_tests(db).await.unwrap()
     };
     let state = open().await;
     state.modules.write().unwrap().insert(
@@ -2257,7 +2310,7 @@ impl nastra_platform::MountHost for MockMountHost {
         Ok(())
     }
 
-    fn umount(&self, mountpoint: &str) -> Result<(), String> {
+    fn umount(&self, mountpoint: &str, _expected_device: Option<&str>) -> Result<(), String> {
         self.umount_calls
             .lock()
             .unwrap()
@@ -3319,11 +3372,16 @@ async fn power_routes_require_auth_and_validate_updates() {
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{bad}");
     }
 
-    // Malformed CPU updates are rejected before sysfs is touched.
-    for bad in [
-        serde_json::json!({}),
-        serde_json::json!({ "governor": "powersave", "bogus": true }),
-    ] {
+    // Malformed CPU updates are rejected before anything is applied. The
+    // empty body reaches the agent, which refuses it as invalid (502 maps the
+    // refusal); unknown fields never leave this process.
+    let resp = send(
+        &t.app,
+        json_request(Method::PUT, "/api/v1/system/cpupower", &session, &csrf, &serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    for bad in [serde_json::json!({ "governor": "powersave", "bogus": true })] {
         let resp = send(
             &t.app,
             json_request(
@@ -3523,7 +3581,13 @@ impl nastra_platform::FormatHost for MockFormatHost {
         self.supported.clone()
     }
 
-    fn format(&self, device: &str, fstype: &str, label: Option<&str>) -> Result<(), String> {
+    fn format(
+        &self,
+        device: &str,
+        fstype: &str,
+        label: Option<&str>,
+        _fingerprint: Option<&nastra_protocol::DeviceFingerprint>,
+    ) -> Result<(), String> {
         self.format_calls
             .lock()
             .unwrap()

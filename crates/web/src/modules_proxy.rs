@@ -253,7 +253,7 @@ mod tests {
         let db_path = dir.path().join("nastra.db");
         let db = nastra_core::db::Db::open(&db_path).await.unwrap();
         db.migrate().await.unwrap();
-        let mut state = AppState::open(db).await.unwrap();
+        let mut state = AppState::open_for_tests(db).await.unwrap();
         state.module_sock_dir = Some(sock_dir.path().to_path_buf());
         // Register the module as a manifest-style entry so `require_module`
         // lets the proxy through (production populates this from manifests).
@@ -375,7 +375,7 @@ mod tests {
         let db_path = dir.path().join("nastra.db");
         let db = nastra_core::db::Db::open(&db_path).await.unwrap();
         db.migrate().await.unwrap();
-        let state = AppState::open(db).await.unwrap();
+        let state = AppState::open_for_tests(db).await.unwrap();
         let app = crate::router(state.clone());
         let (session, _) = login(&app, &state).await;
 
@@ -401,7 +401,7 @@ mod tests {
         let db_path = dir.path().join("nastra.db");
         let db = nastra_core::db::Db::open(&db_path).await.unwrap();
         db.migrate().await.unwrap();
-        let state = AppState::open(db).await.unwrap();
+        let state = AppState::open_for_tests(db).await.unwrap();
         assert!(socket_path(&state, "../etc").is_none());
         assert!(socket_path(&state, "").is_none());
         assert!(socket_path(&state, "has/slash").is_none());

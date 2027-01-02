@@ -60,9 +60,9 @@ async fn main() -> std::io::Result<()> {
     // Warm today's Bing daily wallpaper cache and refresh it every day at
     // 04:00 local time (docs/design.md "壁纸与桌面装饰").
     nastra_web::wallpaper::spawn_daily_refresh(state.wallpaper.clone());
-    // Put idle rotational disks to standby per the stored policy
-    // (docs/api.md "电源管理").
-    nastra_web::disk_sleep::spawn_disk_sleep(state.clone());
+    // Disk standby (B9) runs inside nastra-agent: web pushes the policy
+    // through the agent socket whenever it changes; there is no watcher task
+    // in this process.
     // Watch SMART health and report disk problems through notifications
     // (docs/api.md "通知" / "电源管理").
     nastra_web::disk_health::spawn_smart_monitor(state.clone());

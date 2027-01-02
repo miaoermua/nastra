@@ -27,6 +27,7 @@
 //! mock).
 
 use crate::capability::{CommandOutput, CommandResult, CommandRunner, SystemRunner};
+use nastra_protocol::DeviceFingerprint;
 use crate::mounts::{MAX_DEVICE_LEN, validate_device};
 use crate::power::{DiskPowerState, disk_power_status};
 use crate::storage::{DiskInfo, clean, parse_lsblk};
@@ -382,8 +383,17 @@ pub trait FormatHost: Send + Sync {
     fn privileged(&self) -> bool;
     /// Filesystem types this host can create (probed, not hardcoded).
     fn supported_types(&self) -> Vec<String>;
-    /// wipefs + mkfs; `Err` carries a short reason.
-    fn format(&self, device: &str, fstype: &str, label: Option<&str>) -> Result<(), String>;
+    /// wipefs + mkfs; `Err` carries a short reason. `fingerprint` is the
+    /// device identity captured at plan time; hosts that talk to the agent
+    /// re-verify it independently before wiping, so a renumbered device is
+    /// never formatted.
+    fn format(
+        &self,
+        device: &str,
+        fstype: &str,
+        label: Option<&str>,
+        fingerprint: Option<&DeviceFingerprint>,
+    ) -> Result<(), String>;
 }
 
 /// Real host: commands through [`SystemRunner`], sysfs through `std::fs`.
@@ -433,7 +443,15 @@ impl FormatHost for SystemFormatHost {
             .collect()
     }
 
-    fn format(&self, device: &str, fstype: &str, label: Option<&str>) -> Result<(), String> {
+    fn format(
+        &self,
+        device: &str,
+        fstype: &str,
+        label: Option<&str>,
+        _fingerprint: Option<&DeviceFingerprint>,
+    ) -> Result<(), String> {
+        // The local host runs as the caller (root today); the fingerprint is
+        // only meaningful for the agent host, which re-verifies it there.
         format_device(&SystemRunner, device, fstype, label)
     }
 }

@@ -3,8 +3,9 @@
 //! Accounts, sessions, device tokens, jobs and module enable/disable intent
 //! live in the Turso database through `nastra_core::db`. Units come from
 //! `nastra-agent` over its privileged Unix socket and logs from a local
-//! `journalctl` reader; the seeded unit list only remains as a fallback when
-//! no agent is reachable (development hosts and tests).
+//! `journalctl` reader; when no agent is reachable the handle fails closed —
+//! read-only enumeration answers empty and privileged operations report an
+//! explicit unavailable error (tests inject a seeded handle instead).
 
 use crate::agent_client::{AgentClient, AgentFormatHost, AgentMountHost, UnitOp};
 use crate::power_host::{PowerHost, SystemPowerHost};
@@ -46,35 +47,52 @@ pub const MODULES_DIR_ENV: &str = "NASTRA_MODULES_DIR";
 ///
 /// Production talks to `nastra-agent` over its privileged Unix socket: unit
 /// reads and the five whitelisted unit operations execute in the agent
-/// process, and this crate never links a D-Bus backend itself. Development
-/// hosts and tests have no reachable agent, so they run against the seeded
-/// unit list instead (the same list [`Self::get_unit`] reads).
+/// process, and this crate never links a D-Bus backend itself. When the
+/// agent is unreachable the handle fails closed (P2): read-only enumeration
+/// answers with an empty list, and every unit operation reports an explicit
+/// unavailable error. There is deliberately no local fallback — privileged
+/// operations never execute in the web process. [`SystemdHandle::Seeded`]
+/// exists only in test builds, where the harness injects it directly.
 #[derive(Clone)]
 pub enum SystemdHandle {
     /// Unit reads and operations through the agent socket.
     Agent(Arc<AgentClient>),
-    /// Seeded in-memory list for development hosts and tests.
-    Dev,
+    /// No reachable agent: read-only enumeration is empty, privileged
+    /// operations fail with an explicit unavailable error.
+    Unavailable,
+    /// Test-only seeded list; `connect()` never returns this variant.
+    #[cfg(test)]
+    Seeded,
 }
 
 impl SystemdHandle {
-    /// Probe the agent socket; fall back to the seeded list when no agent
-    /// answers (development hosts, tests, agent not running yet).
+    /// Probe the agent socket. On failure the handle is [`Self::Unavailable`]
+    /// (fail closed); nothing falls back to local execution.
     pub async fn connect() -> Self {
         let client = AgentClient::from_env();
         match client.list_units() {
-            Ok(_) => return Self::Agent(Arc::new(client)),
+            Ok(_) => Self::Agent(Arc::new(client)),
             Err(e) => {
                 tracing::warn!(
                     error = %e.message,
-                    "nastra-agent unavailable; using seeded unit list"
+                    "nastra-agent unavailable; unit operations will report unavailable"
                 );
+                Self::Unavailable
             }
         }
-        Self::Dev
     }
 
-    /// List all units, refreshing the seeded fallback list on success.
+    /// Error reported for privileged operations while the agent is down.
+    fn unavailable_error() -> ApiError {
+        ApiError::new(
+            ErrorCode::Unsupported,
+            "nastra-agent is not reachable; the operation cannot run",
+        )
+    }
+
+    /// List all units through the agent. Read-only enumeration: when the
+    /// agent is unreachable this answers with an empty list, never a locally
+    /// invented one.
     pub async fn list_units(&self, fallback: &RwLock<Vec<ServiceUnit>>) -> Vec<ServiceUnit> {
         match self {
             Self::Agent(client) => match client.list_units() {
@@ -83,15 +101,17 @@ impl SystemdHandle {
                     units
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e.message, "agent unit list failed; serving seeded list");
-                    fallback.read().unwrap().clone()
+                    tracing::warn!(error = %e.message, "agent unit list failed; serving empty list");
+                    Vec::new()
                 }
             },
-            Self::Dev => fallback.read().unwrap().clone(),
+            Self::Unavailable => Vec::new(),
+            #[cfg(test)]
+            Self::Seeded => fallback.read().unwrap().clone(),
         }
     }
 
-    /// Read one unit, falling back to the seeded list off-agent.
+    /// Read one unit through the agent (read-only).
     pub async fn get_unit(
         &self,
         fallback: &RwLock<Vec<ServiceUnit>>,
@@ -99,7 +119,12 @@ impl SystemdHandle {
     ) -> Result<ServiceUnit, ApiError> {
         match self {
             Self::Agent(client) => client.get_unit(name),
-            Self::Dev => fallback
+            Self::Unavailable => {
+                let _ = fallback; // only the test-only arm reads it
+                Err(Self::unavailable_error())
+            }
+            #[cfg(test)]
+            Self::Seeded => fallback
                 .read()
                 .unwrap()
                 .iter()
@@ -114,13 +139,9 @@ impl SystemdHandle {
         }
     }
 
-    /// Apply one whitelisted unit operation and refresh the fallback entry.
-    ///
-    /// The operation runs in `nastra-agent`, which validates the unit name
-    /// independently. On development hosts the fallback list is
-    /// authoritative: units present there are applied against the list
-    /// directly, so the state stays consistent with what the status
-    /// endpoints report; unknown units fail like the agent does.
+    /// Apply one whitelisted unit operation through the agent. There is no
+    /// local fallback: when the agent is unreachable the operation fails
+    /// with an explicit unavailable error and nothing runs in this process.
     pub async fn apply(
         &self,
         fallback: &RwLock<Vec<ServiceUnit>>,
@@ -129,7 +150,9 @@ impl SystemdHandle {
     ) -> Result<(), ApiError> {
         let result = match self {
             Self::Agent(client) => client.unit_op(op, name),
-            Self::Dev => {
+            Self::Unavailable => Err(Self::unavailable_error()),
+            #[cfg(test)]
+            Self::Seeded => {
                 let known = fallback.read().unwrap().iter().any(|u| u.name == name);
                 if known {
                     Ok(())
@@ -222,6 +245,11 @@ pub struct AppState {
     /// tests). Same nesting as `mounts` so tests can swap it after the
     /// state is built.
     pub power: Arc<RwLock<Arc<dyn PowerHost>>>,
+    /// Agent IPC control for host operations that have no host seam: CPU
+    /// frequency scaling apply (B8) and the disk-standby watcher policy
+    /// (B9). Nested like `power` so tests can swap in a fake; production
+    /// talks to the agent socket.
+    pub agent: Arc<RwLock<Arc<dyn crate::agent_control::AgentControl>>>,
     /// Desktop wallpaper cache and uploads (Bing daily image, user files).
     pub wallpaper: WallpaperService,
     /// Built-in TLS: certificate store view, dynamic resolver and the
@@ -262,7 +290,21 @@ impl AppState {
     /// no default password). The code is stored in the settings table so it
     /// survives restarts until the admin account is created, and is logged to
     /// the local console by `main`.
+    /// Production state: everything privileged goes through the agent, and
+    /// an unreachable agent fails closed.
     pub async fn open(db: Db) -> Result<Self, DbError> {
+        Self::build(db, SystemdHandle::connect().await).await
+    }
+
+    /// Test/development state: the seeded systemd handle keeps route tests
+    /// runnable without an agent; privileged operations still fail closed
+    /// through the agent client when invoked for real.
+    #[cfg(test)]
+    pub async fn open_for_tests(db: Db) -> Result<Self, DbError> {
+        Self::build(db, SystemdHandle::Seeded).await
+    }
+
+    async fn build(db: Db, systemd: SystemdHandle) -> Result<Self, DbError> {
         let (events, _) = broadcast::channel(256);
         let (log_events, _) = broadcast::channel(1024);
         let (notification_events, _) = broadcast::channel(256);
@@ -366,7 +408,7 @@ impl AppState {
         };
         let state = Self {
             db,
-            systemd: SystemdHandle::connect().await,
+            systemd,
             login_limiter: LoginLimiter::new(LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW),
             plans: Arc::new(Mutex::new(PlanStore::new())),
             modules: Arc::new(RwLock::new(modules)),
@@ -398,6 +440,10 @@ impl AppState {
             )),
             power: Arc::new(RwLock::new(
                 Arc::new(SystemPowerHost::new()) as Arc<dyn PowerHost>
+            )),
+            agent: Arc::new(RwLock::new(
+                Arc::new(crate::agent_control::AgentAgentControl::from_env())
+                    as Arc<dyn crate::agent_control::AgentControl>
             )),
             wallpaper: WallpaperService::new(wallpaper::default_dir()),
             tls: crate::tls::TlsManager::new(
@@ -557,6 +603,12 @@ impl AppState {
     /// rebooted or shut down).
     pub fn set_power_host(&self, host: Arc<dyn PowerHost>) {
         *self.power.write().unwrap() = host;
+    }
+
+    /// Swap the agent control (tests install a fake so nothing real is ever
+    /// written to sysfs or put into standby).
+    pub fn set_agent_control(&self, control: Arc<dyn crate::agent_control::AgentControl>) {
+        *self.agent.write().unwrap() = control;
     }
 
     fn log(timestamp: u64, unit: &str, priority: u8, message: &str) -> LogEntry {
@@ -1010,7 +1062,7 @@ path_exists = "/nonexistent/path/for/test"
         let db_path = dir.path().join("nastra.db");
         let db = nastra_core::db::Db::open(&db_path).await.unwrap();
         db.migrate().await.unwrap();
-        let state = AppState::open(db).await.unwrap();
+        let state = AppState::open_for_tests(db).await.unwrap();
         let module_root = dir.path().to_path_buf();
         state.load_module_manifests_from(&module_root);
 
@@ -1042,7 +1094,7 @@ path_exists = "/nonexistent/path/for/test"
         let db_path = dir.path().join("nastra.db");
         let db = nastra_core::db::Db::open(&db_path).await.unwrap();
         db.migrate().await.unwrap();
-        let state = AppState::open(db).await.unwrap();
+        let state = AppState::open_for_tests(db).await.unwrap();
         let module_root = dir.path().to_path_buf();
         state.load_module_manifests_from(&module_root);
 
