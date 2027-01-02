@@ -322,6 +322,9 @@ pub fn validate_label(label: &str) -> Result<(), String> {
 
 // --- execution --------------------------------------------------------------
 
+/// **Privileged:** destructive and executed by `nastra-agent` over its
+/// socket; `nastra-web` never calls it directly.
+///
 /// Run `wipefs -a -- <device>`, then `mkfs`. Returns `Err` with a short
 /// reason when a step fails; the caller records the job outcome.
 pub fn format_device(

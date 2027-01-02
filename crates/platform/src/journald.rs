@@ -1,5 +1,9 @@
 //! Real journald access via `journalctl -o json`.
 //!
+//! **Read-only observation** — no system state is changed; the module lives
+//! in platform so both `nastra-web` (log queries) and `nastra-agent`
+//! (journal selftest and fan-out) share one implementation.
+//!
 //! `query` runs a bounded, non-following read; `follow` spawns
 //! `journalctl -f -o json` and pushes parsed [`LogEntry`] values into an
 //! `mpsc` channel. Only `journalctl` is shelled out — never a user-supplied

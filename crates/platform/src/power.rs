@@ -426,6 +426,10 @@ fn write_boost(sys_root: &Path, enabled: bool) -> Result<(), PowerError> {
     ))
 }
 
+/// **Privileged:** writes sysfs and needs root. Moving execution into
+/// `nastra-agent` is a follow-up (docs/security/privileged-operations.md B8);
+/// `nastra-web` must not gain new callers for it.
+///
 /// Apply a CPU power update to every cpufreq policy, then return the freshly
 /// read state. Values are validated before any file is touched.
 pub fn apply_cpu_power(
@@ -674,6 +678,11 @@ pub fn disk_power_status(runner: &dyn CommandRunner, device: &str) -> DiskPowerS
     }
 }
 
+/// **Privileged:** touches device power state and needs root. Moving
+/// execution into `nastra-agent` is a follow-up (B9 in
+/// docs/security/privileged-operations.md); `nastra-web` must not gain new
+/// callers for it.
+///
 /// Put one disk into immediate standby (`smartctl -s standby,now`).
 pub fn sleep_disk(runner: &dyn CommandRunner, device: &str) -> Result<(), String> {
     let args: Vec<String> = vec![

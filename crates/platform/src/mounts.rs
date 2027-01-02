@@ -198,6 +198,9 @@ pub fn verify_mounted(
         .unwrap_or(false))
 }
 
+/// **Privileged:** changes system state and is executed by `nastra-agent`
+/// over its socket; `nastra-web` never calls it directly.
+///
 /// Run `mount -t <fstype> -o <options> -- <device> <mountpoint>`.
 ///
 /// The `--` separator keeps a device or mount point that starts with `-`
@@ -229,6 +232,9 @@ pub fn mount_device(
     }
 }
 
+/// **Privileged:** changes system state and is executed by `nastra-agent`
+/// over its socket; `nastra-web` never calls it directly.
+///
 /// Run `umount -- <mountpoint>`.
 pub fn umount_at(runner: &dyn CommandRunner, mountpoint: &str) -> Result<(), String> {
     match run_raw(runner, &["umount", "--", mountpoint]) {

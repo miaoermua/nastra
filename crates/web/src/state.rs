@@ -344,7 +344,7 @@ impl AppState {
         // truth, and seeded demo lines must not leak into it (found while
         // debugging on the Debian 13 target: fake timestamp-1 entries were
         // merged into the real journal stream).
-        let logs = if nastra_agent::journald_available() {
+        let logs = if nastra_platform::journald::journald_available() {
             Vec::new()
         } else {
             vec![
@@ -665,7 +665,7 @@ impl AppState {
     /// process emits. No-op on hosts without a journal (and a no-op when the
     /// bridge is already running).
     pub async fn ensure_journal_follow(&self) {
-        if !nastra_agent::journald_available() {
+        if !nastra_platform::journald::journald_available() {
             return;
         }
         let state = self.clone();
@@ -673,8 +673,8 @@ impl AppState {
             .journal_follow
             .get_or_init(|| async move {
                 let (tx, mut rx) = tokio::sync::mpsc::channel::<LogEntry>(256);
-                match nastra_agent::journald::follow(
-                    &nastra_agent::journald::JournalQuery::default(),
+                match nastra_platform::journald::follow(
+                    &nastra_platform::journald::JournalQuery::default(),
                     tx,
                 ) {
                     Ok(_child) => {
@@ -704,15 +704,15 @@ impl AppState {
     /// the buffer alone is served so the endpoint stays usable.
     pub async fn query_logs(&self, query: &LogQuery) -> Vec<LogEntry> {
         let mut entries = Vec::new();
-        if nastra_agent::journald_available() {
-            let jq = nastra_agent::journald::JournalQuery {
+        if nastra_platform::journald::journald_available() {
+            let jq = nastra_platform::journald::JournalQuery {
                 unit: query.unit.clone(),
                 kernel: query.kernel,
                 priority: query.priority,
                 since: query.since,
                 until: None,
             };
-            match nastra_agent::journald::query(&jq).await {
+            match nastra_platform::journald::query(&jq).await {
                 Ok(list) => entries = list,
                 Err(e) => {
                     tracing::warn!(error = %e, "journald query failed; serving buffer");
@@ -744,7 +744,7 @@ impl AppState {
                     // `?unit=ssh` finds audit lines stored as `ssh.service`,
                     // mirroring the journald-side normalization.
                     && e.unit != *unit
-                    && e.unit != nastra_agent::journald::normalize_unit(unit)
+                    && e.unit != nastra_platform::journald::normalize_unit(unit)
                 {
                     return false;
                 }

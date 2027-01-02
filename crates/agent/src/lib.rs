@@ -7,8 +7,12 @@
 
 pub mod backend;
 pub mod dispatch;
-pub mod journald;
 pub mod logind;
 
-pub use journald::journald_available;
+// The journald reader is read-only observation and lives in `nastra-platform`
+// so `nastra-web` can query the journal without linking this crate; the
+// agent binary re-exports it for the selftest and the journal fan-out.
+pub use nastra_platform::journald;
+
+pub use nastra_platform::journald::journald_available;
 pub mod logfanout;
