@@ -272,21 +272,46 @@ pub fn is_valid_unit_name(name: &str) -> bool {
         && !name.starts_with('-')
 }
 
-/// Current wire protocol version for the agent IPC.
+/// Agent IPC protocol major version.
 ///
-/// Every [`AgentEnvelope`] carries this version. Enforcement of version
-/// negotiation lands later (docs/privileged-architecture-plan.md P5); today
-/// the agent only logs a mismatch, so old and new peers keep talking.
-pub const AGENT_PROTOCOL_VERSION: u32 = 1;
+/// Major 2 (P2 of docs/privileged-architecture-plan.md) enforces the
+/// handshake: the agent refuses any envelope whose major differs, and a
+/// failed handshake closes the connection without executing anything.
+/// Bumping the major is a wire-breaking change (new enforced fields, new
+/// operations); minor covers additive, backward-compatible changes.
+pub const AGENT_PROTOCOL_MAJOR: u32 = 2;
+/// Agent IPC protocol minor version (additive changes within a major).
+pub const AGENT_PROTOCOL_MINOR: u32 = 0;
+
+/// The `version` field every [`AgentEnvelope`] carries: the protocol major.
+/// The agent rejects any envelope whose value differs from this.
+pub const AGENT_PROTOCOL_VERSION: u32 = AGENT_PROTOCOL_MAJOR;
+
+/// Device identity fingerprint captured at plan time and re-checked by the
+/// agent at apply time, so a device that renumbered (`/dev/sdb` → `/dev/sdc`)
+/// between plan and apply is not formatted. The serial is advisory: some
+/// bridges do not report one, so it is only compared when present.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceFingerprint {
+    /// Kernel device name (`sdb1`), resolved from the device path.
+    pub name: String,
+    /// Device size in bytes.
+    pub size_bytes: u64,
+    /// Serial number when the device reports one; not a sole identity basis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
+}
 
 /// Operations accepted by `nastra-agent` over its Unix socket.
 ///
 /// Grouped by capability: **System** (read-only observation plus the five
-/// whitelisted unit operations), **Storage** (mount/unmount), **Format**
-/// (destructive wipefs/mkfs) and **HostPower** (reboot/shutdown). Storage
-/// and Format carry constrained parameters (device identifiers, mount
-/// points, whitelisted filesystem types) — the agent re-validates and
-/// parses them itself and never forwards anything to a shell. There is
+/// whitelisted unit operations and the capability probe), **Storage**
+/// (mount/unmount), **Format** (destructive wipefs/mkfs with a device
+/// identity fingerprint), **HostPower** (reboot/shutdown, CPU power, disk
+/// standby) and **Files** (controlled `nastra-files` worker launches).
+/// Storage and Format carry constrained parameters (device identifiers,
+/// mount points, whitelisted filesystem types) — the agent re-validates
+/// and parses them itself and never forwards anything to a shell. There is
 /// deliberately no arbitrary command variant. Serialization uses
 /// `#[serde(tag = "op", content = "args")]` per `docs/security.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +324,10 @@ pub enum AgentRequest {
     GetUnit {
         name: String,
     },
+    /// Read-only capability probe: which privileged operations the agent
+    /// can actually perform. `nastra-web` asks this instead of reading its
+    /// own (now unprivileged) process capabilities.
+    Capabilities,
     // --- System: whitelisted unit operations ------------------------------
     StartUnit {
         name: String,
@@ -323,23 +352,79 @@ pub enum AgentRequest {
         fstype: String,
         options: Vec<String>,
     },
-    /// Unmount one mount point.
+    /// Unmount one mount point. `device` is the device the mount is expected
+    /// to correspond to; when present the agent refuses a mount point that
+    /// now carries a different device.
     Unmount {
         mountpoint: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
     },
     // --- Format (destructive) ----------------------------------------------
     /// Wipe signatures on `device` and create filesystem `fstype`.
+    /// `fingerprint` is the device identity captured at plan time; the agent
+    /// re-verifies it independently before touching the device.
     Format {
         device: String,
         fstype: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<DeviceFingerprint>,
     },
     // --- HostPower ----------------------------------------------------------
     /// Request a scheduled reboot through logind.
     Reboot,
     /// Request a scheduled shutdown through logind.
     Shutdown,
+    /// Apply CPU frequency scaling settings (cpufreq sysfs writes). Every
+    /// field optional, at least one required; the agent validates against
+    /// the hardware limits itself.
+    ApplyCpuPower {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        governor: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_freq_khz: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_freq_khz: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        energy_performance_preference: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        boost: Option<bool>,
+    },
+    /// Update the disk-standby watcher policy. `nastra-web` owns the user-
+    /// facing configuration; the agent only executes the watcher.
+    SetDiskSleep {
+        enabled: bool,
+        idle_minutes: u32,
+    },
+    /// Put one rotational disk into standby immediately.
+    SleepDisk {
+        device: String,
+    },
+    // --- Files (controlled worker launch) -----------------------------------
+    /// Launch a `nastra-files` worker for a copy/move. The agent validates
+    /// the paths against its own allowed-dirs configuration and resolves the
+    /// drop target from the system user database; `run_as_uid` is a hint the
+    /// agent verifies (must be a real, non-root user), never trusted blindly.
+    RunFileWorker {
+        source: String,
+        target: String,
+        #[serde(default = "default_worker_mode")]
+        mode: String,
+        #[serde(default = "default_worker_conflict")]
+        conflict: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run_as_uid: Option<u32>,
+    },
+}
+
+fn default_worker_mode() -> String {
+    "copy".to_string()
+}
+
+fn default_worker_conflict() -> String {
+    "fail".to_string()
 }
 
 impl AgentRequest {
@@ -361,6 +446,7 @@ impl AgentRequest {
         match self {
             Self::ListUnits => "list_units",
             Self::GetUnit { .. } => "get_unit",
+            Self::Capabilities => "capabilities",
             Self::StartUnit { .. } => "start",
             Self::StopUnit { .. } => "stop",
             Self::RestartUnit { .. } => "restart",
@@ -371,6 +457,10 @@ impl AgentRequest {
             Self::Format { .. } => "format",
             Self::Reboot => "reboot",
             Self::Shutdown => "shutdown",
+            Self::ApplyCpuPower { .. } => "apply_cpu_power",
+            Self::SetDiskSleep { .. } => "set_disk_sleep",
+            Self::SleepDisk { .. } => "sleep_disk",
+            Self::RunFileWorker { .. } => "run_file_worker",
         }
     }
 
@@ -378,7 +468,7 @@ impl AgentRequest {
     /// for the audit log line.
     pub fn audit_target(&self) -> String {
         match self {
-            Self::ListUnits => "*".to_string(),
+            Self::ListUnits | Self::Capabilities => "*".to_string(),
             Self::GetUnit { name }
             | Self::StartUnit { name }
             | Self::StopUnit { name }
@@ -388,9 +478,15 @@ impl AgentRequest {
             Self::Mount {
                 device, mountpoint, ..
             } => format!("{device} -> {mountpoint}"),
-            Self::Unmount { mountpoint } => mountpoint.clone(),
+            Self::Unmount { mountpoint, .. } => mountpoint.clone(),
             Self::Format { device, fstype, .. } => format!("{device} as {fstype}"),
             Self::Reboot | Self::Shutdown => "host".to_string(),
+            Self::ApplyCpuPower { .. } => "cpufreq".to_string(),
+            Self::SetDiskSleep { enabled, idle_minutes } => {
+                format!("disk_sleep enabled={enabled} idle_minutes={idle_minutes}")
+            }
+            Self::SleepDisk { device } => device.clone(),
+            Self::RunFileWorker { source, target, .. } => format!("{source} -> {target}"),
         }
     }
 }
@@ -570,6 +666,31 @@ mod tests {
                 device: "/dev/sdb1".into(),
                 fstype: "xfs".into(),
                 label: None,
+                fingerprint: None,
+            }
+        );
+
+        // The fingerprint travels with the format request when present.
+        let with_fingerprint: AgentRequest = serde_json::from_value(serde_json::json!({
+            "op": "Format",
+            "args": {
+                "device": "/dev/sdb1",
+                "fstype": "xfs",
+                "fingerprint": {"name": "sdb1", "size_bytes": 2_000_000_000_000u64, "serial": "BBB222"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            with_fingerprint,
+            AgentRequest::Format {
+                device: "/dev/sdb1".into(),
+                fstype: "xfs".into(),
+                label: None,
+                fingerprint: Some(DeviceFingerprint {
+                    name: "sdb1".into(),
+                    size_bytes: 2000000000000,
+                    serial: Some("BBB222".into()),
+                }),
             }
         );
 
@@ -581,10 +702,44 @@ mod tests {
             (serde_json::json!({"op": "Reboot"}), "reboot"),
             (serde_json::json!({"op": "Shutdown"}), "shutdown"),
             (serde_json::json!({"op": "ListUnits"}), "list_units"),
+            (serde_json::json!({"op": "Capabilities"}), "capabilities"),
+            (
+                serde_json::json!({"op": "ApplyCpuPower", "args": {"governor": "powersave"}}),
+                "apply_cpu_power",
+            ),
+            (
+                serde_json::json!({"op": "SetDiskSleep", "args": {"enabled": true, "idle_minutes": 30}}),
+                "set_disk_sleep",
+            ),
+            (
+                serde_json::json!({"op": "SleepDisk", "args": {"device": "/dev/sda"}}),
+                "sleep_disk",
+            ),
+            (
+                serde_json::json!({"op": "RunFileWorker", "args": {"source": "/srv/a", "target": "/srv/b"}}),
+                "run_file_worker",
+            ),
         ] {
             let req: AgentRequest = serde_json::from_value(json).unwrap();
             assert_eq!(req.op_name(), expected);
         }
+
+        // RunFileWorker defaults its mode/conflict on the wire.
+        let worker: AgentRequest = serde_json::from_value(serde_json::json!({
+            "op": "RunFileWorker",
+            "args": {"source": "/srv/a", "target": "/srv/b"}
+        }))
+        .unwrap();
+        assert_eq!(
+            worker,
+            AgentRequest::RunFileWorker {
+                source: "/srv/a".into(),
+                target: "/srv/b".into(),
+                mode: "copy".into(),
+                conflict: "fail".into(),
+                run_as_uid: None,
+            }
+        );
 
         // Still no arbitrary command variant.
         assert!(
