@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { apiErrorText, useApiClient } from "@nastra/api";
 import { Badge, Button, Switch, cn, toast, type BadgeTone } from "@nastra/ui";
@@ -33,6 +34,67 @@ const LISTENER_TONES: Record<string, BadgeTone> = {
 const INPUT_CLASS =
   "h-7 rounded-nui-sm border border-nui-border bg-nui-surface-muted px-2 text-xs text-nui-text outline-none";
 
+/** Loopback addresses (127.0.0.0/8, ::1) are folded behind a toggle. */
+function isLoopbackAddress(address: string): boolean {
+  const ip = (address.split("/")[0] ?? "").toLowerCase();
+  return ip === "::1" || ip.startsWith("127.") || ip.startsWith("::ffff:127.");
+}
+
+/** One family row: fixed-width family label + one address per line. */
+function AddressGroup({ label, addresses }: { label: string; addresses: string[] }) {
+  return (
+    <div className="flex items-start gap-2">
+      <span className="w-8 shrink-0 pt-px text-[10px] font-medium leading-4 text-zinc-400">
+        {label}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {addresses.map((address) => (
+          <span key={address} className="break-all leading-4">
+            {address}
+          </span>
+        ))}
+      </span>
+    </div>
+  );
+}
+
+function InterfaceAddresses({ iface }: { iface: NetworkInterface }) {
+  const { t } = useTranslation();
+  const ipv4 = iface.ipv4.filter((address) => !isLoopbackAddress(address));
+  const ipv6 = iface.ipv6.filter((address) => !isLoopbackAddress(address));
+  const loopback = [...iface.ipv4, ...iface.ipv6].filter(isLoopbackAddress);
+
+  if (ipv4.length === 0 && ipv6.length === 0 && loopback.length === 0) {
+    return <span className="font-mono text-zinc-400">—</span>;
+  }
+
+  return (
+    <div className="grid gap-1 font-mono text-zinc-600 dark:text-zinc-400">
+      {ipv4.length > 0 && <AddressGroup label={t("settings.network.ipv4")} addresses={ipv4} />}
+      {ipv6.length > 0 && <AddressGroup label={t("settings.network.ipv6")} addresses={ipv6} />}
+      {loopback.length > 0 && (
+        <details className="group/loopback">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              size={11}
+              strokeWidth={2}
+              className="transition-transform group-open/loopback:rotate-90"
+            />
+            {t("settings.network.loopback", { count: loopback.length })}
+          </summary>
+          <div className="mt-1 flex flex-col gap-0.5 border-l border-nui-border pl-2 text-[11px] leading-4 text-zinc-500">
+            {loopback.map((address) => (
+              <span key={address} className="break-all">
+                {address}
+              </span>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function InterfacesPanel() {
   const { t } = useTranslation();
   const api = useApiClient();
@@ -46,54 +108,39 @@ function InterfacesPanel() {
       ),
   });
   const interfaces = query.data?.interfaces ?? [];
+  // VLAN child interfaces (named in a parent's `vlans[].name`) and the VLAN
+  // field are hidden: VLANs are rare on a home NAS and only clutter the table.
+  const vlanChildren = new Set(
+    interfaces.flatMap((iface) => iface.vlans.map((vlan) => vlan.name)),
+  );
+  const shown = interfaces.filter((iface) => !vlanChildren.has(iface.name));
 
   return (
     <Section title={t("settings.network.interfaces")}>
       {query.isPending && <Loading />}
       {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
-      {query.data && interfaces.length === 0 && <Empty />}
-      {interfaces.length > 0 && (
+      {query.data && shown.length === 0 && <Empty />}
+      {shown.length > 0 && (
         <Table head={[
           t("settings.network.col.interface"),
           t("settings.network.col.state"),
           t("settings.network.col.address"),
-          t("settings.network.col.vlans"),
         ]}>
-          {interfaces.map((iface) => (
+          {shown.map((iface) => (
             <Row key={iface.name}>
-              <td>
+              <td className="align-top">
                 <span className="font-mono">{iface.name}</span>
                 {iface.mac && (
                   <span className="block font-mono text-[10px] text-zinc-400">{iface.mac}</span>
                 )}
               </td>
-              <td>
+              <td className="align-top">
                 <Badge tone={LINK_TONES[iface.state] ?? "muted"}>
                   {t(`settings.network.linkState.${iface.state}`, { defaultValue: iface.state })}
                 </Badge>
               </td>
-              <td className="font-mono text-zinc-600 dark:text-zinc-400">
-                {iface.addresses.length === 0 ? (
-                  "—"
-                ) : (
-                  <span className="grid gap-0.5">
-                    {iface.ipv4.length > 0 && (
-                      <span>
-                        {t("settings.network.ipv4")}: {iface.ipv4.join(", ")}
-                      </span>
-                    )}
-                    {iface.ipv6.length > 0 && (
-                      <span className="break-all">
-                        {t("settings.network.ipv6")}: {iface.ipv6.join(", ")}
-                      </span>
-                    )}
-                  </span>
-                )}
-              </td>
-              <td className="font-mono text-zinc-500">
-                {iface.vlans.length > 0
-                  ? iface.vlans.map((vlan) => `${vlan.name} (${vlan.id})`).join(", ")
-                  : "—"}
+              <td className="align-top">
+                <InterfaceAddresses iface={iface} />
               </td>
             </Row>
           ))}
