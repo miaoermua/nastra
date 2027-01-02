@@ -14,4 +14,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 anyhow = "1"
 schemars = "0.8"
-reqwest = { version = "0.12", features = ["json"] }
+# rustls TLS: native-tls would pull openssl-sys, which cannot cross-compile
+# without OpenSSL headers (the release workflow builds every target).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
