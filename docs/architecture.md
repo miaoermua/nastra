@@ -38,7 +38,7 @@
 | 日志 | `journalctl -o json` | 不引入 libsystemd 绑定 |
 | OpenAPI | utoipa | 从代码生成，客户端类型由此导出 |
 | CLI | clap | 事实标准 |
-| Web | React + TypeScript + Vite | 纯 SPA，构建后嵌入二进制，运行时不需要 Node |
+| Web | React + TypeScript + Vite | 纯 SPA，构建产物由打包脚本拷到 `/usr/share/nastra/web` 从磁盘服务，运行时不需要 Node |
 
 ## 原则
 

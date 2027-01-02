@@ -19,9 +19,8 @@
 //!   `mounts` (identity, refusals, mount-point policy, argv builders).
 //! - **Privileged mutation** — needs root and is marked "Privileged" in its
 //!   doc comments: `mounts::mount_device` / `mounts::umount_at` and
-//!   `format::format_device` are executed by `nastra-agent` over its socket;
-//!   `power::apply_cpu_power` and `power::sleep_disk` still run in-process
-//!   and their migration to the agent is tracked separately.
+//!   `format::format_device`, `power::apply_cpu_power` and `power::sleep_disk`
+//!   are executed by `nastra-agent` over its socket (P2: B8/B9 migrated).
 
 pub mod capability;
 pub mod format;

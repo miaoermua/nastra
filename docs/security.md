@@ -4,6 +4,8 @@
 
 `nastra-web` 面向网络，假设它可能被攻破。`nastra-agent` 是最后一道防线，因此不信任来自 web 的任何输入。
 
+部署身份（deb/systemd）：`nastra-web` 以普通用户 `nastra` 运行（`User=nastra`，systemd-sysusers 创建，UID 不硬编码），`nastra-agent` 以 root 运行；`nastra-web` 通过 `/run/nastra/agent.sock`（目录 0750、socket 0660、root:nastra-agent）与 agent 通信。web 的 `SupplementaryGroups=nastra-agent` 只是让普通用户能连 socket，真正的授权由 agent 的 `SO_PEERCRED` UID 校验决定：`NASTRA_AGENT_WEB_UID` 在安装时写入真实 `nastra` UID（`/etc/nastra/agent.env`），不是默认 0。web 不可达 agent 时所有特权操作失败关闭，绝不本地回退。
+
 ## agent 的规则
 
 1. 只监听 Unix Socket，用 `SO_PEERCRED` 验证调用方 UID。
@@ -17,20 +19,47 @@
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", content = "args")]
 pub enum AgentRequest {
-    StartUnit { name: UnitName },
-    StopUnit { name: UnitName },
-    RestartUnit { name: UnitName },
-    EnableUnit { name: UnitName },
-    DisableUnit { name: UnitName },
+    // System: read-only observation + probe
+    ListUnits,
+    GetUnit { name },
+    Capabilities,
+    // System: whitelisted unit operations
+    StartUnit { name },
+    StopUnit { name },
+    RestartUnit { name },
+    EnableUnit { name },
+    DisableUnit { name },
+    // Storage (constrained parameters)
+    Mount { device, mountpoint, fstype, options },
+    Unmount { mountpoint, device },
+    Format { device, fstype, label, fingerprint },
+    // HostPower (logind + sysfs + device power)
+    Reboot,
+    Shutdown,
+    ApplyCpuPower { governor, min_freq_khz, max_freq_khz, energy_performance_preference, boost },
+    SetDiskSleep { enabled, idle_minutes },
+    SleepDisk { device },
+    // Files (controlled worker launch)
+    RunFileWorker { source, target, mode, conflict, run_as_uid },
 }
 ```
 
 后续版本的特权操作（系统更新、快照等）随对应模块加入枚举，包括需要 `systemd-run` 的长任务。
 
+协议握手是强制的：每个请求携带协议 major 版本，major 不一致时 agent 拒绝执行任何操作并关闭连接（失败关闭）。
+
+校验要点（全部在 agent 进程内，web 的输入只作提示）：
+
+- 设备必须是真正的块设备：路径经符号链接解析后仍在 `/dev/` 下，`stat` 确认块设备类型，`lsblk` 类型限定 disk/part/lvm/crypt，sysfs major/minor 固定身份。
+- mountpoint 拒绝符号链接目标；挂载后用 mountinfo 复核实际挂载；卸载校验设备对应关系、子挂载，默认普通卸载不 lazy/force。
+- format 带设备指纹复核（plan 侧捕获、apply 侧独立重读，序列号仅作辅助），执行前查 mountinfo/holders/swap，format 操作在 agent 内串行化互斥。
+- mount options 白名单不含 bind/rbind/remount/move/loop/offset/sizelimit。
+- 审计日志记录 op ID、调用方 UID、操作类型、稳定目标、校验结果、执行结果与失败阶段，不记录敏感参数。
+
 ## 文件访问
 
 - 每个 Nastra 用户对应一个已有的 Linux 用户，由管理员在“设置”中指定，存入数据库。不允许映射到 root。
-- `nastra-web` 自己不读写用户文件。agent 启动一个以目标 UID 运行的辅助进程 `nastra-files`，web 通过 Unix Socket 与它通信，空闲后退出。这个辅助进程和文件模块由同一个软件包 `nastra-files` 提供，装了文件模块就有它，卸载即消失。
+- 普通文件操作（同 UID 复制/移动）由 `nastra-web` 直接 spawn `nastra-files`，以 web 自己的普通用户身份运行；跨 UID 或需要特权访问的操作由 `nastra-agent` 受控启动：agent 从自己的受控配置解析目标 UID 并校验（web 不能传任意 `--uid`），helper 在 fork 出的子进程内完成 setgroups→setgid→setuid→清 capabilities→no_new_privs→资源限制后才访问数据，降权后不能再提权。允许目录、openat2/`RESOLVE_BENEATH` 约束保持不变，agent 自己读取 `/etc/nastra/files/allowed-dirs`，不信任 web 传入的目录列表。
 - 使用 `openat2` 和 `RESOLVE_BENEATH` 防止通过符号链接或 `..` 逃出允许的目录。
 
 允许目录的规则：
