@@ -33,17 +33,19 @@ Web 无法使用时需要能恢复，以下命令要求 root，在本机直接�
 nastra admin reset-password <user>
 nastra admin disable-module <id>
 nastra admin backup [path]
-                                  手动创建数据库备份：不带参数写入数据目录的
+                                  手动创建备份归档（.tar.zst）：数据库快照 + /etc/nastra
+                                  + 证书目录 + manifest.json；不带参数写入数据目录的
                                   backups/daily/（保留最近 7 份），带参数导出到指定路径
 nastra admin export <path>
-                                  把数据库导出到任意路径（VACUUM INTO 快照，
-                                  验证后落盘，可直接搬到另一台 Nastra）
+                                  把同样内容的归档导出到任意路径，可直接搬到另一台 Nastra
 nastra admin restore plan <file>
                                   预检备份文件（指纹、完整性、schema 版本、目标库状态），
-                                  计划存入数据目录；旧 schema 的备份在这里被拒绝
+                                  计划存入数据目录；旧 schema 的备份在这里被拒绝。
+                                  接受 .tar.zst 归档与旧版纯 .db 快照（只恢复数据库）
 nastra admin restore apply
-                                  需 --yes：复核指纹后备份当前库为 pre-restore-*，
-                                  原子替换并健康检查，失败换回旧库，成功后启动 nastra-web
+                                  需 --yes：复核指纹后把当前库与配置归档为 pre-restore-*，
+                                  原子替换数据库、写回归档里的配置与证书并健康检查，
+                                  失败换回旧库，成功后启动 nastra-web
 ```
 
-备份与导出是非破坏操作，不需要 `--yes`；恢复会覆盖数据库，`restore apply` 必须带 `--yes`。备份文件是标准 SQLite 文件，不做私有格式。
+备份与导出是非破坏操作，不需要 `--yes`；恢复会覆盖数据和配置，`restore apply` 必须带 `--yes`。归档是标准 tar.zst，`manifest.json` 只记录版本、哈希与条目，不做私有格式；解包拒绝绝对路径与 `..`。

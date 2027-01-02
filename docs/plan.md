@@ -181,19 +181,18 @@ Phase 1：
 
 ## 3. 备份与恢复（剩余部分）
 
-Phase 1 已落地（见 [功能](features.md)）：「VACUUM INTO」统一导出、备份验证、`admin backup/export`、`admin restore plan/apply`、恢复前自动备份、原子替换回滚、保留策略。剩余：
+Phase 1、Phase 2 已落地（见 [功能](features.md)）：`.tar.zst` 归档（数据库快照 + `/etc/nastra` + 证书目录 + `manifest.json`）、备份验证、`admin backup/export`、`admin restore plan/apply`（兼容旧版纯 `.db`）、恢复前自动归档、原子替换回滚与配置回滚、保留策略、自动备份调度器（可配置开关与本地时间）、`GET|PUT /api/v1/system/backup-settings`、`GET|POST /api/v1/system/backups`、`GET /api/v1/system/backups/{name}/download`、`DELETE /api/v1/system/backups/{name}`，以及「设置 → 系统」的备份管理界面。剩余：
 
 | 阶段 | 内容 | 优先级 |
 |---|---|---|
-| Phase 2 | 备份列表 / 创建 / 下载 API + 面板备份管理界面（不含恢复） | P1 |
 | Phase 3 | 面板发起恢复（Agent 独立执行）、跨版本恢复、SQL dump、远程备份目标、加密备份 | P2/P3 |
 
 设计原则保持不变：
 
 1. 备份和恢复不对称：备份是非破坏快照，恢复是覆盖数据的维护操作，不强行共用执行框架。
 2. CLI 是最终救援入口：Web / Agent / 界面全坏时用户仍能 SSH 恢复。
-3. 备份文件是可移植资产：标准 SQLite 兼容文件，不做 Nastra 私有格式。
-4. 恢复前必须自动备份当前库（`pre-restore-*`），恢复只允许当前版本支持的 schema。
+3. 备份文件是可移植资产：标准 `tar.zst`（zstd 压缩的 tar）+ 标准 SQLite 文件，不做 Nastra 私有格式；`manifest.json` 只记录版本、哈希与条目，不含额外机密。
+4. 恢复前必须自动备份当前库与配置（`pre-restore-*`，完整归档），恢复只允许当前版本支持的 schema；解包拒绝任何绝对路径与 `..`。
 
 ## 4. 安全边界收紧（剩余部分）
 

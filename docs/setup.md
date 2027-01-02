@@ -61,7 +61,7 @@ journalctl -u nastra-web -b | grep nastra
 
 - deb 走包管理器；其他系统重跑安装脚本，流程相同。
 - 保留 `/etc/nastra` 和 `/var/lib/nastra`，不做任何修改或覆盖。
-- 升级 `nastra-web` 前会先执行数据库迁移；迁移前自动备份数据库，备份位置见[安全模型](security.md)的备份要求。
+- 升级 `nastra-web` 前会先执行数据库迁移；迁移前自动写一份完整归档（数据库快照 + `/etc/nastra` + 证书），备份位置见[安全模型](security.md)的备份要求。
 - 模块软件包可以独立升级，与核心版本解耦，只受清单中 `api_version` 约束。
 
 ## 卸载
@@ -77,18 +77,24 @@ journalctl -u nastra-web -b | grep nastra
 
 ## 备份与恢复
 
-Nastra 只备份自己的东西：数据库、`/etc/nastra`、导入的证书。系统数据、用户文件和模块管理的对象（快照、容器等）不属于 Nastra 的备份范围，由用户自己负责。
+Nastra 只备份自己的东西：数据库、`/etc/nastra`、证书目录。系统数据、用户文件和模块管理的对象（快照、容器等）不属于 Nastra 的备份范围，由用户自己负责。
 
-数据库备份统一用 `VACUUM INTO` 快照并验证后入库，按类别保留：`backups/daily/` 最近 7 份（每天自动一份，手动 `nastra admin backup` 也写入这里）、`backups/pre-migration/` 最近 10 份（升级迁移前自动）、`backups/pre-restore/` 最近 5 份（恢复前自动）。手动备份与离线恢复用 [CLI](cli.md) 救急命令：
+每份备份是一个 `.tar.zst` 归档（tar + zstd），内容固定为：`nastra.db`（`VACUUM INTO` 快照）、`/etc/nastra` 配置目录、证书目录（`NASTRA_CERTS_DIR` 或 `/var/lib/nastra/certs`）、`manifest.json`（格式版本、类别、创建时间、Nastra 版本、schema 版本、数据库 sha256、条目清单）。归档先写到临时文件再原子改名；数据库快照先重开验证再打包。
+
+按类别保留：`backups/daily/` 最近 7 份（每天自动一份，手动备份也写入这里）、`backups/pre-migration/` 最近 10 份（升级迁移前自动）、`backups/pre-restore/` 最近 5 份（恢复前自动）。升级前留下的 `.db` 旧备份同样计入并会被淘汰。
+
+自动备份在「设置 → 系统」里开关，默认开启、每天 `03:00`（本机本地时间）各一份，每天最多一份；到点时 `nastra-web` 没在运行的话，启动后会补做一次。同一页可以「立即备份」、查看归档列表并下载。
+
+手动备份与离线恢复用 [CLI](cli.md) 救急命令：
 
 ```bash
 nastra admin backup [path]        # 不带参数写入 backups/daily/，带参数导出到指定路径
 nastra admin export <path>        # 导出到任意路径
 nastra admin restore plan <file>  # 预检备份文件，计划存入数据目录
-nastra admin restore apply        # 需先停 nastra-web 并带 --yes；恢复前自动备份当前库，
-                                  # 原子替换，失败换回旧库，成功后启动 nastra-web
+nastra admin restore apply        # 需先停 nastra-web 并带 --yes；恢复前自动归档当前库与配置，
+                                  # 原子替换数据库、写回配置与证书，失败换回旧库，成功后启动 nastra-web
 ```
 
-备份文件是标准 SQLite 文件，可直接拷到另一台 Nastra 恢复。旧 schema 版本的备份在 plan 阶段被拒绝，不自动向前迁移。
+归档本身是标准 tar.zst，可以直接拷到另一台 Nastra 恢复；恢复同时接受旧版的纯 `.db` 备份文件（只恢复数据库，不动配置与证书）。旧 schema 版本的备份在 plan 阶段被拒绝，不自动向前迁移。解包只写归档内相对路径的已知根目录（`nastra.db`、`config/`、`certs/`），绝对路径与 `..` 一律拒绝。
 
 恢复 = 停止 `nastra-web` → 放回数据库与配置 → 启动。`nastra-web` 运行时数据库被独占，恢复操作必须在停止后进行。

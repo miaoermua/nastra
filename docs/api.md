@@ -310,6 +310,23 @@ Web、CLI 和独立的客户端都只使用这套 API，没有私有接口。
 
 没有 DDNS 端点：Nastra 不做 DDNS（见[设计规范](design.md)）。同步规则沿用上文「拷贝、移动与同步」里的 `/api/v1/storage/sync`。
 
+## 备份与恢复
+
+备份是完整的 `.tar.zst` 归档：数据库快照（`nastra.db`）、`/etc/nastra` 配置目录（`config/…`）、证书目录（`certs/…`）和 `manifest.json`（格式版本、类别、创建时间、Nastra 版本、schema 版本、数据库 sha256、条目清单）。文件落在 `<data_dir>/backups/` 下的 `daily/`（每日与手动）、`pre-migration/`、`pre-restore/`，文件名前缀 `nastra-daily-` / `nastra-manual-` / `nastra-pre-migration-` / `nastra-pre-restore-`，保留 7 / 10 / 5 份。
+
+权限：读取与下载用 `system.backup.read`（普通用户可读），改设置、立即备份与删除用 `system.backup.manage`（仅管理员，写操作需 `x-nastra-csrf`）；写操作记录审计日志。自动备份开关与时间存在 `settings` 表的 `backup.auto_enabled`（默认 `true`）与 `backup.time`（默认 `03:00`，本地时间）。**恢复不在 Web API 里**：它是覆盖数据的维护操作，仍走 CLI 离线流程（见 [CLI](cli.md)）。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/system/backup-settings` | `{ "auto_enabled": true, "time": "03:00" }`；`time` 为 24 小时制本地时间 `HH:MM` |
+| PUT | `/api/v1/system/backup-settings` | 请求体 `{ "auto_enabled"?, "time"? }`，至少一个；`time` 必须是 `HH:MM`（`00:00`–`23:59`），否则 `400 INVALID_REQUEST` 且不写入任何字段；返回更新后的完整设置（同 GET） |
+| GET | `/api/v1/system/backups` | `[{ "name", "kind", "size", "created_at" }]`，覆盖 `daily` / `pre-migration` / `pre-restore` 三个目录，按 `created_at` 倒序；`kind` 由文件名前缀得出：`daily` / `manual` / `pre-migration` / `pre-restore` |
+| POST | `/api/v1/system/backups` | 立即写一份手动归档（不写 plan、不改动已有备份），`201` 返回新建归档的条目 `{ "name", "kind": "manual", "size", "created_at" }` |
+| GET | `/api/v1/system/backups/{name}/download` | 下载归档本体，`Content-Type: application/zstd`、`Content-Disposition: attachment; filename="<name>"`；`name` 必须是受管目录里真实存在的归档文件名，其他名字一律 `404 NOT_FOUND`（不接受路径分隔符或 `..`） |
+| DELETE | `/api/v1/system/backups/{name}` | 删除一份受管归档，`name` 校验同上；返回 `{ "ok": true }`，不存在时 `404 NOT_FOUND` |
+
+自动备份：`nastra-web` 内的后台任务每 30 秒检查一次——`backup.auto_enabled` 为真、本地时间已到 `backup.time`、且当天（本地日期）还没有 `nastra-daily-*` 归档时写一份，每天最多一份；进程在设定时间没运行时，启动后的第一次检查会补做。手动归档（`nastra-manual-*`）不算作当天的每日备份。
+
 ## 证书与 TLS
 
 默认使用设备 CA（ECDSA P-256，10 年）签发服务器证书（825 天），启动时自动生成，剩余不足 30 天或本机接口地址变化时自动重签；也可以导入自己的证书。设备 CA 的生成、续签与文件约定见 [配置布局](config.md)「证书目录」。

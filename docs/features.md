@@ -25,7 +25,7 @@
 ## 设置各节
 
 - **概览**：系统摘要卡片、版本与状态信息
-- **系统**：预留空页（占位，不含数据与操作）
+- **系统**：备份管理——自动备份开关、每日备份时间（本地时间 `HH:MM`）、立即备份、备份归档列表（类型／创建时间／大小）与下载、删除
 - **存储**：
   - 磁盘列表与 SMART 摘要（健康、温度、通电时间）、单盘 SMART 详情子页（属性、自检记录、问题列表）
   - 格式化：plan → apply、二次确认、设备指纹、只读/休眠/系统盘/已挂载/容量保护；经 agent 执行
@@ -56,11 +56,14 @@
 
 ## 备份与恢复
 
-- 数据库备份全部走 `VACUUM INTO`，临时文件验证（重开检查 schema、完整性）后原子重命名
-- 保留策略：`backups/daily/` 最近 7 份（含每天自动与手动 `admin backup`）、`backups/pre-migration/` 最近 10 份、`backups/pre-restore/` 最近 5 份
-- CLI `nastra admin backup [path]`、`nastra admin export <path>`
-- CLI `nastra admin restore plan <file>` / `restore apply --yes`：预检指纹与 schema、恢复前自动备份、原子替换、失败换回旧库、健康检查后重启 web
-- 自动备份：启动时每日备份（daily）与迁移前备份（pre-migration）
+- 每份备份是一个 `.tar.zst` 归档（tar + zstd），内容包括：`nastra.db`（`VACUUM INTO` 快照，验证后打包）、`/etc/nastra` 配置目录、证书目录（`NASTRA_CERTS_DIR` 或 `/var/lib/nastra/certs`）、`manifest.json`（格式版本、类别、创建时间、Nastra 版本、schema 版本、数据库 sha256、条目清单）
+- 归档先写到目标目录内的临时文件再原子重命名，失败的备份不会动到已有备份；数据库快照先重开验证（schema、完整性）再打包
+- 保留策略：`backups/daily/` 最近 7 份（含每天自动与手动备份）、`backups/pre-migration/` 最近 10 份、`backups/pre-restore/` 最近 5 份；升级前留下的 `.db` 旧备份同样计入并会被淘汰
+- 自动备份：`nastra-web` 内后台任务每 30 秒检查一次设置表里的 `backup.auto_enabled`（默认开）与 `backup.time`（默认 `03:00`，本地时间）；到达当天设定时间且当天（本地日期）还没有每日备份时写一份，每天最多一份；进程在设定时间没运行时，启动后第一次检查补做
+- CLI `nastra admin backup [path]`、`nastra admin export <path>`（写 tar.zst 归档）
+- CLI `nastra admin restore plan <file>` / `restore apply --yes`：同时支持 `.tar.zst` 归档与旧版纯 `.db` 快照；预检指纹、schema 精确匹配、恢复前自动备份（现在也是完整归档）、原子替换数据库、恢复配置与证书文件、失败换回旧库、健康检查后重启 web
+- Web API 与面板：`GET|PUT /api/v1/system/backup-settings`、`GET|POST /api/v1/system/backups`、`GET /api/v1/system/backups/{name}/download`、`DELETE /api/v1/system/backups/{name}`；设置 → 系统 页面管理自动备份开关／时间、立即备份、列表与下载
+- 恢复仍只在 CLI 发起（Web 面板只做备份管理，不含恢复）
 
 ## 存储现状与已知限制
 
@@ -99,6 +102,6 @@
 
 - 存储空间 / 阵列创建 / 导入 / 外接设备、阵列与 SMART 监控修复：见 [计划](plan.md) §1
 - 包管理与系统更新（共享底座）：[计划](plan.md) §2
-- 备份 Web API 与面板：§3
+- 面板发起恢复、跨版本恢复、远程与加密备份：§3
 - Sync 独立化与安全加固收尾：§4
 - 终端、快照、Btrfs / ZFS 专有状态、rpm / Arch 打包、软件商店、虚拟机：§5

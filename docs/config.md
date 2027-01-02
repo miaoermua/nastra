@@ -9,7 +9,7 @@
   files/allowed-dirs          文件模块允许目录，见下
 /var/lib/nastra/
   nastra.db                   Turso 数据库
-  backups/                    每日与迁移前备份
+  backups/                    备份归档（daily/、pre-migration/、pre-restore/），每份是 .tar.zst
   certs/                      设备 CA、服务器证书与导入的证书（目录 0700，私钥 0600）
   keys/                       密钥（0600，仅 nastra 用户可读）
   wallpapers/                 桌面壁纸缓存与上传（Bing 每日缓存放 7 天，安装脚本创建，属主 nastra:nastra）

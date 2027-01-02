@@ -346,7 +346,7 @@ macOS Launchpad 风格的应用启动台。
 | 顺序 | 节 | 路由 | 关键内容 |
 |---|---|---|---|
 | 1 | 概览 | `/app/settings/overview` | 系统摘要（主机名、发行版、内核、运行时间）、nastra-web 版本、到其他节的快速入口 |
-| 2 | 系统 | `/app/settings/system` | 预留系统管理面板；当前不展示数据或操作 |
+| 2 | 系统 | `/app/settings/system` | 备份管理：自动备份开关与本地备份时间（`HH:MM`）、立即备份；归档列表（文件名、类型、创建时间、大小）带下载与删除 |
 | 3 | 存储 | `/app/settings/storage` | 磁盘列表、SMART（健康、温度、通电时间）、阵列、文件系统、同步规则；磁盘/SMART 行可打开详情子页（`?disk=<名称>`）查看解析后的完整 SMART 属性与自检记录 |
 | 4 | 共享 | `/app/settings/shares` | SMB 与 NFS 协议开关 |
 | 5 | 网络 | `/app/settings/network` | 接口／地址（环回折叠）、防火墙／端口、证书与 HTTPS（设备自签／导入、80/443 跳转）、代理 |
