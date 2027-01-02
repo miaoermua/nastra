@@ -251,39 +251,203 @@ pub enum Event {
     Heartbeat { timestamp: u64 },
 }
 
-/// Whitelisted privileged operations accepted by `nastra-agent`.
+/// Validate a systemd unit name on the wire: no slashes, NULs, whitespace,
+/// or `..`, and not a leading `.` or `-`. Shared by `nastra-agent` (which
+/// re-validates every request) and `nastra-web` (which rejects obviously
+/// invalid names up front), so both sides agree on what a name is.
+pub fn is_valid_unit_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 256
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@' | ':' | '\\'))
+        && !name.contains("..")
+        && !name.starts_with('.')
+        && !name.starts_with('-')
+}
+
+/// Current wire protocol version for the agent IPC.
 ///
-/// There is deliberately no arbitrary command variant. Serialization uses
+/// Every [`AgentEnvelope`] carries this version. Enforcement of version
+/// negotiation lands later (docs/privileged-architecture-plan.md P5); today
+/// the agent only logs a mismatch, so old and new peers keep talking.
+pub const AGENT_PROTOCOL_VERSION: u32 = 1;
+
+/// Operations accepted by `nastra-agent` over its Unix socket.
+///
+/// Grouped by capability: **System** (read-only observation plus the five
+/// whitelisted unit operations), **Storage** (mount/unmount), **Format**
+/// (destructive wipefs/mkfs) and **HostPower** (reboot/shutdown). Storage
+/// and Format carry constrained parameters (device identifiers, mount
+/// points, whitelisted filesystem types) — the agent re-validates and
+/// parses them itself and never forwards anything to a shell. There is
+/// deliberately no arbitrary command variant. Serialization uses
 /// `#[serde(tag = "op", content = "args")]` per `docs/security.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", content = "args")]
 pub enum AgentRequest {
-    StartUnit { name: String },
-    StopUnit { name: String },
-    RestartUnit { name: String },
-    EnableUnit { name: String },
-    DisableUnit { name: String },
+    // --- System: read-only observation -----------------------------------
+    /// List all loaded units (read-only).
+    ListUnits,
+    /// Read the status of one unit (read-only).
+    GetUnit {
+        name: String,
+    },
+    // --- System: whitelisted unit operations ------------------------------
+    StartUnit {
+        name: String,
+    },
+    StopUnit {
+        name: String,
+    },
+    RestartUnit {
+        name: String,
+    },
+    EnableUnit {
+        name: String,
+    },
+    DisableUnit {
+        name: String,
+    },
+    // --- Storage -----------------------------------------------------------
+    /// Mount `device` at `mountpoint` with `fstype` and whitelisted options.
+    Mount {
+        device: String,
+        mountpoint: String,
+        fstype: String,
+        options: Vec<String>,
+    },
+    /// Unmount one mount point.
+    Unmount {
+        mountpoint: String,
+    },
+    // --- Format (destructive) ----------------------------------------------
+    /// Wipe signatures on `device` and create filesystem `fstype`.
+    Format {
+        device: String,
+        fstype: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    // --- HostPower ----------------------------------------------------------
+    /// Request a scheduled reboot through logind.
+    Reboot,
+    /// Request a scheduled shutdown through logind.
+    Shutdown,
 }
 
 impl AgentRequest {
-    pub fn unit_name(&self) -> &str {
+    /// The unit name this request operates on, when it is a unit request.
+    pub fn unit_name(&self) -> Option<&str> {
         match self {
-            Self::StartUnit { name }
+            Self::GetUnit { name }
+            | Self::StartUnit { name }
             | Self::StopUnit { name }
             | Self::RestartUnit { name }
             | Self::EnableUnit { name }
-            | Self::DisableUnit { name } => name,
+            | Self::DisableUnit { name } => Some(name),
+            _ => None,
         }
     }
 
+    /// Stable snake_case operation name for audit logs and error messages.
     pub fn op_name(&self) -> &'static str {
         match self {
+            Self::ListUnits => "list_units",
+            Self::GetUnit { .. } => "get_unit",
             Self::StartUnit { .. } => "start",
             Self::StopUnit { .. } => "stop",
             Self::RestartUnit { .. } => "restart",
             Self::EnableUnit { .. } => "enable",
             Self::DisableUnit { .. } => "disable",
+            Self::Mount { .. } => "mount",
+            Self::Unmount { .. } => "unmount",
+            Self::Format { .. } => "format",
+            Self::Reboot => "reboot",
+            Self::Shutdown => "shutdown",
         }
+    }
+
+    /// The main target of the operation (unit name, device, or mount point)
+    /// for the audit log line.
+    pub fn audit_target(&self) -> String {
+        match self {
+            Self::ListUnits => "*".to_string(),
+            Self::GetUnit { name }
+            | Self::StartUnit { name }
+            | Self::StopUnit { name }
+            | Self::RestartUnit { name }
+            | Self::EnableUnit { name }
+            | Self::DisableUnit { name } => name.clone(),
+            Self::Mount {
+                device, mountpoint, ..
+            } => format!("{device} -> {mountpoint}"),
+            Self::Unmount { mountpoint } => mountpoint.clone(),
+            Self::Format { device, fstype, .. } => format!("{device} as {fstype}"),
+            Self::Reboot | Self::Shutdown => "host".to_string(),
+        }
+    }
+}
+
+/// One framed agent request: correlation id, protocol version, and the
+/// operation itself. The envelope flattens the tagged [`AgentRequest`], so
+/// the wire frame is `{"id": "...", "op": "StartUnit", "args": {...}}`.
+///
+/// `id` is optional on the wire (an absent id gets a fresh one on the agent
+/// side) so hand-rolled probes keep working; `version` defaults to
+/// [`AGENT_PROTOCOL_VERSION`] until P5 enforces negotiation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentEnvelope {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "current_protocol_version")]
+    pub version: u32,
+    #[serde(flatten)]
+    pub request: AgentRequest,
+}
+
+fn current_protocol_version() -> u32 {
+    AGENT_PROTOCOL_VERSION
+}
+
+/// One framed agent response: correlation id, outcome, structured error and
+/// (for read-only operations) the result payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentResponse {
+    pub id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ApiError>,
+    /// Result payload for read-only operations (`ListUnits`, `GetUnit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+}
+
+impl AgentResponse {
+    /// A successful response with no payload.
+    pub fn succeeded(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            ok: true,
+            error: None,
+            data: None,
+        }
+    }
+
+    /// A failed response carrying the structured [`ApiError`].
+    pub fn failed(id: impl Into<String>, error: ApiError) -> Self {
+        Self {
+            id: id.into(),
+            ok: false,
+            error: Some(error),
+            data: None,
+        }
+    }
+
+    /// Attach a result payload (read-only operations).
+    pub fn with_data(mut self, data: serde_json::Value) -> Self {
+        self.data = Some(data);
+        self
     }
 }
 
@@ -371,6 +535,104 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn agent_request_covers_storage_format_and_power() {
+        let mount: AgentRequest = serde_json::from_value(serde_json::json!({
+            "op": "Mount",
+            "args": {
+                "device": "/dev/sdb1",
+                "mountpoint": "/mnt/data",
+                "fstype": "ext4",
+                "options": ["ro", "noatime"]
+            }
+        }))
+        .unwrap();
+        assert_eq!(mount.op_name(), "mount");
+        assert_eq!(mount.audit_target(), "/dev/sdb1 -> /mnt/data");
+
+        let format: AgentRequest = serde_json::from_value(serde_json::json!({
+            "op": "Format",
+            "args": {"device": "/dev/sdb1", "fstype": "xfs"}
+        }))
+        .unwrap();
+        assert_eq!(format.op_name(), "format");
+        assert_eq!(
+            format,
+            AgentRequest::Format {
+                device: "/dev/sdb1".into(),
+                fstype: "xfs".into(),
+                label: None,
+            }
+        );
+
+        for (json, expected) in [
+            (
+                serde_json::json!({"op": "Unmount", "args": {"mountpoint": "/mnt/data"}}),
+                "unmount",
+            ),
+            (serde_json::json!({"op": "Reboot"}), "reboot"),
+            (serde_json::json!({"op": "Shutdown"}), "shutdown"),
+            (serde_json::json!({"op": "ListUnits"}), "list_units"),
+        ] {
+            let req: AgentRequest = serde_json::from_value(json).unwrap();
+            assert_eq!(req.op_name(), expected);
+        }
+
+        // Still no arbitrary command variant.
+        assert!(
+            serde_json::from_value::<AgentRequest>(serde_json::json!({"op": "Shell"})).is_err()
+        );
+    }
+
+    #[test]
+    fn agent_envelope_carries_id_and_version() {
+        let frame: AgentEnvelope = serde_json::from_str(
+            r#"{"id":"req-1","op":"StartUnit","args":{"name":"ssh.service"}}"#,
+        )
+        .unwrap();
+        assert_eq!(frame.id, "req-1");
+        assert_eq!(frame.version, AGENT_PROTOCOL_VERSION);
+        assert_eq!(
+            frame.request,
+            AgentRequest::StartUnit {
+                name: "ssh.service".into()
+            }
+        );
+
+        // A bare request without id or version still parses (id stays empty;
+        // the agent assigns one), so hand-rolled probes keep working.
+        let bare: AgentEnvelope = serde_json::from_str(r#"{"op":"Reboot"}"#).unwrap();
+        assert_eq!(bare.id, "");
+        assert_eq!(bare.version, AGENT_PROTOCOL_VERSION);
+        assert_eq!(bare.request, AgentRequest::Reboot);
+    }
+
+    #[test]
+    fn agent_response_shape() {
+        let ok = AgentResponse::succeeded("req-1");
+        assert_eq!(
+            serde_json::to_value(&ok).unwrap(),
+            serde_json::json!({"id": "req-1", "ok": true})
+        );
+        let failed = AgentResponse::failed(
+            "req-2",
+            ApiError::new(ErrorCode::InvalidRequest, "bad device").with_request_id("req-2"),
+        );
+        let value = serde_json::to_value(&failed).unwrap();
+        assert_eq!(value["ok"], serde_json::json!(false));
+        assert_eq!(value["error"]["code"], serde_json::json!("INVALID_REQUEST"));
+    }
+
+    #[test]
+    fn unit_name_validation_matches_agent_rules() {
+        assert!(is_valid_unit_name("ssh.service"));
+        assert!(is_valid_unit_name("user@0.service"));
+        assert!(!is_valid_unit_name(""));
+        assert!(!is_valid_unit_name("../etc"));
+        assert!(!is_valid_unit_name(".hidden"));
+        assert!(!is_valid_unit_name("ssh service"));
     }
 
     #[test]

@@ -82,7 +82,17 @@ pub async fn dispatch<B: SystemdBackend>(
     request: &AgentRequest,
     backend: &B,
 ) -> Result<(), ApiError> {
-    let name = request.unit_name();
+    // Storage, format and power variants are accepted on the wire but not
+    // executed yet; they land in the socket dispatcher next.
+    let Some(name) = request.unit_name() else {
+        return Err(ApiError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "operation {} is not executed by this agent build",
+                request.op_name()
+            ),
+        ));
+    };
     if !is_valid_unit_name(name) {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
@@ -95,6 +105,13 @@ pub async fn dispatch<B: SystemdBackend>(
         AgentRequest::RestartUnit { .. } => UnitOp::Restart,
         AgentRequest::EnableUnit { .. } => UnitOp::Enable,
         AgentRequest::DisableUnit { .. } => UnitOp::Disable,
+        // Unreachable: only unit requests reach this match.
+        _ => {
+            return Err(ApiError::new(
+                ErrorCode::Unsupported,
+                "not a unit operation",
+            ));
+        }
     };
     info!(
         op = request.op_name(),
