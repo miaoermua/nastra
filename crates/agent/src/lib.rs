@@ -7,7 +7,10 @@
 
 pub mod backend;
 pub mod dispatch;
+pub mod disk_sleep;
 pub mod logind;
+pub mod spawn;
+pub mod workers;
 
 // The journald reader is read-only observation and lives in `nastra-platform`
 // so `nastra-web` can query the journal without linking this crate; the

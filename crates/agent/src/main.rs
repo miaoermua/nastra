@@ -10,23 +10,33 @@
 //! answered with [`AgentResponse`] lines.
 
 use nastra_agent::backend::{BackendError, MockBackend, SystemdBackend, ZbusSystemdBackend};
-use nastra_agent::dispatch::{AgentExec, PlatformFormat, PlatformMounts, execute};
+use nastra_agent::dispatch::{
+    AgentExec, DiskControl, PlatformCpuPower, PlatformFormat, PlatformMounts, execute,
+};
+use nastra_agent::disk_sleep::{
+    DiskSleepConfig, DiskSleepRuntime, config_file, load_config_file, save_config_file,
+    spawn_watcher,
+};
 use nastra_agent::logind::{LogindBackend, LogindError, MockLogindBackend, ZbusLogindBackend};
+use nastra_agent::workers::AgentFileWorkers;
 use nastra_agent::{journald, logfanout};
+use nastra_platform::{SystemRunner, list_physical_disks, sleep_disk};
 use nastra_protocol::{AgentEnvelope, AgentResponse, ApiError, ErrorCode};
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tracing::{error, info, warn};
 
 /// Environment variable naming the UID allowed to talk to the agent socket.
-/// It must match the UID `nastra-web` runs as (packaging runs both as root
-/// in v0.1, so the default is 0).
+/// Packaging provides the real `nastra` service UID at install time
+/// (`/etc/nastra/agent.env`); the default exists only so development hosts
+/// can run both processes locally.
 pub const WEB_UID_ENV: &str = "NASTRA_AGENT_WEB_UID";
 
-/// Expected web UID when the environment variable is unset.
+/// Expected web UID when the environment variable is unset. Development
+/// hosts only: packaged installs always set the real UID via postinst.
 pub const DEFAULT_WEB_UID: u32 = 0;
 
 /// Read the peer UID of a Unix socket connection.
@@ -73,12 +83,107 @@ pub fn authorized_peer(uid: u32, expected_uid: u32) -> bool {
     uid == expected_uid
 }
 
-/// Resolve the expected web UID from the environment.
+/// Resolve the expected web UID from the environment. When the variable is
+/// unset the default applies and a warning is recorded: packaged installs
+/// always provide the real `nastra` UID through `/etc/nastra/agent.env`.
 pub fn expected_web_uid() -> u32 {
-    std::env::var(WEB_UID_ENV)
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(DEFAULT_WEB_UID)
+    match std::env::var(WEB_UID_ENV) {
+        Ok(value) => match value.trim().parse() {
+            Ok(uid) => uid,
+            Err(_) => {
+                warn!(value = %value, "NASTRA_AGENT_WEB_UID is not a number; using the default");
+                DEFAULT_WEB_UID
+            }
+        },
+        Err(_) => {
+            warn!(
+                default_uid = DEFAULT_WEB_UID,
+                "NASTRA_AGENT_WEB_UID is unset; packaging must provide the real nastra UID"
+            );
+            DEFAULT_WEB_UID
+        }
+    }
+}
+
+/// Restrict the agent socket to its owner and the `nastra-agent` group:
+/// mode 0660, group `nastra-agent` when that group exists. The directory
+/// permissions come from the unit's `RuntimeDirectoryMode`; the socket file
+/// itself is tightened here so an unprivileged `nastra-web` (member of the
+/// group) can connect while other accounts cannot.
+fn restrict_socket(socket_path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o660))
+        {
+            warn!(error = %e, "could not set agent socket mode 0660");
+            return;
+        }
+        // Best effort: join the socket to the nastra-agent group when it exists.
+        let group = c_string("nastra-agent");
+        let Some(group) = group else {
+            return;
+        };
+        // SAFETY: `getgrnam` reads the group database; the pointer is checked.
+        let record = unsafe { libc::getgrnam(group.as_ptr() as *const libc::c_char) };
+        if record.is_null() {
+            return;
+        }
+        let gid = unsafe { (*record).gr_gid };
+        // SAFETY: the socket path is a valid NUL-terminated C string; chown
+        // only changes ownership, never content.
+        unsafe {
+            libc::chown(socket_path.to_string_lossy().as_bytes().as_ptr() as *const libc::c_char, 0, gid);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = socket_path;
+    }
+}
+
+/// NUL-terminated C string for a name, or `None` when it cannot be built.
+fn c_string(value: &str) -> Option<std::ffi::CString> {
+    std::ffi::CString::new(value).ok()
+}
+
+/// Production disk control: the shared watcher runtime plus immediate
+/// `smartctl -s standby,now` (rotational disks only).
+struct RuntimeDiskControl {
+    runtime: Arc<Mutex<DiskSleepRuntime>>,
+}
+
+impl DiskControl for RuntimeDiskControl {
+    fn set_policy(&self, enabled: bool, idle_minutes: u32) -> Result<(), String> {
+        let config = DiskSleepConfig {
+            enabled,
+            idle_minutes,
+        };
+        config.validate()?;
+        {
+            let mut runtime = self
+                .runtime
+                .lock()
+                .map_err(|_| "disk sleep runtime lock poisoned".to_string())?;
+            runtime.config = config.clone();
+            runtime.revision = runtime.revision.wrapping_add(1);
+        }
+        // Persist so the watcher survives an agent restart (B9 restore path).
+        save_config_file(&config_file(), &config)?;
+        Ok(())
+    }
+
+    fn sleep(&self, device: &str) -> Result<(), String> {
+        let name = device.rsplit('/').next().unwrap_or(device);
+        let disk = list_physical_disks(Path::new("/sys"))
+            .into_iter()
+            .find(|disk| disk.name == name)
+            .ok_or_else(|| format!("disk {name} not found"))?;
+        if !disk.rotational {
+            return Err(format!("disk {name} does not support standby (not rotational)"));
+        }
+        sleep_disk(&SystemRunner, device)
+    }
 }
 
 /// Nanoseconds since the Unix epoch, used for synthesizing request ids when
@@ -118,30 +223,45 @@ async fn handle_connection(
         match lines.next_line().await {
             Ok(Some(line)) if line.trim().is_empty() => continue,
             Ok(Some(line)) => {
+                let mut close_after_response = false;
                 let response = match serde_json::from_str::<AgentEnvelope>(&line) {
                     Ok(envelope) => {
+                        // Enforced handshake: a protocol-major mismatch refuses
+                        // every operation and closes the connection (fail closed).
                         if envelope.version != nastra_protocol::AGENT_PROTOCOL_VERSION {
-                            // Negotiation is only logged until P5 enforces it.
+                            close_after_response = true;
                             warn!(
                                 version = envelope.version,
                                 expected = nastra_protocol::AGENT_PROTOCOL_VERSION,
-                                "agent request carries a different protocol version"
+                                caller_uid,
+                                "agent audit: handshake refused (protocol major mismatch)"
                             );
-                        }
-                        let id = if envelope.id.is_empty() {
-                            format!("agent-{}", nanos_since_epoch())
+                            AgentResponse::failed(
+                                envelope.id,
+                                ApiError::new(
+                                    ErrorCode::InvalidRequest,
+                                    format!(
+                                        "agent protocol major {} is required, got {}",
+                                        nastra_protocol::AGENT_PROTOCOL_VERSION, envelope.version
+                                    ),
+                                ),
+                            )
                         } else {
-                            envelope.id.clone()
-                        };
-                        match execute(exec.as_ref(), &id, caller_uid, &envelope.request).await {
-                            Ok(data) => {
-                                let response = AgentResponse::succeeded(id);
-                                match data {
-                                    Some(data) => response.with_data(data),
-                                    None => response,
+                            let id = if envelope.id.is_empty() {
+                                format!("agent-{}", nanos_since_epoch())
+                            } else {
+                                envelope.id.clone()
+                            };
+                            match execute(exec.as_ref(), &id, caller_uid, &envelope.request).await {
+                                Ok(data) => {
+                                    let response = AgentResponse::succeeded(id);
+                                    match data {
+                                        Some(data) => response.with_data(data),
+                                        None => response,
+                                    }
                                 }
+                                Err(error) => AgentResponse::failed(id, error),
                             }
-                            Err(error) => AgentResponse::failed(id, error),
                         }
                     }
                     Err(e) => {
@@ -162,6 +282,9 @@ async fn handle_connection(
                 }
                 if let Err(e) = write.write_all(b"\n").await {
                     error!(error = %e, "failed to write agent response newline");
+                    return;
+                }
+                if close_after_response {
                     return;
                 }
             }
@@ -287,10 +410,30 @@ async fn main() -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let listener = UnixListener::bind(&socket_path)?;
+    restrict_socket(Path::new(&socket_path));
     info!(path = %socket_path, "nastra-agent listening");
 
     let expected_uid = expected_web_uid();
     info!(expected_uid, "web UID enforcement enabled");
+
+    // Disk-standby watcher (B9): the policy is restored from the file
+    // nastra-web persists, and SetDiskSleep requests update it at runtime.
+    let disk_runtime = Arc::new(Mutex::new(DiskSleepRuntime {
+        config: load_config_file(&config_file()),
+        revision: 0,
+    }));
+    {
+        let config = disk_runtime
+            .lock()
+            .map(|runtime| runtime.config.clone())
+            .unwrap_or_default();
+        info!(
+            enabled = config.enabled,
+            idle_minutes = config.idle_minutes,
+            "disk sleep policy restored"
+        );
+    }
+    spawn_watcher(Arc::clone(&disk_runtime));
 
     // Optional journald follow: NASTRA_AGENT_JOURNAL=1 streams journal
     // entries into the shared fan-out hub and the audit log.
@@ -352,6 +495,12 @@ async fn main() -> std::io::Result<()> {
         logind,
         mounts: Arc::new(PlatformMounts),
         formats: Arc::new(PlatformFormat),
+        cpu_power: Arc::new(PlatformCpuPower),
+        disks: Arc::new(RuntimeDiskControl {
+            runtime: Arc::clone(&disk_runtime),
+        }),
+        workers: Arc::new(AgentFileWorkers::new()),
+        format_lock: Arc::new(tokio::sync::Mutex::new(())),
     });
 
     loop {
@@ -370,6 +519,19 @@ async fn main() -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Disk control that never sleeps: the connection tests never exercise
+    /// standby, they only need the executor slot filled.
+    struct NoopDisks;
+
+    impl DiskControl for NoopDisks {
+        fn set_policy(&self, _enabled: bool, _idle_minutes: u32) -> Result<(), String> {
+            Ok(())
+        }
+        fn sleep(&self, device: &str) -> Result<(), String> {
+            Err(format!("standby is not available in tests ({device})"))
+        }
+    }
 
     /// Read one newline-terminated line from the socket.
     async fn read_socket_line(stream: &mut tokio::net::UnixStream) -> String {
@@ -413,6 +575,10 @@ mod tests {
             logind: Arc::new(AgentLogind::Mock(MockLogindBackend::new())),
             mounts: Arc::new(PlatformMounts),
             formats: Arc::new(PlatformFormat),
+            cpu_power: Arc::new(PlatformCpuPower),
+            disks: Arc::new(NoopDisks),
+            workers: Arc::new(AgentFileWorkers::new()),
+            format_lock: Arc::new(tokio::sync::Mutex::new(())),
         });
         // The peer-credential check passes when the expected UID equals the
         // UID this test process runs as.
@@ -453,6 +619,60 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(5), server)
             .await
             .expect("connection handler finished after client closed")
+            .unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// A protocol-major mismatch is refused with an error and the connection
+    /// is closed: no operation runs on a failed handshake (fail closed).
+    #[tokio::test]
+    async fn handshake_mismatch_is_refused_and_closes_the_connection() {
+        let dir = std::env::temp_dir().join(format!("nastra-agent-handshake-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let exec = Arc::new(AgentExec {
+            systemd: Arc::new(AgentBackend::Mock(MockBackend::with_units(["ssh.service"]))),
+            logind: Arc::new(AgentLogind::Mock(MockLogindBackend::new())),
+            mounts: Arc::new(PlatformMounts),
+            formats: Arc::new(PlatformFormat),
+            cpu_power: Arc::new(PlatformCpuPower),
+            disks: Arc::new(NoopDisks),
+            workers: Arc::new(AgentFileWorkers::new()),
+            format_lock: Arc::new(tokio::sync::Mutex::new(())),
+        });
+        let expected_uid = peer_uid_of_self();
+        let server_exec = Arc::clone(&exec);
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handle_connection(stream, server_exec, expected_uid).await;
+        });
+
+        let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        use tokio::io::AsyncWriteExt;
+        // Major 1 envelope against a major-2 agent: refused, connection closes.
+        client
+            .write_all(br#"{"id":"old","version":1,"op":"Capabilities"}"#)
+            .await
+            .unwrap();
+        client.write_all(b"\n").await.unwrap();
+        let line = read_socket_line(&mut client).await;
+        let response: nastra_protocol::AgentResponse = serde_json::from_str(line.trim()).unwrap();
+        assert!(!response.ok);
+        assert_eq!(response.id, "old");
+        assert!(
+            response.error.unwrap().message.contains("protocol major"),
+            "error must name the protocol mismatch"
+        );
+        // The connection is closed after the refusal.
+        let mut buf = [0u8; 64];
+        use tokio::io::AsyncReadExt;
+        let n = client.read(&mut buf).await.unwrap();
+        assert_eq!(n, 0, "agent must close the connection after a failed handshake");
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .expect("connection handler finished")
             .unwrap();
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);

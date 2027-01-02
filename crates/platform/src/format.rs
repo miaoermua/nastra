@@ -194,6 +194,19 @@ pub fn sysfs_read_only(sys_root: &std::path::Path, name: &str) -> Option<bool> {
     Some(value.trim() == "1")
 }
 
+/// Device names currently carrying an active swap area, parsed from
+/// `/proc/swaps`. Formatting a device that backs live swap corrupts the
+/// running system, so the agent refuses those too.
+pub fn swap_device_names(proc_swaps: &std::path::Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(proc_swaps) else {
+        return Vec::new();
+    };
+    text.lines()
+        .skip(1)
+        .filter_map(|line| line.split_whitespace().next().map(str::to_string))
+        .collect()
+}
+
 // --- policy -----------------------------------------------------------------
 
 /// Why a device cannot be formatted. The web layer maps these onto API
@@ -695,6 +708,23 @@ mod tests {
         // wipefs must not have run for an unsupported type... actually the
         // implementation runs wipefs first; assert the mkfs step is refused.
         assert!(runner.calls().iter().any(|c| c.starts_with("wipefs")));
+    }
+
+    #[test]
+    fn swap_device_names_reads_the_device_column() {
+        let root = std::env::temp_dir().join(format!("nastra-swaps-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let swaps = root.join("swaps");
+        std::fs::write(
+            &swaps,
+            "Filename\t\t\t\tType\t\tSize\tUsed\tPriority\n/dev/sdb2\t\tfile\t\t1G\t0\t-1\n",
+        )
+        .unwrap();
+        // The first column is the device (or swapfile) path.
+        let names = swap_device_names(&swaps);
+        assert_eq!(names, vec!["/dev/sdb2".to_string()]);
+        assert!(swap_device_names(&root.join("absent")).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
