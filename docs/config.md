@@ -10,7 +10,7 @@
 /var/lib/nastra/
   nastra.db                   Turso 数据库
   backups/                    每日与迁移前备份
-  certs/                      导入的证书
+  certs/                      设备 CA、服务器证书与导入的证书（目录 0700，私钥 0600）
   keys/                       密钥（0600，仅 nastra 用户可读）
   wallpapers/                 桌面壁纸缓存与上传（Bing 每日缓存放 7 天，安装脚本创建，属主 nastra:nastra）
 /run/nastra/
@@ -23,8 +23,11 @@
 
 ```toml
 [server]
-listen = "0.0.0.0:8443"
+listen = "0.0.0.0:8088"
 session_ttl_days = 7
+
+[server.https]
+listen = "0.0.0.0:8443"
 
 [data]
 dir = "/var/lib/nastra"
@@ -35,7 +38,8 @@ level = "info"
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `server.listen` | `0.0.0.0:8443` | 监听地址。建议只在内网或 Tailscale 上监听 |
+| `server.listen` | `0.0.0.0:8088` | 明文 HTTP 监听地址。建议只在内网或 Tailscale 上监听 |
+| `server.https.listen` | `0.0.0.0:8443` | HTTPS 监听地址（是否启用还取决于设置里的 `tls.https_enabled`，默认启用） |
 | `server.session_ttl_days` | `7` | Web 会话有效期 |
 | `data.dir` | `/var/lib/nastra` | 数据目录 |
 | `logging.level` | `info` | `error` / `warn` / `info` / `debug` |
@@ -46,11 +50,21 @@ level = "info"
 
 `nastra-web` 决定监听地址的顺序：
 
-1. 环境变量 `NASTRA_WEB_ADDR`（仅供开发和测试，正式部署不用）。
-2. `/etc/nastra/nastra.toml` 的 `server.listen`。
-3. 默认值 `0.0.0.0:8443`。
+1. 环境变量 `NASTRA_WEB_ADDR`（HTTP）/ `NASTRA_WEB_HTTPS_ADDR`（HTTPS），仅供开发和测试，正式部署不用。
+2. `/etc/nastra/nastra.toml` 的 `server.listen` / `[server.https] listen`。
+3. 默认值 `0.0.0.0:8088`（HTTP）/ `0.0.0.0:8443`（HTTPS）。
 
-配置文件不存在、字段缺失或文件解析失败时，回落到下一级而不是拒绝启动，并把解析失败写进启动日志。监听地址非法（无法解析为 socket 地址）是唯一让启动失败的情况，此时报错退出。
+配置文件不存在、字段缺失或文件解析失败时，回落到下一级而不是拒绝启动，并把解析失败写进启动日志。监听地址非法（无法解析为 socket 地址）是唯一让启动失败的情况，此时报错退出；HTTPS 监听与 HTTP 监听地址相同时 HTTPS 监听不会启动，只记录错误。
+
+### 证书目录
+
+默认 `/var/lib/nastra/certs`，可用环境变量 `NASTRA_CERTS_DIR` 覆盖。目录权限 0700，私钥文件 0600：
+
+- `ca.crt` / `ca.key`：设备 CA（ECDSA P-256，10 年），首次启动时生成，用于给自签服务器证书签名；在设置里可下载 `ca.crt` 安装到客户端受信任根证书。
+- `server.crt` / `server.key`：设备 CA 签发的服务器证书（825 天，SAN 含主机名、`localhost`、`127.0.0.1`、`::1` 与本机各接口地址），剩余不足 30 天或本机地址变化时自动重签，设备 CA 不变。
+- `imported.crt` / `imported.key`：在设置里导入的证书与私钥，存在时优先于自签证书使用；恢复自签时删除。
+
+HTTPS 与 80/443 跳转的开关存在数据库 `settings` 表（`tls.https_enabled` 默认 `true`，`tls.redirect_enabled` 默认 `false`），在设置页改立即生效，不需要重启；80/443 跳转仅在 HTTPS 开启时生效，端口被占用时只让对应跳转失效。
 
 ## 模块配置 modules.d
 
@@ -86,6 +100,7 @@ id2 | 数据 | ro | /mnt/data
 | 改动 | 生效方式 |
 |---|---|
 | `nastra.toml` 的 `server.*` | 重启 `nastra-web` |
+| 设置页的 HTTPS / 跳转开关 | 立即生效，不需要重启 |
 | `logging.level` | 发送 `SIGHUP`，重载不重启 |
 | `modules.d/` | `nastra-web` 监听目录变化自动重载；也可以在设置里改，效果相同 |
 | `files/allowed-dirs` | 在设置里改立即生效；手改文件后自动重载 |

@@ -17,6 +17,7 @@ pub mod services;
 pub mod settings;
 pub mod shares;
 pub mod storage;
+pub mod tls;
 
 #[cfg(test)]
 mod tests;
@@ -43,6 +44,8 @@ pub const PERM_STORAGE_READ: &str = "storage.disks.read";
 pub const PERM_STORAGE_WRITE: &str = "storage.disks.write";
 /// Network status (interfaces/addresses): readable by ordinary users.
 pub const PERM_NETWORK_READ: &str = "system.network.read";
+/// Network configuration (certificates, TLS entry points): admin only.
+pub const PERM_NETWORK_WRITE: &str = "system.network.manage";
 pub const PERM_NOTIFICATIONS_READ: &str = "notifications.read";
 pub const PERM_NOTIFICATIONS_WRITE: &str = "notifications.write";
 pub const PERM_FILES_READ: &str = "files.read";
@@ -68,6 +71,7 @@ pub fn routes() -> Router<AppState> {
         .merge(mounts::routes())
         .merge(format::routes())
         .merge(network::routes())
+        .merge(tls::routes())
 }
 
 /// Map a database failure onto the shared error body.

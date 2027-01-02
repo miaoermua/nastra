@@ -12,6 +12,7 @@ pub mod modules_proxy;
 pub mod power_host;
 pub mod router;
 pub mod state;
+pub mod tls;
 pub mod wallpaper;
 
 use axum::body::Body;

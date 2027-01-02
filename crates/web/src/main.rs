@@ -75,19 +75,50 @@ async fn main() -> std::io::Result<()> {
         info!(init_code = %state.current_init_code(), "first-boot initialization code");
     }
 
-    // Precedence per docs/config.md: NASTRA_WEB_ADDR env override, then
-    // server.listen from /etc/nastra/nastra.toml, then 0.0.0.0:8443.
-    let env_override = std::env::var(config::LISTEN_ENV).ok();
-    let (listen, warning) =
-        config::resolve_listen(Path::new(DEFAULT_CONFIG_PATH), env_override.as_deref());
-    if let Some(warning) = warning {
+    // Precedence per docs/config.md: environment overrides, then
+    // /etc/nastra/nastra.toml, then the built-in defaults (HTTP 8088,
+    // HTTPS 8443).
+    let http_env = std::env::var(config::LISTEN_ENV).ok();
+    let https_env = std::env::var(config::HTTPS_LISTEN_ENV).ok();
+    let server_config = config::resolve_server_config(
+        Path::new(DEFAULT_CONFIG_PATH),
+        http_env.as_deref(),
+        https_env.as_deref(),
+    );
+    if let Some(warning) = &server_config.warning {
         warn!("{warning}");
     }
-    let addr = listen
+    state.tls.set_endpoints(nastra_web::tls::Endpoints {
+        http_listen: server_config.http_listen.clone(),
+        https_listen: server_config.https_listen.clone(),
+    });
+
+    // Certificates: ensure the device CA + leaf (or validate an imported
+    // pair) and load the active identity into the resolver before any
+    // listener starts.
+    match state.tls.bootstrap_certs() {
+        Ok(Some(info)) => info!(
+            source = %info.source,
+            domain = %info.domain,
+            expires_at = info.expires_at,
+            days_left = info.days_left,
+            "tls certificate ready"
+        ),
+        Ok(None) => warn!("no TLS certificate available; HTTPS listener stays idle"),
+        Err(error) => warn!(%error, "tls certificate bootstrap failed"),
+    }
+
+    let addr = server_config
+        .http_listen
         .parse::<SocketAddr>()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    info!(%addr, "nastra-web listening");
-    let app: Router = router(state);
+    info!(%addr, "nastra-web HTTP listening");
+    let app: Router = router(state.clone());
+    // Let the TLS manager own the HTTPS / redirect listeners so settings can
+    // toggle them at runtime; the plain HTTP listener stays on the main task.
+    state.tls.install_app(app.clone());
+    state.tls.reconcile().await;
+    nastra_web::tls::spawn_cert_maintenance(state);
     axum::serve(listener, app).await
 }

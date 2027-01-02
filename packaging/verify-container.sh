@@ -31,7 +31,7 @@ systemctl is-active --quiet nastra-agent && ok "nastra-agent active" || bad "nas
 systemctl is-active --quiet nastra-web && ok "nastra-web active" || bad "nastra-web"
 
 step "4. API responds"
-CODE="$(curl -s -o /tmp/nastra-api-body -w '%{http_code}' http://127.0.0.1:8443/api/v1/system)"
+CODE="$(curl -s -o /tmp/nastra-api-body -w '%{http_code}' http://127.0.0.1:8088/api/v1/system)"
 if [ "$CODE" = 200 ] || [ "$CODE" = 401 ]; then ok " /api/v1/system -> HTTP $CODE"; else bad "API (HTTP $CODE)"; fi
 
 step "5. first-boot login"
@@ -41,7 +41,7 @@ INIT_CODE="$(journalctl -u nastra-web -b -o cat | sed 's/\x1b\[[0-9;]*[a-zA-Z]//
 JAR=/tmp/nastra-cookies
 curl -fsS -c "$JAR" -H 'Content-Type: application/json' \
   -d "{\"username\":\"admin\",\"password\":\"acceptance-test-pass\",\"init_code\":\"$INIT_CODE\"}" \
-  http://127.0.0.1:8443/api/v1/auth/login >/dev/null && ok "login" || bad "login"
+  http://127.0.0.1:8088/api/v1/auth/login >/dev/null && ok "login" || bad "login"
 CSRF="$(awk '/nastra_csrf/{print $7}' "$JAR")"
 [ -n "$CSRF" ] && ok "csrf token acquired" || bad "no csrf"
 
@@ -50,19 +50,19 @@ mkdir -p /srv/nastra-test/src /srv/nastra-test/dst
 echo "hello nastra" > /srv/nastra-test/src/file.txt
 echo "/srv/nastra-test" > /etc/nastra/files/allowed-dirs
 systemctl restart nastra-web && sleep 2
-curl -fsS -b "$JAR" http://127.0.0.1:8443/api/v1/modules | grep -o '"id":"files"[^}]*' && ok "modules list" || bad "modules"
+curl -fsS -b "$JAR" http://127.0.0.1:8088/api/v1/modules | grep -o '"id":"files"[^}]*' && ok "modules list" || bad "modules"
 
 step "7. files copy job + SSE"
-( curl -fsS -N -m 8 -b "$JAR" http://127.0.0.1:8443/api/v1/events > /tmp/sse.log 2>/dev/null || true ) &
+( curl -fsS -N -m 8 -b "$JAR" http://127.0.0.1:8088/api/v1/events > /tmp/sse.log 2>/dev/null || true ) &
 SSE_PID=$!
 sleep 1
 COPY_RESP="$(curl -fsS -b "$JAR" -H "x-nastra-csrf: $CSRF" -H 'Content-Type: application/json' \
   -d '{"source":"/srv/nastra-test/src/file.txt","target":"/srv/nastra-test/dst/file.txt","conflict":"fail"}' \
-  http://127.0.0.1:8443/api/v1/modules/files/copy)"
+  http://127.0.0.1:8088/api/v1/modules/files/copy)"
 echo "$COPY_RESP"
 JOB_ID="$(echo "$COPY_RESP" | grep -o '"job_id":"[^"]*"' | cut -d'"' -f4)"
 sleep 3
-curl -fsS -b "$JAR" "http://127.0.0.1:8443/api/v1/jobs/$JOB_ID" && ok " job status" || bad "job status"
+curl -fsS -b "$JAR" "http://127.0.0.1:8088/api/v1/jobs/$JOB_ID" && ok " job status" || bad "job status"
 [ -f /srv/nastra-test/dst/file.txt ] && ok "copied file exists" || bad "copy did not produce file"
 wait $SSE_PID 2>/dev/null
 grep -q "job.progress\|job.finished" /tmp/sse.log && ok "SSE events seen" || bad "no SSE events"
@@ -70,7 +70,7 @@ grep -q "job.progress\|job.finished" /tmp/sse.log && ok "SSE events seen" || bad
 step "8. files move job"
 MOVE_RESP="$(curl -fsS -b "$JAR" -H "x-nastra-csrf: $CSRF" -H 'Content-Type: application/json' \
   -d '{"source":"/srv/nastra-test/dst/file.txt","target":"/srv/nastra-test/src/moved.txt","conflict":"fail"}' \
-  http://127.0.0.1:8443/api/v1/modules/files/move)"
+  http://127.0.0.1:8088/api/v1/modules/files/move)"
 echo "$MOVE_RESP"
 sleep 3
 [ -f /srv/nastra-test/src/moved.txt ] && [ ! -f /srv/nastra-test/dst/file.txt ] && ok "move done" || bad "move incomplete"

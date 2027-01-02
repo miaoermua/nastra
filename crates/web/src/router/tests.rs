@@ -22,6 +22,7 @@ async fn app() -> TestApp {
         .unwrap();
     db.migrate().await.unwrap();
     let state = AppState::open(db).await.unwrap();
+    state.tls.set_certs_dir(dir.path().join("certs"));
     TestApp {
         app: crate::router(state.clone()),
         state,
@@ -4560,4 +4561,278 @@ async fn power_write_requires_admin_and_csrf() {
     .await;
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     let _ = csrf;
+}
+
+// --- TLS / certificates ----------------------------------------------------
+
+#[tokio::test]
+async fn tls_certificates_issue_download_regenerate_import_and_toggle() {
+    let t = app().await;
+
+    // Anonymous access is rejected on every endpoint.
+    for uri in [
+        "/api/v1/network/certificates",
+        "/api/v1/network/certificates/ca",
+        "/api/v1/network/tls",
+    ] {
+        let resp = send(&t.app, request(Method::GET, uri, "", None)).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{uri}");
+    }
+
+    let (session, csrf) = login(
+        &t.app,
+        "admin",
+        "test-password",
+        Some(&t.state.current_init_code()),
+    )
+    .await;
+
+    // First read bootstraps the device CA and leaf.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/network/certificates",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    let certs = json["certificates"].as_array().expect("certificate array");
+    assert_eq!(certs.len(), 1);
+    assert_eq!(certs[0]["source"], "self_signed");
+    assert_eq!(certs[0]["auto_renew"], true);
+    assert!(
+        certs[0]["dns_names"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n == "localhost")
+    );
+    assert!(
+        certs[0]["ip_addresses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n == "127.0.0.1")
+    );
+    let fingerprint = certs[0]["ca_fingerprint"].as_str().unwrap().to_string();
+    assert!(!fingerprint.is_empty());
+
+    // CA download is a PEM attachment.
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/network/certificates/ca",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/x-pem-file"
+    );
+    assert!(
+        resp.headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("nastra-device-ca.crt")
+    );
+    let pem = read_text(resp).await;
+    assert!(pem.contains("BEGIN CERTIFICATE"));
+
+    // TLS status exposes the new default ports and certificate summary.
+    let resp = send(
+        &t.app,
+        request(Method::GET, "/api/v1/network/tls", &session, Some(&csrf)),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["https_enabled"], true);
+    assert_eq!(json["redirect_enabled"], false);
+    assert_eq!(json["http_port"], 8088);
+    assert_eq!(json["https_port"], 8443);
+    assert_eq!(json["certificate"]["source"], "self_signed");
+    assert_eq!(json["listeners"]["redirect_http"]["state"], "disabled");
+
+    // Toggle requires CSRF and admin, then persists the new value.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/network/tls",
+            &session,
+            &csrf,
+            &serde_json::json!({ "https_enabled": false, "redirect_enabled": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["https_enabled"], false);
+    assert_eq!(json["redirect_enabled"], true);
+    assert_eq!(
+        t.state
+            .db
+            .get_setting(crate::tls::SETTING_HTTPS_ENABLED)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        t.state
+            .db
+            .get_setting(crate::tls::SETTING_REDIRECT_ENABLED)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("true")
+    );
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/network/tls",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Ordinary users may read but not manage TLS.
+    let user = NewUser {
+        username: "viewer".into(),
+        password_hash: nastra_core::hash_password("viewer-password").unwrap(),
+        role: Role::User,
+        linux_user: None,
+        linux_uid: None,
+    };
+    t.state.db.create_user(&user).await.unwrap();
+    let (viewer, viewer_csrf) = login(&t.app, "viewer", "viewer-password", None).await;
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/network/tls",
+            &viewer,
+            Some(&viewer_csrf),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::PUT,
+            "/api/v1/network/tls",
+            &viewer,
+            &viewer_csrf,
+            &serde_json::json!({ "https_enabled": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    // Regenerate re-issues the leaf while keeping the device CA fingerprint.
+    let certs_dir = t.state.tls.certs_dir();
+    let leaf_before = std::fs::read_to_string(certs_dir.join("server.crt")).unwrap();
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/network/certificates/self-signed",
+            &session,
+            &csrf,
+            &serde_json::json!({ "regenerate": true }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["certificate"]["source"], "self_signed");
+    assert_eq!(json["certificate"]["ca_fingerprint"], fingerprint);
+    let leaf_after = std::fs::read_to_string(certs_dir.join("server.crt")).unwrap();
+    assert_ne!(leaf_before, leaf_after);
+
+    // Bad import is rejected without replacing the active certificate.
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/network/certificates/import",
+            &session,
+            &csrf,
+            &serde_json::json!({ "cert": "nope", "key": "nope" }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert!(!certs_dir.join("imported.crt").exists());
+
+    // Valid import becomes active; switching back restores the self-signed leaf.
+    let mut params = rcgen::CertificateParams::new(vec!["nas.example.test".to_string()]).unwrap();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "nas.example.test");
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let imported_cert = params.self_signed(&key).unwrap();
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/network/certificates/import",
+            &session,
+            &csrf,
+            &serde_json::json!({
+                "cert": imported_cert.pem(),
+                "key": key.serialize_pem(),
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = read_json(resp).await;
+    assert_eq!(json["certificate"]["source"], "imported");
+    assert_eq!(json["certificate"]["domain"], "nas.example.test");
+
+    let resp = send(
+        &t.app,
+        request(
+            Method::GET,
+            "/api/v1/network/certificates",
+            &session,
+            Some(&csrf),
+        ),
+    )
+    .await;
+    let json = read_json(resp).await;
+    assert_eq!(json["certificates"][0]["source"], "imported");
+
+    let resp = send(
+        &t.app,
+        json_request(
+            Method::POST,
+            "/api/v1/network/certificates/self-signed",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        read_json(resp).await["certificate"]["source"],
+        "self_signed"
+    );
 }

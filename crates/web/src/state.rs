@@ -225,6 +225,9 @@ pub struct AppState {
     pub power: Arc<RwLock<Arc<dyn PowerHost>>>,
     /// Desktop wallpaper cache and uploads (Bing daily image, user files).
     pub wallpaper: WallpaperService,
+    /// Built-in TLS: certificate store view, dynamic resolver and the
+    /// optional HTTPS / redirect listeners.
+    pub tls: Arc<crate::tls::TlsManager>,
 }
 
 fn now_seconds() -> u64 {
@@ -350,6 +353,18 @@ impl AppState {
             ]
         };
         let disk_sleep_config = crate::disk_sleep::load_config(&db).await?;
+        let tls_settings = crate::tls::TlsSettings {
+            https_enabled: db
+                .get_setting(crate::tls::SETTING_HTTPS_ENABLED)
+                .await?
+                .map(|value| value != "false")
+                .unwrap_or(true),
+            redirect_enabled: db
+                .get_setting(crate::tls::SETTING_REDIRECT_ENABLED)
+                .await?
+                .map(|value| value == "true")
+                .unwrap_or(false),
+        };
         let state = Self {
             db,
             systemd: SystemdHandle::connect().await,
@@ -384,6 +399,11 @@ impl AppState {
                 Arc::new(SystemPowerHost::new().await) as Arc<dyn PowerHost>
             )),
             wallpaper: WallpaperService::new(wallpaper::default_dir()),
+            tls: crate::tls::TlsManager::new(
+                crate::tls::certs_dir(),
+                crate::tls::Endpoints::default(),
+                tls_settings,
+            ),
         };
         state.load_module_intent().await?;
         state.load_module_manifests();

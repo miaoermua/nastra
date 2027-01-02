@@ -27,7 +27,7 @@ Linux 上已有成熟实现的，直接用。只自己写 Nastra 独有的部分
 | 备份 | restic | 自定义备份格式 |
 | 容器 | Docker API（bollard）、`docker compose` | 自己解析 Compose |
 | 虚拟机 | libvirt 或 Incus | 直接管理 QEMU |
-| 证书 | 反向代理或 Tailscale；内置只支持导入证书和自签 | 自己实现 ACME |
+| 证书 | 内置设备 CA + 自签叶证书（自动续签）、支持导入证书 | 自己实现 ACME |
 | 远程访问 | Tailscale、WireGuard | 自建中继 |
 
 ## 自己写

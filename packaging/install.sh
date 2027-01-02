@@ -80,6 +80,9 @@ mkdir -p /etc/nastra/files
 if [ ! -f /etc/nastra/nastra.toml ]; then
   cat > /etc/nastra/nastra.toml <<'EOF'
 [server]
+listen = "0.0.0.0:8088"
+
+[server.https]
 listen = "0.0.0.0:8443"
 
 [logging]
@@ -91,4 +94,4 @@ fi
 # 7. Enable and start services.
 systemctl daemon-reload
 systemctl enable --now nastra-web.service nastra-agent.service
-log "nastra installed; web on :8443, agent socket at /run/nastra/agent.sock"
+log "nastra installed; web on HTTP :8088 and HTTPS :8443, agent socket at /run/nastra/agent.sock"

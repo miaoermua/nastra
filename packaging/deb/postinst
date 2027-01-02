@@ -11,6 +11,9 @@ case "$1" in
     if [ ! -f /etc/nastra/nastra.toml ]; then
       cat > /etc/nastra/nastra.toml <<'EOF'
 [server]
+listen = "0.0.0.0:8088"
+
+[server.https]
 listen = "0.0.0.0:8443"
 
 [logging]

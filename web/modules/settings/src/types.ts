@@ -190,13 +190,48 @@ export interface FirewallStatus {
   rules: FirewallRule[];
 }
 
-/** GET /api/v1/network/certificates */
+/** GET /api/v1/network/certificates — active certificate metadata. */
+export type CertSource = "self_signed" | "imported" | (string & {});
+
 export interface Certificate {
+  source: CertSource;
   domain: string;
   issuer: string;
+  not_before: number;
   expires_at: number;
+  days_left: number;
   auto_renew: boolean;
-  acme: boolean;
+  dns_names: string[];
+  ip_addresses: string[];
+  /** SHA-256 of the device CA certificate (self-signed only). */
+  ca_fingerprint?: string;
+}
+
+export interface CertificateList {
+  certificates: Certificate[];
+}
+
+/** One listener slot from GET /api/v1/network/tls. */
+export interface TlsListenerSlot {
+  state: "running" | "disabled" | "error" | (string & {});
+  addr: string;
+  error?: string;
+}
+
+/** GET/PUT /api/v1/network/tls. */
+export interface TlsStatus {
+  https_enabled: boolean;
+  redirect_enabled: boolean;
+  http_listen: string;
+  https_listen: string;
+  http_port: number;
+  https_port: number;
+  listeners: {
+    https: TlsListenerSlot;
+    redirect_http: TlsListenerSlot;
+    redirect_https: TlsListenerSlot;
+  };
+  certificate?: Certificate;
 }
 
 /** GET /api/v1/network/proxy */

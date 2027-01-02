@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 const API: &str = "/api/v1";
 /// Sentinel default that means "not set on the command line".
-pub const DEFAULT_HOST: &str = "http://127.0.0.1:8080";
+pub const DEFAULT_HOST: &str = "http://127.0.0.1:8088";
 
 fn cell(v: &Value) -> String {
     match v {

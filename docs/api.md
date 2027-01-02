@@ -301,10 +301,25 @@ v0.1 没有这类操作。流程：
 | GET | `/api/v1/storage/filesystems` | `{ "filesystems": [{ "device", "mountpoint", "fstype", "size_bytes", "used_bytes", "mounted" }] }`；合并 `findmnt`（已挂载，含用量）与 `lsblk`（识别出文件系统但未挂载的分区/LVM/整盘，`mounted: false`、`used_bytes: 0`），伪文件系统（proc/tmpfs/overlay/squashfs 等）按 fstype 黑名单过滤 |
 | GET | `/api/v1/network/interfaces` | `{ "interfaces": [{ "name", "state", "mac"?, "addresses": ["192.168.1.10/24"], "ipv4": ["192.168.1.10/24"], "ipv6": ["fe80::1/64"], "vlans": [{ "id", "name" }] }] }`；`addresses` 是 v4+v6 平铺列表（v4 在前），`ipv4`/`ipv6` 按 `ip -j addr show` 的 `addr_info[].family`（`inet`/`inet6`）分类；数据来自 `ip -j -d addr show`（`-d` 才带 `linkinfo`，VLAN id 取自 `linkinfo.info_data.id`，VLAN 子接口同时出现在自己的行和父接口的 `vlans` 里） |
 | GET | `/api/v1/network/firewall` | `{ "backend", "rules": [{ "name", "port"?, "protocol"?, "allowed" }] }` |
-| GET | `/api/v1/network/certificates` | `{ "certificates": [{ "domain", "issuer", "expires_at", "auto_renew", "acme" }] }` |
+| GET | `/api/v1/network/certificates` | `{ "certificates": [{ "source", "domain", "issuer", "not_before", "expires_at", "days_left", "auto_renew", "dns_names", "ip_addresses", "ca_fingerprint"? }] }`，详见「证书与 TLS」 |
 | GET | `/api/v1/network/proxy` | `{ "http_proxy"?, "https_proxy"?, "no_proxy": ["localhost", ".lan"] }` |
 
 没有 DDNS 端点：Nastra 不做 DDNS（见[设计规范](design.md)）。同步规则沿用上文「拷贝、移动与同步」里的 `/api/v1/modules/sync/rules`。
+
+## 证书与 TLS
+
+默认使用设备 CA（ECDSA P-256，10 年）签发服务器证书（825 天），启动时自动生成，剩余不足 30 天或本机接口地址变化时自动重签；也可以导入自己的证书。设备 CA 的生成、续签与文件约定见 [配置布局](config.md)「证书目录」。
+
+权限：读取用 `system.network.read`（普通用户可读），写入用 `system.network.manage`（仅管理员，需 `x-nastra-csrf`）；写操作记录审计日志。切换证书、开关 HTTPS/跳转都无需重启，立即生效。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/network/certificates` | 当前生效证书的元数据：`{ "certificates": [{ "source": "self_signed" \| "imported", "domain", "issuer", "not_before", "expires_at", "days_left", "auto_renew", "dns_names": [...], "ip_addresses": [...], "ca_fingerprint"? }] }`；`ca_fingerprint` 为设备 CA 证书的 SHA-256（仅自签时提供）；尚无证书时会先生成自签证书 |
+| GET | `/api/v1/network/certificates/ca` | 下载设备 CA 证书 PEM（`application/x-pem-file`，`Content-Disposition: attachment; filename="nastra-device-ca.crt"`）；没有设备 CA 时 `404` |
+| POST | `/api/v1/network/certificates/import` | 请求体 `{ "cert": "<PEM>", "key": "<PEM>" }`；校验证书与私钥配对、可解析后保存为 `imported.crt`/`imported.key` 并立即启用，返回 `{ "ok": true, "certificate": {...} }`；输入无效返回 `400 INVALID_REQUEST` |
+| POST | `/api/v1/network/certificates/self-signed` | 请求体可选 `{ "regenerate": true }`；切回自签证书（删除导入文件）或重新签发自签服务器证书（设备 CA 不变），返回 `{ "ok": true, "certificate": {...} }` |
+| GET | `/api/v1/network/tls` | HTTPS 与跳转状态：`{ "https_enabled", "redirect_enabled", "http_listen", "https_listen", "http_port", "https_port", "listeners": { "https", "redirect_http", "redirect_https" }, "certificate"? }`，每个 listener 为 `{ "state": "running" \| "disabled" \| "error", "addr", "error"? }` |
+| PUT | `/api/v1/network/tls` | 请求体 `{ "https_enabled"?, "redirect_enabled"? }`，至少一个；落库并立即启停监听，返回更新后的完整状态（同 GET）。开启 HTTPS 前会确保证书就绪；跳转仅在 HTTPS 开启时生效，端口被占用时该跳转 listener 为 `error`，不影响主服务 |
 
 ## 电源管理与 SMART
 

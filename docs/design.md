@@ -341,7 +341,7 @@ macOS Launchpad 风格的应用启动台。
 |---|---|---|---|
 | 1 | 概览 | `/app/settings/overview` | 系统摘要（主机名、发行版、内核、运行时间）、安全重启/关机入口（仅管理员，走计划确认，见 [api.md](api.md)「安全重启与关机」）、nastra-web 版本、到其他节的快速入口 |
 | 2 | 存储 | `/app/settings/storage` | 磁盘列表、SMART（健康、温度、通电时间）、阵列、文件系统、同步规则；磁盘/SMART 行可打开详情子页（`?disk=<名称>`）查看解析后的完整 SMART 属性与自检记录 |
-| 3 | 网络 | `/app/settings/network` | 接口／地址／VLAN、防火墙／端口、证书（ACME／自动续期）、代理 |
+| 3 | 网络 | `/app/settings/network` | 接口／地址／VLAN、防火墙／端口、证书与 HTTPS（设备自签／导入、80/443 跳转）、代理 |
 | 4 | 用户 | `/app/settings/users` | 账号列表、角色、Passkey 管理、2FA、会话、设备令牌 |
 | 5 | 应用 | `/app/settings/apps` | 模块开关、桌面快捷方式（自定义 icon URL）、小组件开关、外部服务 |
 | 6 | 桌面 | `/app/settings/desktop` | 窗口模式（经典／现代，见「设计系统」）；壁纸与桌面装饰（见「壁纸与桌面装饰」）：Bing 每日／自定义 URL 或上传的图片与视频／内置／动态装饰，单一配置同时用于浅色与深色 |
