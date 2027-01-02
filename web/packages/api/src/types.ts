@@ -481,3 +481,24 @@ export interface UploadedWallpaper {
   /** API path of the poster frame (videos only). */
   poster_url: string | null;
 }
+
+/** GET/PUT /api/v1/system/backup-settings — auto-backup of the whole install. */
+export interface BackupSettings {
+  /** Whether the daily backup runs automatically. */
+  auto_enabled: boolean;
+  /** Local time of day the daily backup runs, `HH:MM`. */
+  time: string;
+}
+
+/** Backup kind, derived by the server from the archive file name prefix. */
+export type BackupKind = "daily" | "manual" | "pre-migration" | "pre-restore";
+
+/** One managed `.tar.zst` archive from GET /api/v1/system/backups. */
+export interface BackupEntry {
+  /** File name inside `<data_dir>/backups/<kind>/`, also the download id. */
+  name: string;
+  kind: BackupKind | (string & {});
+  size: number;
+  /** Creation time, unix seconds. */
+  created_at: number;
+}
