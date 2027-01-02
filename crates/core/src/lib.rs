@@ -4,6 +4,7 @@
 pub mod auth;
 pub mod db;
 pub mod jobs;
+pub mod rbac;
 
 pub mod plan;
 pub mod plans;

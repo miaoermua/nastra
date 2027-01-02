@@ -9,7 +9,9 @@ pub mod backup;
 pub mod jobs;
 pub mod migrations;
 pub mod notifications;
+pub mod passkeys;
 pub mod restore;
+pub mod roles;
 pub mod sessions;
 pub mod settings;
 pub mod sync;
@@ -28,6 +30,7 @@ pub use backup::{
 pub use jobs::JobRecord;
 pub use migrations::{MIGRATIONS, Migration};
 pub use notifications::NotificationRecord;
+pub use passkeys::PasskeyRecord;
 pub use sessions::SessionRecord;
 pub use sync::{SyncRule, SyncRuleInput};
 pub use tokens::DeviceTokenRecord;
@@ -179,6 +182,13 @@ impl Db {
             };
             self.apply_migration(migration).await?;
             applied.push(migration.version);
+        }
+        // The RBAC seed (builtin roles + legacy role mapping) is idempotent
+        // and runs whenever the database reaches the latest schema, so fresh
+        // and upgraded installs converge. Partial migrations (tests
+        // simulating an older install) stop before the RBAC tables exist.
+        if self.schema_version().await? >= MIGRATIONS[MIGRATIONS.len() - 1].version {
+            self.seed_builtin_roles().await?;
         }
         Ok(applied)
     }

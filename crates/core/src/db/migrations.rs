@@ -137,4 +137,70 @@ ALTER TABLE sync_rules ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'local';
 ALTER TABLE sync_rules ADD COLUMN delete_extra INTEGER NOT NULL DEFAULT 0;
 "#,
     },
+    Migration {
+        version: 5,
+        name: "passkeys_and_backup_codes",
+        sql: r#"
+CREATE TABLE passkeys (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL UNIQUE,
+    public_key TEXT NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+);
+
+CREATE INDEX idx_passkeys_username ON passkeys(username);
+
+CREATE TABLE totp_backup_codes (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_totp_backup_codes_username ON totp_backup_codes(username);
+"#,
+    },
+    Migration {
+        version: 6,
+        name: "rbac_and_session_metadata",
+        sql: r#"
+CREATE TABLE roles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    permissions_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE user_roles (
+    username TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    PRIMARY KEY (username, role_id)
+);
+
+CREATE INDEX idx_user_roles_role ON user_roles(role_id);
+
+CREATE TABLE permission_audit (
+    id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    result TEXT NOT NULL CHECK (result IN ('ok', 'failed'))
+);
+
+CREATE INDEX idx_permission_audit_at ON permission_audit(at);
+
+ALTER TABLE sessions ADD COLUMN user_agent TEXT;
+ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER;
+"#,
+    },
 ];

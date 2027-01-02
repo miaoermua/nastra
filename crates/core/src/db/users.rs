@@ -92,6 +92,30 @@ impl Db {
             ),
         )
         .await?;
+        drop(conn);
+
+        // Users created once the RBAC tables exist also get a role binding
+        // mapped from their legacy `users.role` (docs/access.md: admin →
+        // builtin `admin`, user → `viewer`). An install still on migration 1
+        // has no `user_roles` table yet and simply skips this.
+        let conn = self.conn().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_roles'",
+                (),
+            )
+            .await?;
+        if rows.next().await?.is_some() {
+            let target = match user.role {
+                Role::Admin => "admin",
+                Role::User => "viewer",
+            };
+            conn.execute(
+                "INSERT OR IGNORE INTO user_roles (username, role_id) VALUES (?1, ?2)",
+                (user.username.clone(), target),
+            )
+            .await?;
+        }
         Ok(())
     }
 
