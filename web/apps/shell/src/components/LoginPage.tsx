@@ -35,6 +35,8 @@ export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const [initCode, setInitCode] = useState("");
+  const [showInitCode, setShowInitCode] = useState(false);
   const [twoFactor, setTwoFactor] = useState(false);
   const [busy, setBusy] = useState<"password" | "passkey" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -54,6 +56,7 @@ export function LoginPage() {
     setError(null);
     try {
       const body: LoginRequest = { username, password };
+      if (initCode.trim()) body.init_code = initCode.trim();
       if (twoFactor && code.trim()) body.code = code.trim();
       const response = await api.post<LoginResponse>("/api/v1/auth/login", body);
       finish(response);
@@ -125,6 +128,33 @@ export function LoginPage() {
                 className="h-9 w-full rounded-md border border-zinc-200 bg-transparent px-2 text-sm outline-none focus:border-zinc-400 dark:border-zinc-700"
               />
             </label>
+
+            {!showInitCode ? (
+              <button
+                type="button"
+                onClick={() => setShowInitCode(true)}
+                className="text-xs text-zinc-500 underline-offset-2 hover:text-zinc-800 hover:underline dark:hover:text-zinc-200"
+              >
+                {t("login.initCodeToggle")}
+              </button>
+            ) : (
+              <div className="space-y-1.5 rounded-md border border-zinc-200 p-2.5 dark:border-zinc-800">
+                <p className="text-xs text-zinc-500">{t("login.initCodeHint")}</p>
+                <label className="block space-y-1 text-xs">
+                  <span className="text-zinc-500">{t("login.initCode")}</span>
+                  <input
+                    type="text"
+                    name="init_code"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={initCode}
+                    onChange={(event) => setInitCode(event.target.value)}
+                    placeholder={t("login.initCodePlaceholder")}
+                    className="h-9 w-full rounded-md border border-zinc-200 bg-transparent px-2 font-mono text-sm outline-none focus:border-zinc-400 dark:border-zinc-700"
+                  />
+                </label>
+              </div>
+            )}
 
             {twoFactor && (
               <div className="space-y-1.5 rounded-md border border-zinc-200 p-2.5 dark:border-zinc-800">

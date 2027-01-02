@@ -261,6 +261,8 @@ export interface LoginRequest {
   username: string;
   password: string;
   code?: string;
+  /** One-time first-boot code (docs/api.md); required only while no admin exists. */
+  init_code?: string;
 }
 
 /** POST /api/v1/auth/login and the passkey authenticate/finish response. */

@@ -227,6 +227,11 @@ const resources = {
         totp: "2FA 验证码",
         totpHint: "该账号已启用两步验证，请输入验证码或备用码。",
         totpPlaceholder: "6 位验证码或备用码",
+        initCode: "初始化码",
+        initCodeToggle: "首次启动？填写初始化码",
+        initCodeHint:
+          "首次启动时用户名填 admin，密码设成你想用的密码，初始化码填本机日志里的那一串；初始化码不是密码。",
+        initCodePlaceholder: "本机日志里的 32 位初始化码",
         error: {
           generic: "登录失败",
           invalid: "用户名或密码错误",
@@ -1012,6 +1017,11 @@ const resources = {
         totp: "2FA code",
         totpHint: "Two-factor authentication is enabled for this account; enter a code or backup code.",
         totpPlaceholder: "6-digit code or backup code",
+        initCode: "Init code",
+        initCodeToggle: "First boot? Enter the init code",
+        initCodeHint:
+          "On first boot use username admin, pick the password you want, and paste the init code from the host log — the init code is not the password.",
+        initCodePlaceholder: "32-character init code from the host log",
         error: {
           generic: "Sign-in failed",
           invalid: "Wrong username or password",

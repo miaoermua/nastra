@@ -456,6 +456,7 @@ interface PersistedState {
 1. **用户名 + 密码**：提交 `POST /api/v1/auth/login`，成功后进 `/app/monitor`（资源监视器）。
 2. **2FA 验证码**：只有服务端回答 `two_factor_required`（或 `TWO_FACTOR_REQUIRED`）时才出现；`autocomplete="one-time-code"`，可填 TOTP 6 位码或备用码，随下次登录请求带上 `code`。
 3. **使用 Passkey**：浏览器不支持 WebAuthn 时按钮禁用并给出提示。点击走 `navigator.credentials.get`（`/api/v1/auth/passkey/authenticate/start|finish`）；用户取消浏览器弹窗只提示「已取消 Passkey 验证」，不算失败。
+4. **首次启动初始化码**：密码下方有「首次启动？填写初始化码」链接，展开后出现初始化码输入框（随请求带 `init_code`）。用户名填 `admin`，密码即要设置的新密码，初始化码取自主机日志（一次性，不是密码）；账号创建后该码作废。
 
 Passkey 注册（`navigator.credentials.create`）不在登录页，在「设置 → 用户 → Passkey」；2FA 注册也在同一处。登录成功后如果是 2FA 账号，密码和 passkey 两条路径都要补验证码。
 
