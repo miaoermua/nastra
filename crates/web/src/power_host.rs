@@ -4,23 +4,24 @@
 //! tests swap in a mock so nothing real is ever rebooted or shut down.
 //!
 //! The production host probes the host through `nastra-platform`
-//! (`systemctl show` / `/proc` reads) and executes through logind over
-//! D-Bus (`nastra_agent::logind::ZbusLogindBackend`) — never through a
-//! shell. Off-target hosts (no system bus) keep the probes but have no
-//! logind connection, so capability reports `unmanaged` and execution
-//! fails with a recorded reason instead of pretending to work.
+//! (`systemctl show` / `/proc` reads, read-only observation) and executes
+//! through `nastra-agent` over its privileged Unix socket — the agent calls
+//! logind (`Manager.Reboot` / `Manager.PowerOff`) in its own process, never
+//! through a shell and never from this process. When the agent is
+//! unreachable (development hosts), capability still reports from the probes
+//! and execution fails with a recorded reason instead of pretending to work.
 //!
 //! Methods return boxed futures so the trait stays object-safe for the
 //! `Arc<dyn PowerHost>` injection (async-fn-in-trait is not dyn-compatible).
 
-use nastra_agent::logind::{LogindBackend, PowerAction, ZbusLogindBackend};
+use crate::agent_client::{AgentClient, CALL_TIMEOUT, MOUNT_TIMEOUT};
 use nastra_platform::{
-    RebootCapability, RebootChecklist, SystemRunner, reboot_capability, reboot_checklist, umount_at,
+    RebootCapability, RebootChecklist, SystemRunner, reboot_capability, reboot_checklist,
 };
+use nastra_protocol::AgentRequest;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::Arc;
 
 /// Root the probes read (`/` in production; `/proc` and the
 /// `reboot-required` marker hang off it).
@@ -36,42 +37,47 @@ pub trait PowerHost: Send + Sync {
     fn checklist(&self) -> BoxedFuture<'_, RebootChecklist>;
     /// Unmount one temporary mount point before the power action.
     fn umount(&self, mountpoint: &str) -> BoxedFuture<'_, Result<(), String>>;
-    /// Request a scheduled reboot through logind.
+    /// Request a scheduled reboot through the agent.
     fn reboot(&self) -> BoxedFuture<'_, Result<(), String>>;
-    /// Request a scheduled shutdown through logind.
+    /// Request a scheduled shutdown through the agent.
     fn power_off(&self) -> BoxedFuture<'_, Result<(), String>>;
 }
 
 /// Real host: platform probes over [`SystemRunner`], execution through the
-/// logind D-Bus backend when the system bus is reachable.
+/// agent socket (logind runs inside `nastra-agent`).
 pub struct SystemPowerHost {
-    logind: Option<Arc<ZbusLogindBackend>>,
+    client: AgentClient,
+}
+
+impl Default for SystemPowerHost {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SystemPowerHost {
-    /// Build the host, connecting to logind on Linux; off-target hosts get
-    /// no connection (probes still work, execution reports unavailable).
-    pub async fn new() -> Self {
-        #[cfg(target_os = "linux")]
-        match ZbusLogindBackend::connect().await {
-            Ok(backend) => {
-                return Self {
-                    logind: Some(Arc::new(backend)),
-                };
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "logind unavailable; reboot/shutdown unmanaged");
-            }
+    /// Build the host for the configured agent socket.
+    pub fn new() -> Self {
+        Self {
+            client: AgentClient::from_env(),
         }
-        Self { logind: None }
     }
 
-    /// Run one power action through logind when the bus is reachable.
-    async fn execute(&self, action: PowerAction) -> Result<(), String> {
-        match &self.logind {
-            Some(backend) => backend.execute(action).await.map_err(|e| e.to_string()),
-            None => Err("logind is not available on this host".to_string()),
-        }
+    /// Run one privileged request through the agent on the blocking pool.
+    async fn execute(
+        &self,
+        request: AgentRequest,
+        timeout: std::time::Duration,
+    ) -> Result<(), String> {
+        let client = self.client.clone();
+        tokio::task::spawn_blocking(move || {
+            client
+                .call(&request, timeout)
+                .map(|_| ())
+                .map_err(|e| e.message)
+        })
+        .await
+        .map_err(|e| format!("agent call failed: {e}"))?
     }
 }
 
@@ -93,19 +99,17 @@ impl PowerHost for SystemPowerHost {
     }
 
     fn umount(&self, mountpoint: &str) -> BoxedFuture<'_, Result<(), String>> {
-        let mountpoint = mountpoint.to_string();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || umount_at(&SystemRunner, &mountpoint))
-                .await
-                .map_err(|e| format!("umount task failed: {e}"))?
-        })
+        let request = AgentRequest::Unmount {
+            mountpoint: mountpoint.to_string(),
+        };
+        Box::pin(self.execute(request, MOUNT_TIMEOUT))
     }
 
     fn reboot(&self) -> BoxedFuture<'_, Result<(), String>> {
-        Box::pin(self.execute(PowerAction::Reboot))
+        Box::pin(self.execute(AgentRequest::Reboot, CALL_TIMEOUT))
     }
 
     fn power_off(&self) -> BoxedFuture<'_, Result<(), String>> {
-        Box::pin(self.execute(PowerAction::PowerOff))
+        Box::pin(self.execute(AgentRequest::Shutdown, CALL_TIMEOUT))
     }
 }

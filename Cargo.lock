@@ -2101,7 +2101,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
- "nastra-agent",
  "nastra-core",
  "nastra-module-sdk",
  "nastra-platform",

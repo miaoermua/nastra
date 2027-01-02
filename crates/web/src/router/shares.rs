@@ -18,12 +18,12 @@
 //! - Plans are fingerprinted from the live protocol state, so a state
 //!   change between plan and apply makes the plan stale (`PLAN_STALE`).
 
+use crate::agent_client::UnitOp;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use nastra_agent::backend::UnitOp;
 use nastra_core::StoredPlan;
 use nastra_platform::ShareProtocol;
 use nastra_protocol::{ErrorCode, Event, JobStatus, PlanStep};
@@ -412,17 +412,19 @@ pub(crate) async fn apply_share(
                 error = %message,
                 "audit: share apply failed"
             );
-            match e {
-                nastra_agent::backend::BackendError::ServiceNotFound(_) => err(
+            match e.code {
+                ErrorCode::ServiceNotFound => err(
                     StatusCode::NOT_FOUND,
                     ErrorCode::ServiceNotFound,
                     format!("service {unit} not found"),
                 ),
-                nastra_agent::backend::BackendError::Unsupported(msg) => {
-                    err(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unsupported, msg)
-                }
-                other => {
-                    tracing::warn!(error = %other, "systemd backend failure");
+                ErrorCode::Unsupported => err(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    ErrorCode::Unsupported,
+                    e.message,
+                ),
+                _ => {
+                    tracing::warn!(error = %e.message, "agent unit operation failure");
                     err(
                         StatusCode::BAD_GATEWAY,
                         ErrorCode::Internal,

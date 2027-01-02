@@ -1,27 +1,25 @@
 //! Application state for `nastra-web`.
 //!
 //! Accounts, sessions, device tokens, jobs and module enable/disable intent
-//! live in the Turso database through `nastra_core::db`. Units and logs come
-//! from the real system backends (systemd D-Bus, journald); the seeded unit
-//! list only remains as a fallback when no systemd bus is reachable
-//! (development hosts and tests).
+//! live in the Turso database through `nastra_core::db`. Units come from
+//! `nastra-agent` over its privileged Unix socket and logs from a local
+//! `journalctl` reader; the seeded unit list only remains as a fallback when
+//! no agent is reachable (development hosts and tests).
 
+use crate::agent_client::{AgentClient, AgentFormatHost, AgentMountHost, UnitOp};
 use crate::power_host::{PowerHost, SystemPowerHost};
 use crate::router::notifications::NotificationItem;
 use crate::wallpaper;
 use crate::wallpaper::WallpaperService;
 use base64::Engine;
-#[cfg(target_os = "linux")]
-use nastra_agent::backend::ZbusSystemdBackend;
-use nastra_agent::backend::{MockBackend, SystemdBackend};
 use nastra_core::db::{Db, DbError, JobRecord, SessionRecord};
 use nastra_core::{LoginLimiter, PlanStore};
 use nastra_module_sdk::{Manifest, ManifestError};
 use nastra_platform::capability::{CapabilityRegistry, HostProbe, ProbeEvaluator};
-use nastra_platform::{FormatHost, MountHost, SystemFormatHost, SystemMountHost};
+use nastra_platform::{FormatHost, MountHost};
 use nastra_protocol::{
-    Event, Job, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState, ModuleSummary,
-    ServiceUnit, SystemInfo,
+    ApiError, ErrorCode, Event, Job, JobStatus, LocalizedName, LogEntry, LogQuery, ModuleState,
+    ModuleSummary, ServiceUnit, SystemInfo,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -44,125 +42,126 @@ pub const MODULES_DIR: &str = "/usr/share/nastra/modules";
 /// Environment override for the module directory (development and tests).
 pub const MODULES_DIR_ENV: &str = "NASTRA_MODULES_DIR";
 
-/// Shared systemd backend handle.
+/// Shared systemd handle.
 ///
-/// Linux production talks to the real systemd manager over one long-lived
-/// D-Bus connection (reused by every request instead of reconnecting).
-/// Development hosts and tests have no system bus, so they run against the
-/// in-memory [`MockBackend`]; the seeded unit list mirrors its contents.
+/// Production talks to `nastra-agent` over its privileged Unix socket: unit
+/// reads and the five whitelisted unit operations execute in the agent
+/// process, and this crate never links a D-Bus backend itself. Development
+/// hosts and tests have no reachable agent, so they run against the seeded
+/// unit list instead (the same list [`Self::get_unit`] reads).
 #[derive(Clone)]
 pub enum SystemdHandle {
-    /// Real systemd over the D-Bus system bus.
-    #[cfg(target_os = "linux")]
-    Real(Arc<ZbusSystemdBackend>),
-    /// In-memory mock for development hosts and tests.
-    Dev(Arc<MockBackend>),
+    /// Unit reads and operations through the agent socket.
+    Agent(Arc<AgentClient>),
+    /// Seeded in-memory list for development hosts and tests.
+    Dev,
 }
 
 impl SystemdHandle {
-    /// Connect to the systemd bus on Linux; fall back to the mock backend
-    /// everywhere else (and when the bus is unreachable at startup).
+    /// Probe the agent socket; fall back to the seeded list when no agent
+    /// answers (development hosts, tests, agent not running yet).
     pub async fn connect() -> Self {
-        #[cfg(target_os = "linux")]
-        match ZbusSystemdBackend::connect().await {
-            Ok(backend) => return Self::Real(Arc::new(backend)),
+        let client = AgentClient::from_env();
+        match client.list_units() {
+            Ok(_) => return Self::Agent(Arc::new(client)),
             Err(e) => {
-                tracing::warn!(error = %e, "system bus unavailable; using mock backend");
+                tracing::warn!(
+                    error = %e.message,
+                    "nastra-agent unavailable; using seeded unit list"
+                );
             }
         }
-        Self::Dev(Arc::new(MockBackend::with_units([
-            "nastra-agent.service",
-            "ssh.service",
-            "nginx.service",
-        ])))
+        Self::Dev
     }
 
     /// List all units, refreshing the seeded fallback list on success.
     pub async fn list_units(&self, fallback: &RwLock<Vec<ServiceUnit>>) -> Vec<ServiceUnit> {
         match self {
-            #[cfg(target_os = "linux")]
-            Self::Real(backend) => match backend.list_units().await {
+            Self::Agent(client) => match client.list_units() {
                 Ok(units) => {
                     *fallback.write().unwrap() = units.clone();
                     units
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "systemd ListUnits failed; serving seeded list");
+                    tracing::warn!(error = %e.message, "agent unit list failed; serving seeded list");
                     fallback.read().unwrap().clone()
                 }
             },
-            Self::Dev(_) => fallback.read().unwrap().clone(),
+            Self::Dev => fallback.read().unwrap().clone(),
         }
     }
 
-    /// Read one unit, falling back to the seeded list off-Linux.
+    /// Read one unit, falling back to the seeded list off-agent.
     pub async fn get_unit(
         &self,
         fallback: &RwLock<Vec<ServiceUnit>>,
         name: &str,
-    ) -> Result<ServiceUnit, nastra_agent::backend::BackendError> {
+    ) -> Result<ServiceUnit, ApiError> {
         match self {
-            #[cfg(target_os = "linux")]
-            Self::Real(backend) => backend.get_unit_status(name).await,
-            Self::Dev(_) => fallback
+            Self::Agent(client) => client.get_unit(name),
+            Self::Dev => fallback
                 .read()
                 .unwrap()
                 .iter()
                 .find(|unit| unit.name == name)
                 .cloned()
                 .ok_or_else(|| {
-                    nastra_agent::backend::BackendError::ServiceNotFound(name.to_string())
+                    ApiError::new(
+                        ErrorCode::ServiceNotFound,
+                        format!("service {name} not found"),
+                    )
                 }),
         }
     }
 
     /// Apply one whitelisted unit operation and refresh the fallback entry.
     ///
-    /// On development hosts the fallback list is authoritative (the same
-    /// list `get_unit` reads): units present there are applied against the
-    /// list directly, so the state stays consistent with what the status
-    /// endpoints report; unknown units still fail like the mock backend
-    /// does.
+    /// The operation runs in `nastra-agent`, which validates the unit name
+    /// independently. On development hosts the fallback list is
+    /// authoritative: units present there are applied against the list
+    /// directly, so the state stays consistent with what the status
+    /// endpoints report; unknown units fail like the agent does.
     pub async fn apply(
         &self,
         fallback: &RwLock<Vec<ServiceUnit>>,
-        op: nastra_agent::backend::UnitOp,
+        op: UnitOp,
         name: &str,
-    ) -> Result<(), nastra_agent::backend::BackendError> {
-        match self {
-            #[cfg(target_os = "linux")]
-            Self::Real(backend) => backend.apply(op, name).await,
-            Self::Dev(mock) => {
+    ) -> Result<(), ApiError> {
+        let result = match self {
+            Self::Agent(client) => client.unit_op(op, name),
+            Self::Dev => {
                 let known = fallback.read().unwrap().iter().any(|u| u.name == name);
-                let result = if known {
+                if known {
                     Ok(())
                 } else {
-                    SystemdBackend::apply(mock.as_ref(), op, name).await
-                };
-                if result.is_ok()
-                    && let Some(unit) = fallback
-                        .write()
-                        .unwrap()
-                        .iter_mut()
-                        .find(|u| u.name == name)
-                {
-                    match op {
-                        nastra_agent::backend::UnitOp::Start
-                        | nastra_agent::backend::UnitOp::Restart => {
-                            unit.active_state = "active".into();
-                            unit.sub_state = "running".into();
-                        }
-                        nastra_agent::backend::UnitOp::Stop => {
-                            unit.active_state = "inactive".into();
-                            unit.sub_state = "dead".into();
-                        }
-                        nastra_agent::backend::UnitOp::Enable => unit.enabled = true,
-                        nastra_agent::backend::UnitOp::Disable => unit.enabled = false,
-                    }
+                    Err(ApiError::new(
+                        ErrorCode::ServiceNotFound,
+                        format!("service {name} not found"),
+                    ))
                 }
-                result
+            }
+        };
+        if result.is_ok()
+            && let Some(unit) = fallback
+                .write()
+                .unwrap()
+                .iter_mut()
+                .find(|u| u.name == name)
+        {
+            match op {
+                UnitOp::Start | UnitOp::Restart => {
+                    unit.active_state = "active".into();
+                    unit.sub_state = "running".into();
+                }
+                UnitOp::Stop => {
+                    unit.active_state = "inactive".into();
+                    unit.sub_state = "dead".into();
+                }
+                UnitOp::Enable => unit.enabled = true,
+                UnitOp::Disable => unit.enabled = false,
             }
         }
+        result
     }
 }
 
@@ -391,12 +390,14 @@ impl AppState {
             )),
             module_sock_dir: std::env::var_os(crate::modules_proxy::MODULE_SOCK_DIR_ENV)
                 .map(std::path::PathBuf::from),
-            mounts: Arc::new(RwLock::new(Arc::new(SystemMountHost) as Arc<dyn MountHost>)),
+            mounts: Arc::new(RwLock::new(
+                Arc::new(AgentMountHost::new()) as Arc<dyn MountHost>
+            )),
             formats: Arc::new(RwLock::new(
-                Arc::new(SystemFormatHost) as Arc<dyn FormatHost>
+                Arc::new(AgentFormatHost::new()) as Arc<dyn FormatHost>
             )),
             power: Arc::new(RwLock::new(
-                Arc::new(SystemPowerHost::new().await) as Arc<dyn PowerHost>
+                Arc::new(SystemPowerHost::new()) as Arc<dyn PowerHost>
             )),
             wallpaper: WallpaperService::new(wallpaper::default_dir()),
             tls: crate::tls::TlsManager::new(

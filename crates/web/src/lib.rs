@@ -3,6 +3,7 @@
 //! All responses under `/api/v1` share the same snake_case wire convention and
 //! the `{code, message, request_id}` error body from `docs/api.md`.
 
+pub mod agent_client;
 pub mod auth;
 pub mod config;
 pub mod disk_health;

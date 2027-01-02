@@ -10,13 +10,13 @@
 //! seeded unit list from `AppState` is used instead, mirroring the mock
 //! backend `nastra-agent` itself falls back to off-target.
 
+use crate::agent_client::UnitOp;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use nastra_agent::backend::{BackendError, UnitOp, is_valid_unit_name};
-use nastra_protocol::{ErrorCode, Event, LogEntry, ServiceUnit};
+use nastra_protocol::{ApiError, ErrorCode, Event, LogEntry, ServiceUnit, is_valid_unit_name};
 
 use crate::err;
 use crate::router::notifications::{NotificationLevel, notify};
@@ -41,23 +41,27 @@ pub fn normalize_unit_name(name: &str) -> String {
     }
 }
 
-fn backend_error(error: BackendError) -> Response {
-    match error {
-        BackendError::ServiceNotFound(name) => err(
+/// Map the structured error the agent (or the seeded fallback) reported onto
+/// an HTTP response. Error codes are switched on, never message text.
+fn backend_error(error: ApiError) -> Response {
+    match error.code {
+        ErrorCode::ServiceNotFound => err(
             StatusCode::NOT_FOUND,
             ErrorCode::ServiceNotFound,
-            format!("service {name} not found"),
+            error.message,
         ),
-        BackendError::InvalidUnitName(name) => err(
+        ErrorCode::InvalidRequest => err(
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,
-            format!("invalid unit name: {name}"),
+            error.message,
         ),
-        BackendError::Unsupported(msg) => {
-            err(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unsupported, msg)
-        }
-        BackendError::Failed(msg) => {
-            tracing::warn!(error = %msg, "systemd backend failure");
+        ErrorCode::Unsupported => err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Unsupported,
+            error.message,
+        ),
+        _ => {
+            tracing::warn!(error = %error.message, "agent unit operation failure");
             err(
                 StatusCode::BAD_GATEWAY,
                 ErrorCode::Internal,
@@ -74,13 +78,13 @@ async fn read_units(state: &AppState) -> Vec<ServiceUnit> {
     state.systemd.list_units(&state.units).await
 }
 
-/// Read one unit through the shared systemd backend.
-async fn read_unit(state: &AppState, name: &str) -> Result<ServiceUnit, BackendError> {
+/// Read one unit through the shared systemd handle.
+async fn read_unit(state: &AppState, name: &str) -> Result<ServiceUnit, ApiError> {
     state.systemd.get_unit(&state.units, name).await
 }
 
-/// Apply one whitelisted unit operation through the shared backend.
-async fn apply_op(state: &AppState, op: UnitOp, name: &str) -> Result<(), BackendError> {
+/// Apply one whitelisted unit operation through the agent socket.
+async fn apply_op(state: &AppState, op: UnitOp, name: &str) -> Result<(), ApiError> {
     state.systemd.apply(&state.units, op, name).await
 }
 
@@ -117,7 +121,7 @@ pub(crate) async fn unit_detail(
     }
     match read_unit(&state, &name).await {
         Ok(unit) => Json(unit).into_response(),
-        Err(BackendError::ServiceNotFound(_)) => err(
+        Err(e) if e.code == ErrorCode::ServiceNotFound => err(
             StatusCode::NOT_FOUND,
             ErrorCode::ServiceNotFound,
             format!("service {name} not found"),
@@ -170,7 +174,7 @@ pub(crate) async fn unit_action(
     // job that can only fail.
     match read_unit(&state, &unit).await {
         Ok(_) => {}
-        Err(BackendError::ServiceNotFound(_)) => {
+        Err(e) if e.code == ErrorCode::ServiceNotFound => {
             return err(
                 StatusCode::NOT_FOUND,
                 ErrorCode::ServiceNotFound,
