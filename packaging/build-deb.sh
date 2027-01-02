@@ -37,7 +37,7 @@ trap 'rm -rf "$STAGE" "$WORK"' EXIT
 mkdir -p "$STAGE/DEBIAN"
 mkdir -p "$STAGE/usr/bin" "$STAGE/usr/share/nastra/web" \
          "$STAGE/etc/nastra/files" "$STAGE/var/lib/nastra" \
-         "$STAGE/lib/systemd/system"
+         "$STAGE/lib/systemd/system" "$STAGE/usr/lib/sysusers.d"
 
 install -m 0755 "$RELEASE/nastra-web"   "$STAGE/usr/bin/nastra-web"
 install -m 0755 "$RELEASE/nastra-agent" "$STAGE/usr/bin/nastra-agent"
