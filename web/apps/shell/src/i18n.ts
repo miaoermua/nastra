@@ -224,6 +224,7 @@ const resources = {
         passkey: "使用 Passkey",
         passkeyBusy: "等待 Passkey…",
         passkeyUnsupported: "此浏览器不支持 Passkey",
+        passkeyInsecureContext: "Passkey 需要 HTTPS 访问；当前页面不是安全上下文。",
         totp: "2FA 验证码",
         totpHint: "该账号已启用两步验证，请输入验证码或备用码。",
         totpPlaceholder: "6 位验证码或备用码",
@@ -686,6 +687,7 @@ const resources = {
             renamePlaceholder: "新的名称",
             lastUsed: "上次使用",
             unsupported: "此浏览器不支持 Passkey",
+            insecureContext: "当前页面不是 HTTPS，Passkey 无法使用；请通过 HTTPS 访问 Nastra 后再试。",
           },
           twoFactor: {
             title: "两步验证（2FA）",
@@ -1056,6 +1058,7 @@ const resources = {
         passkey: "Use a passkey",
         passkeyBusy: "Waiting for passkey…",
         passkeyUnsupported: "This browser does not support passkeys",
+        passkeyInsecureContext: "Passkeys need an HTTPS page; this is not a secure context.",
         totp: "2FA code",
         totpHint: "Two-factor authentication is enabled for this account; enter a code or backup code.",
         totpPlaceholder: "6-digit code or backup code",
@@ -1520,6 +1523,8 @@ const resources = {
             renamePlaceholder: "New name",
             lastUsed: "Last used",
             unsupported: "This browser does not support passkeys",
+            insecureContext:
+              "This page is not served over HTTPS — passkeys need a secure context. Open Nastra over HTTPS and try again.",
           },
           twoFactor: {
             title: "Two-factor authentication (2FA)",

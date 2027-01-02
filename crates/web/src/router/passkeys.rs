@@ -92,7 +92,7 @@ fn not_supported() -> Response {
     err(
         StatusCode::BAD_REQUEST,
         ErrorCode::PasskeyNotSupported,
-        "passkeys are not available on this host",
+        "passkeys are not available on this host (NASTRA_PASSKEYS_DISABLED is set)",
     )
 }
 

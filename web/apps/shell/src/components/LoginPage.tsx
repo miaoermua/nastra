@@ -9,6 +9,7 @@ import {
   apiErrorText,
   authenticateWithPasskey,
   useApiClient,
+  webAuthnSecureContext,
   webAuthnSupported,
   type LoginRequest,
   type LoginResponse,
@@ -196,8 +197,14 @@ export function LoginPage() {
           <Button
             variant="secondary"
             className="w-full"
-            disabled={busy !== null || !webAuthnSupported()}
-            title={webAuthnSupported() ? undefined : t("login.passkeyUnsupported")}
+            disabled={busy !== null || !webAuthnSupported() || !webAuthnSecureContext()}
+            title={
+              !webAuthnSupported()
+                ? t("login.passkeyUnsupported")
+                : !webAuthnSecureContext()
+                  ? t("login.passkeyInsecureContext")
+                  : undefined
+            }
             onClick={() => void submitPasskey()}
           >
             <Fingerprint size={16} strokeWidth={2} />

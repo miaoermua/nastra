@@ -9,6 +9,7 @@ import {
   registerPasskey,
   useApiClient,
   usePermission,
+  webAuthnSecureContext,
   webAuthnSupported,
   type DeviceTokenIssued,
   type DeviceTokenList,
@@ -75,6 +76,15 @@ function PasskeysPanel() {
 
   const passkeys = query.data?.passkeys ?? [];
   const supported = webAuthnSupported();
+  // WebAuthn needs a secure context: plain-HTTP pages (LAN IP, no TLS)
+  // make `navigator.credentials` fail even on capable browsers. Show the
+  // real reason instead of a generic failure.
+  const insecureContext = supported && !webAuthnSecureContext();
+  const unavailableReason = !supported
+    ? t("settings.users.passkeys.unsupported")
+    : insecureContext
+      ? t("settings.users.passkeys.insecureContext")
+      : undefined;
   const actionError = register.error ?? rename.error ?? remove.error;
 
   return (
@@ -90,8 +100,8 @@ function PasskeysPanel() {
         />
         <Button
           size="sm"
-          disabled={!supported || register.isPending || name.trim().length === 0}
-          title={supported ? undefined : t("settings.users.passkeys.unsupported")}
+          disabled={!supported || insecureContext || register.isPending || name.trim().length === 0}
+          title={unavailableReason}
           onClick={() => register.mutate(name.trim())}
         >
           <Plus size={14} strokeWidth={2} />
@@ -101,6 +111,11 @@ function PasskeysPanel() {
         </Button>
       </div>
 
+      {insecureContext && (
+        <p className="mb-3 text-xs text-red-500">
+          {t("settings.users.passkeys.insecureContext")}
+        </p>
+      )}
       {query.isPending && <Loading />}
       {query.isError && <Unavailable error={query.error} onRetry={() => void query.refetch()} />}
       {actionError && <Unavailable error={actionError} />}

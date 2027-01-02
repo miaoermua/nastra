@@ -675,6 +675,8 @@ SMB 与 NFS 的协议开关，只切换发行版自带的 systemd 单元（Debia
 
 `challenge` 一次性有效，由服务端保存到 finish 校验；过期或不匹配返回 `INVALID_REQUEST`。`credential` 是浏览器 `registration`/`authentication` 响应的 JSON（`id`、`rawId`、`type`、`response`、`clientExtensionResults`）。账号启用了 2FA 时，passkey 认证成功仍需 `code`，流程与密码登录相同。
 
+使用前提两条：①浏览器只在安全上下文（HTTPS 或 localhost）里提供 WebAuthn，纯 HTTP 访问（如 LAN IP + 8088）无法添加，界面会直接提示改用 HTTPS；②服务端默认启用，仅当 `NASTRA_PASSKEYS_DISABLED` 设为 truthy 时关闭，此时所有 passkey 端点返回 `PASSKEY_NOT_SUPPORTED`（错误消息会点名该变量）。relying party 标识与允许的 origin 默认从请求 `Host` 派生，需要固定时设 `NASTRA_PASSKEY_RP_ID` / `NASTRA_PASSKEY_ORIGINS`。
+
 ### 2FA（TOTP）
 
 | 方法 | 路径 | 说明 |

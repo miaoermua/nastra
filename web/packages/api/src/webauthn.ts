@@ -183,6 +183,16 @@ export function webAuthnSupported(): boolean {
 }
 
 /**
+ * Whether the page runs in a secure context. WebAuthn only works over
+ * HTTPS or localhost; on plain-HTTP pages `navigator.credentials` calls
+ * fail even when the browser has the API. Callers use this to show the
+ * right hint instead of a generic failure.
+ */
+export function webAuthnSecureContext(): boolean {
+  return typeof window !== "undefined" && window.isSecureContext === true;
+}
+
+/**
  * Register a new passkey for the signed-in user: start → navigator.credentials.create
  * → finish. Returns the created credential record; the caller refetches the list.
  */
