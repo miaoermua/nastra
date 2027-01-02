@@ -163,6 +163,7 @@
     /* First nav item's top edge lines up with the main panel's top edge:
        sidebar head (40) + window inset (6) === header (40) + panel margin (6). */
     padding-top: var(--nastra-window-inset);
+    overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--nastra-color-border-strong) transparent;
   }
@@ -238,6 +239,7 @@
     border-radius: var(--nastra-radius-panel);
     background: var(--nastra-color-surface);
     color: var(--nastra-color-text);
+    overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--nastra-color-border-strong) transparent;
   }

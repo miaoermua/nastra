@@ -112,7 +112,7 @@ export function LauncherSearch({
         ))}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto p-5">
+      <div className="min-h-0 flex-1 overflow-auto overscroll-contain p-5">
         {items.length === 0 ? (
           <p className="py-10 text-center text-xs text-zinc-500">{t("launcher.empty")}</p>
         ) : (

@@ -200,7 +200,7 @@ export function NotificationBell() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-auto">
+            <div className="flex-1 overflow-auto overscroll-contain">
               {query.isPending && (
                 <div className="p-3">
                   <LoadingState compact label={t("notifications.loading")} />

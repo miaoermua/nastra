@@ -17,6 +17,14 @@ body,
   height: 100%;
 }
 
+html,
+body {
+  /* Desktop shell never scrolls as a document. Without this, a trackpad
+     gesture that reaches the end of an inner page chains to the viewport and
+     rubber-bands the whole shell (pull-to-refresh / history swipe too). */
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0;
   font-family: var(--nastra-font-sans);
