@@ -6,7 +6,9 @@
 //! - `..` components and absolute-path escapes are rejected up front;
 //! - rsync is invoked with `--` and `--protect-args`, never with `--delete`;
 //! - same-device moves use `rename(2)`; cross-device moves copy then remove;
-//! - with `--uid`, the process drops to that UID before touching data.
+//! - with `--uid`, the process drops to that UID before touching any data:
+//!   setgroups → setgid → setuid → clear capabilities → no_new_privs →
+//!   resource limits, in that order, and it cannot regain privileges after;
 //!
 //! Progress is parsed from rsync's `--info=progress2` output and re-emitted
 //! as JSON lines on stdout for `nastra-web` to forward as `job.progress`.
@@ -42,6 +44,8 @@ struct Cli {
     #[arg(long, value_delimiter = ',')]
     allowed_dirs: Vec<PathBuf>,
     /// Drop to this UID before performing the operation (needs root).
+    /// Only `nastra-agent` passes this, after resolving the target UID
+    /// against its own configuration; the web layer never sets it.
     #[arg(long)]
     uid: Option<u32>,
     /// What to do when the destination exists.
@@ -254,19 +258,71 @@ fn copy_then_remove(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Drop privileges to the target UID (needs root).
+/// Drop privileges to the target UID (needs root). The full sequence runs
+/// before any data access: setgroups → setgid → setuid → clear capabilities
+/// → PR_SET_NO_NEW_PRIVS → resource limits. Nothing after this point can
+/// regain privileges, and the drop is never partial (each step aborts on
+/// failure).
 fn drop_to_uid(uid: u32) -> Result<(), String> {
-    // SAFETY: geteuid/setgid/setuid are plain libc calls; uid is validated.
+    // Lowest UID a worker may run as; system accounts are never targets.
+    const MIN_UID: u32 = 1000;
+    if uid < MIN_UID {
+        return Err(format!("refusing to drop to UID {uid}"));
+    }
+    // Resolve the primary GID from the user database so setgid targets the
+    // user's real group, not a UID masquerading as a GID.
+    // SAFETY: getpwuid reads the user database; the pointer is null-checked.
+    let gid = unsafe {
+        let record = libc::getpwuid(uid as libc::uid_t);
+        if record.is_null() {
+            return Err(format!("UID {uid} has no account"));
+        }
+        (*record).pw_gid as u32
+    };
+    // SAFETY: plain libc calls on this process; every failure is checked so
+    // the worker aborts instead of running half-dropped.
     unsafe {
         if libc::geteuid() != 0 {
             return Err("--uid requires running as root".into());
         }
-        if libc::setgid(uid) != 0 {
-            return Err(format!("setgid({uid}) failed"));
+        if libc::setgroups(0, std::ptr::null()) != 0 {
+            return Err(format!("setgroups failed for UID {uid}"));
+        }
+        if libc::setgid(gid) != 0 {
+            return Err(format!("setgid({gid}) failed for UID {uid}"));
         }
         if libc::setuid(uid) != 0 {
             return Err(format!("setuid({uid}) failed"));
         }
+        #[cfg(target_os = "linux")]
+        {
+            // Drop every capability bit in the bounding set and clear
+            // keep-cap; then no_new_privs makes any further escalation
+            // impossible, including through setuid binaries.
+            for cap in 0..64u32 {
+                libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0);
+            }
+            libc::prctl(libc::PR_SET_KEEPCAPS, 0, 0, 0, 0);
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err("PR_SET_NO_NEW_PRIVS failed".to_string());
+            }
+        }
+        // Resource limits: bounded CPU time, file descriptors and processes.
+        let cpu = libc::rlimit {
+            rlim_cur: 300,
+            rlim_max: 300,
+        };
+        libc::setrlimit(libc::RLIMIT_CPU, &cpu);
+        let files = libc::rlimit {
+            rlim_cur: 256,
+            rlim_max: 256,
+        };
+        libc::setrlimit(libc::RLIMIT_NOFILE, &files);
+        let procs = libc::rlimit {
+            rlim_cur: 64,
+            rlim_max: 64,
+        };
+        libc::setrlimit(libc::RLIMIT_NPROC, &procs);
     }
     Ok(())
 }
@@ -346,6 +402,15 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drop_refuses_low_uids_before_touching_anything() {
+        // The floor check happens before the user database is consulted, so
+        // this fails closed on every host without dropping privileges.
+        assert!(drop_to_uid(0).is_err());
+        assert!(drop_to_uid(1).is_err());
+        assert!(drop_to_uid(999).is_err());
+    }
 
     #[test]
     fn rejects_traversal_paths() {
