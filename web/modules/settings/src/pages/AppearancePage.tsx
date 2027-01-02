@@ -11,21 +11,15 @@ import {
 } from "@nastra/api";
 import { Badge, Button, Switch, cn, toast } from "@nastra/ui";
 import {
-  DECOR_EFFECTS,
-  PRESET_BACKGROUNDS,
-  PRESET_FALLBACK_COLOR,
   WALLPAPER_FITS,
   THEME_PREFERENCES,
   WINDOW_MODES,
-  WALLPAPER_PRESETS,
   requestLayoutReset,
   WALLPAPER_RESOLUTIONS,
   defaultWallpaperFor,
   useSettingsStore,
   type BingWallpaperConfig,
-  type DecorWallpaperConfig,
   type ImageWallpaperConfig,
-  type PresetWallpaperConfig,
   type VideoWallpaperConfig,
   type WallpaperConfig,
   type WallpaperFit,
@@ -33,8 +27,8 @@ import {
 } from "../store";
 import { Loading, Section, Unavailable } from "../ui";
 
-/** Wallpaper sources offered in the settings page (colour/gradient removed). */
-const SOURCE_CHOICES = ["bing", "image", "video", "preset", "decor"] as const;
+/** Wallpaper sources offered in the settings page. */
+const SOURCE_CHOICES = ["bing", "image", "video"] as const;
 type SourceChoice = (typeof SOURCE_CHOICES)[number];
 
 const CONTENT_INPUT_CLASS =
@@ -70,8 +64,6 @@ function fileUrl(baseUrl: string, path: string | null | undefined): string {
   if (/^(https?:|blob:|data:)/.test(path)) return path;
   return `${baseUrl}${path}`;
 }
-
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
 /** Preview style for a fit value (cover/contain/fill use object-fit). */
 function fitObjectStyle(fit: WallpaperFit): CSSProperties {
@@ -429,174 +421,6 @@ function MediaPanel({
   );
 }
 
-function PresetPanel({
-  config,
-  onChange,
-}: {
-  config: PresetWallpaperConfig;
-  onChange: (config: WallpaperConfig) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="space-y-2 text-xs">
-      <div className="grid grid-cols-3 gap-2">
-        {WALLPAPER_PRESETS.map((id) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={config.preset === id}
-            onClick={() => onChange({ ...config, preset: id })}
-            style={{
-              backgroundImage: PRESET_BACKGROUNDS[id],
-              backgroundColor: PRESET_FALLBACK_COLOR[id],
-              backgroundSize: "cover",
-              backgroundPosition: "center",
-            }}
-            className={
-              "flex h-16 items-end justify-center rounded-lg border p-1 text-[10px] font-medium text-zinc-700 transition-shadow dark:text-zinc-100 " +
-              (config.preset === id
-                ? "border-zinc-500 ring-2 ring-primary"
-                : "border-zinc-200 dark:border-zinc-700")
-            }
-          >
-            <span className="rounded bg-white/70 px-1 py-0.5 dark:bg-black/50">
-              {t(`settings.appearance.presets.${id}`)}
-            </span>
-          </button>
-        ))}
-      </div>
-      <label className="flex items-center gap-2">
-        <Switch
-          checked={config.blur}
-          label={t("settings.appearance.blur")}
-          onChange={(blur) => onChange({ ...config, blur })}
-        />
-        <span>{t("settings.appearance.blur")}</span>
-      </label>
-      <label className="flex items-center gap-2">
-        <Switch
-          checked={config.vignette}
-          label={t("settings.appearance.vignette")}
-          onChange={(vignette) => onChange({ ...config, vignette })}
-        />
-        <span>{t("settings.appearance.vignette")}</span>
-      </label>
-    </div>
-  );
-}
-
-function DecorPanel({
-  config,
-  onChange,
-}: {
-  config: DecorWallpaperConfig;
-  onChange: (config: WallpaperConfig) => void;
-}) {
-  const { t } = useTranslation();
-  const custom = config.color !== "auto";
-  const customHex = HEX_COLOR.test(config.color) ? config.color : "#ffffff";
-
-  return (
-    <div className="space-y-2 text-xs">
-      <label className="flex items-center gap-2">
-        <Switch
-          checked={config.enabled}
-          label={t("settings.appearance.decorEnabled")}
-          onChange={(enabled) => onChange({ ...config, enabled })}
-        />
-        <span>{t("settings.appearance.decorEnabled")}</span>
-      </label>
-
-      <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.effect")}</span>
-        <select
-          value={config.effect}
-          onChange={(event) =>
-            onChange({ ...config, effect: event.target.value as DecorWallpaperConfig["effect"] })
-          }
-          className={CONTENT_INPUT_CLASS}
-        >
-          {DECOR_EFFECTS.map((effect) => (
-            <option key={effect} value={effect}>
-              {t(`settings.appearance.effects.${effect}`)}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.intensity")}</span>
-        <input
-          type="range"
-          min={0.2}
-          max={3}
-          step={0.1}
-          value={config.intensity}
-          onChange={(event) => onChange({ ...config, intensity: Number(event.target.value) })}
-          className="flex-1"
-        />
-        <span className="w-8 text-right font-mono">{config.intensity.toFixed(1)}</span>
-      </label>
-
-      <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.speed")}</span>
-        <input
-          type="range"
-          min={0.2}
-          max={3}
-          step={0.1}
-          value={config.speed}
-          onChange={(event) => onChange({ ...config, speed: Number(event.target.value) })}
-          className="flex-1"
-        />
-        <span className="w-8 text-right font-mono">{config.speed.toFixed(1)}</span>
-      </label>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.particleColor")}</span>
-        <select
-          value={custom ? "custom" : "auto"}
-          aria-label={t("settings.appearance.particleColor")}
-          onChange={(event) =>
-            onChange({
-              ...config,
-              color: event.target.value === "auto" ? "auto" : customHex,
-            })
-          }
-          className={CONTENT_INPUT_CLASS}
-        >
-          <option value="auto">{t("settings.appearance.colorAuto")}</option>
-          <option value="custom">{t("settings.appearance.colorCustom")}</option>
-        </select>
-        {custom && (
-          <input
-            type="color"
-            aria-label={t("settings.appearance.particleColor")}
-            value={customHex}
-            onChange={(event) => onChange({ ...config, color: event.target.value })}
-            className="h-8 w-10 cursor-pointer rounded-md border border-zinc-200 bg-transparent dark:border-zinc-700"
-          />
-        )}
-      </div>
-
-      <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.backdrop")}</span>
-        <input
-          type="text"
-          value={config.backdrop}
-          onChange={(event) => onChange({ ...config, backdrop: event.target.value })}
-          spellCheck={false}
-          className={CONTENT_INPUT_CLASS + " min-w-0 flex-1 font-mono"}
-        />
-      </label>
-      <div
-        className="h-10 rounded-md border border-zinc-200 dark:border-zinc-800"
-        style={{ background: config.backdrop }}
-      />
-    </div>
-  );
-}
-
 function WallpaperEditor() {
   const { t } = useTranslation();
   const config = useSettingsStore((store) => store.appearance.wallpaper);
@@ -637,12 +461,6 @@ function WallpaperEditor() {
         )}
         {config.type === "video" && (
           <MediaPanel kind="video" config={config} onChange={(next) => setWallpaper(next)} />
-        )}
-        {config.type === "preset" && (
-          <PresetPanel config={config} onChange={(next) => setWallpaper(next)} />
-        )}
-        {config.type === "decor" && (
-          <DecorPanel config={config} onChange={(next) => setWallpaper(next)} />
         )}
       </fieldset>
     </Section>

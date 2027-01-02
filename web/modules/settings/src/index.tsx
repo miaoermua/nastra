@@ -4,17 +4,13 @@ import { Navigate, useParams } from "react-router-dom";
 import { isSettingsSection, type SettingsSection } from "./nav";
 
 export {
-  DECOR_EFFECTS,
   DEFAULT_SETTINGS,
   DEFAULT_WALLPAPER,
   LAYOUT_RESET_EVENT,
   THEME_PREFERENCES,
   requestLayoutReset,
-  PRESET_BACKGROUNDS,
-  PRESET_FALLBACK_COLOR,
   SETTINGS_STORAGE_KEY,
   WALLPAPER_FITS,
-  WALLPAPER_PRESETS,
   WALLPAPER_RESOLUTIONS,
   WIDGET_IDS,
   WINDOW_MODES,
@@ -23,12 +19,9 @@ export {
   useWallpaperStore,
   useWidgetsStore,
   type ClientSettings,
-  type DecorEffectId,
   type ThemePreference,
-  type PresetWallpaperConfig,
   type WallpaperConfig,
   type WallpaperFit,
-  type WallpaperPresetId,
   type WindowMode,
 } from "./store";
 export { SETTINGS_SECTIONS, SettingsNav, isSettingsSection, type SettingsSection } from "./nav";

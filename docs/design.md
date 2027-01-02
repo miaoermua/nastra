@@ -182,7 +182,7 @@ macOS Launchpad 风格的应用启动台。
 - `100dvh`；宽度 = `100vw` 减去任务栏宽度（任务栏 `fixed`，工作区用等宽 `padding-left` 让出）。
 - `overflow: hidden`，**无页面滚动条**。`html/body` 设 `overscroll-behavior: none`，窗口面板（`.nui-window-panel`）、侧栏导航、菜单、弹窗正文设 `overscroll-behavior: contain`，启动台、通知抽屉、小组件列也各自 `contain`——触摸板滑到内页底部时只停在该页，不会把整页（整个外壳）拖着弹跳。
 - 壁纸图层 `position: fixed; inset: 0`，等效 `background-attachment: fixed`、`background-size: cover`、`background-position: center`。
-- 默认 **Bing 每日壁纸**；支持自定义 URL 或上传的图片 / 视频 / **内置 CSS 壁纸**（暖灰纸纹、浅雾渐变、深炭极简，带模糊 / 暗角开关）/ 动态装饰；同一张壁纸同时用于浅色与深色主题，详见「壁纸与桌面装饰」。
+- 默认 **Bing 每日壁纸**；支持自定义 URL 或上传的图片 / 视频；同一张壁纸同时用于浅色与深色主题，详见「壁纸」。
 
 ### 图标网格
 
@@ -262,17 +262,15 @@ macOS Launchpad 风格的应用启动台。
 - 布局：桌面右侧透明列（`lg` 以上显示），宽 320px，卡片纵向堆叠、可滚动；卡片用 `Card` + `shadow-nui-card`，悬浮在壁纸上。
 - 和窗口的关系：小组件不是窗口，不进任务栏；浮动窗口可以盖在它上面。
 
-## 壁纸与桌面装饰
+## 壁纸
 
-壁纸是外壳最底层的**固定**图层（`position: fixed; inset: 0`、`pointer-events: none`、`aria-hidden`），铺满整个视口（含任务栏背后），盖在页面背景之上、任务栏/窗口/桌面图标之下。默认壁纸是 **Bing 每日**，也可换成自定义 URL 或上传的图片／视频、内置 CSS 壁纸、以及 Canvas 粒子的动态装饰。**壁纸只有一份配置，不区分浅色/深色**（外观默认跟随系统主题）；纯色与渐变来源已取消。
+壁纸是外壳最底层的**固定**图层（`position: fixed; inset: 0`、`pointer-events: none`、`aria-hidden`），铺满整个视口（含任务栏背后），盖在页面背景之上、任务栏/窗口/桌面图标之下。默认壁纸是 **Bing 每日**，也可换成自定义 URL 或上传的图片／视频。**壁纸只有一份配置，不区分浅色/深色**（外观默认跟随系统主题）；纯色、渐变、内置 CSS 壁纸与动态装饰来源已移除。
 
 | 壁纸源 | 行为 | 备注 |
 |--------|------|------|
 | **Bing 每日** | **默认**。启动时拉取 `https://cn.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1`，下载 1920x1080 图片缓存到 `/var/lib/nastra/wallpapers/bing-<date>.jpg`，每日 04:00 自动更新 | 可选 3840x2160（`bing-<date>-uhd.jpg`，设置页手动刷新时抓取）；版权信息存 `bing-<date>.json`；失败回落纯色；缓存 7 天自动清理 |
-| **内置壁纸** | 三张纯 CSS 壁纸：暖灰纸纹（`paper`）、浅雾渐变（`mist`）、深炭极简（`charcoal`），不加载图片资源 | `{ type: "preset", preset, blur, vignette }`；`blur` 模糊背景层、`vignette` 叠加暗角 |
 | **图片（URL 或上传）** | 在「图片 URL」输入框填写自定义地址，或拖拽/选择文件上传（jpg/png/webp/avif）；预览、fit 选择（`cover`／`contain`／`fill`／`tile`／`center`）；上传文件存到 `/var/lib/nastra/wallpapers/user-<uuid>.<ext>` | 单文件 ≤ 50MB；格式按文件头识别，不看扩展名；URL 原样使用（`http(s)` / `data:` / `blob:`） |
 | **视频（URL 或上传）** | 填写「视频 URL」或上传 mp4/webm/ogv 文件，静音循环播放、fit 选择；上传文件存到 `/var/lib/nastra/wallpapers/user-<uuid>.<ext>` | 单文件 ≤ 200MB；服务端用 ffmpeg 抓一帧作 poster（`user-<uuid>.poster.jpg`），没有 ffmpeg 时无 poster 但不影响播放；离开视口自动暂停以省电 |
-| **动态装饰** | Canvas 2D 粒子：`snow`／`blossom`／`ginkgo`／`maple`／`redPaper`，可配 `intensity`（密度倍率）、`color`（`auto` 或任意 CSS 颜色）、`speed`（速度倍率），可关闭，`backdrop` 是画布下方的 CSS 背景 | Canvas 2D，纯矢量绘制不加载图片；`intensity`／`speed` 取 0.2–3；`prefers-reduced-motion` 下不启动动画 |
 | **主题** | 一张壁纸同时用于浅色与深色；外观默认跟随系统主题 | `settings.appearance.wallpaper` 为单一 `WallpaperConfig`；旧版 `{ light, dark }` 槽位与 `color` 配置在读取时自动迁移（按当前系统主题选一栏，不再支持的来源回落 Bing 每日） |
 
 - **失败回落**：Bing 当天没有缓存（首次启动还没抓到、或抓取失败）时，桌面回落到纯色（浅色 `#e7e5e4`、深色 `#1c1917`），并在后台继续轮询直到缓存就绪；上传的图片／视频地址失效时同样回落纯色。
@@ -289,11 +287,9 @@ macOS Launchpad 风格的应用启动台。
 - **语言**：简体中文与 English 即时切换。
 - **主题模式**：浅色／深色／跟随系统，保存到 `settings.appearance.theme`；旧主题偏好从 `nastra.windows` 的 `ui.theme` 迁入。
 - **窗口模式**：经典 / 现代两个带标题栏小预览的单选项，立即生效。
-- **壁纸**：只有一套来源编辑器，不再分浅色／深色两栏。来源单选为 Bing 每日／图片／视频／内置／动态装饰（纯色、渐变已取消）。
+- **壁纸**：只有一套来源编辑器，不再分浅色／深色两栏。来源单选为 Bing 每日／图片／视频。
 - **Bing**：显示当前缓存图片缩略图、标题与版权信息、缓存日期；分辨率下拉（1920x1080／3840x2160）与「立即刷新」按钮。
 - **图片／视频**：顶部是「图片 URL / 视频 URL」输入框 +「应用」按钮（回车也可应用，直接使用自定义地址）；下方保留拖拽区 + 文件选择上传，上传前在客户端校验格式与大小，服务端再校验一次；成功后显示预览与文件名，fit 下拉切换即时生效。
-- **内置**：三张预设壁纸卡片（暖灰纸纹／浅雾渐变／深炭极简）+「模糊背景」「暗角」两个开关。
-- **动态装饰**：启用开关、效果下拉、密度／速度滑块、粒子颜色（跟随主题或自定义）、底部背景 CSS 输入框与预览条。
 - **布局重置**：二次确认后恢复窗口、桌面图标与任务栏布局默认值；不会重置语言、主题或壁纸设置。
 - **重启／关机**：提供到电源管理节的入口；实际电源操作仍走该节已有的安全计划与确认流程。
 - 所有壁纸修改写入 `settings.appearance.wallpaper` 后立即生效，无「保存」按钮；切换来源时用该来源的默认配置替换当前配置。
@@ -357,7 +353,7 @@ macOS Launchpad 风格的应用启动台。
 | 6 | 电源管理 | `/app/settings/power` | 电源模式、CPU 调频、磁盘休眠；安全重启／关机计划确认（仅管理员） |
 | 7 | 用户 | `/app/settings/users` | 账号列表、角色、Passkey 管理、2FA、会话、设备令牌 |
 | 8 | 应用 | `/app/settings/apps` | 模块开关、桌面快捷方式（自定义 icon URL）、小组件开关、外部服务 |
-| 9 | 外观 | `/app/settings/appearance` | 界面语言、主题模式、窗口模式、布局重置、壁纸与桌面装饰；提供重启／关机入口 |
+| 9 | 外观 | `/app/settings/appearance` | 界面语言、主题模式、窗口模式、布局重置、壁纸；提供重启／关机入口 |
 
 
 - **布局**：二级导航不放在内容区里，而是渲染在窗口 chrome 左侧通高 sidebar 列的 `nui-window-nav` 槽位（`SettingsNav`，宽 168px，图标 + 文案，当前节白色圆角片高亮，`aria-current="page"`，可从主列头部按钮折叠）；右侧是应用头部（图标 + 标题「设置」）与圆角主面板（`nui-window-panel`），面板内纵向堆叠卡片。每张卡片有标题、可选说明和表格／列表；等待中、失败、空三种状态各自有固定文案。切换节时内容重放 `nui-anim-panel`（上移 4px + 淡入，180ms）。
@@ -402,7 +398,7 @@ macOS Launchpad 风格的应用启动台。
 
 - `settings.widgets.enabled[]`：启用的小组件 id。
 - `settings.appearance.customIcons[appId] = url`：桌面图标的自定义 URL。
-- `settings.appearance.wallpaper`：单一壁纸配置（见「壁纸与桌面装饰」），默认 `{ "type": "bing", "resolution": "1920x1080" }`；不再区分浅色/深色，也没有 `color` 类型。
+- `settings.appearance.wallpaper`：单一壁纸配置（见「壁纸」），默认 `{ "type": "bing", "resolution": "1920x1080" }`；不再区分浅色/深色，也没有 `color` 类型；旧存储里的 `preset`／`decor` 配置读取时回落默认 Bing 每日。
 - `settings.appearance.windowMode`：窗口标题栏模式，`"modern"`（默认，左侧控制点）或 `"classic"`（右侧按钮组）。
 - `settings.appearance.theme`：`"light"`、`"dark"` 或 `"system"`（默认）。
 

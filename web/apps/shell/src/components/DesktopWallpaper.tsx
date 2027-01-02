@@ -2,19 +2,14 @@ import { useEffect, useRef, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useApiClient, type BingWallpaperInfo } from "@nastra/api";
 import {
-  PRESET_BACKGROUNDS,
-  PRESET_FALLBACK_COLOR,
   useWallpaperStore,
-  type DecorWallpaperConfig,
   type ImageWallpaperConfig,
-  type PresetWallpaperConfig,
   type ThemeName,
   type VideoWallpaperConfig,
   type WallpaperFit,
   type WallpaperResolution,
 } from "@nastra/settings/store";
 import { useEffectiveTheme } from "../hooks/useTheme";
-import { DecorCanvas } from "./DecorCanvas";
 
 /** Solid colour shown when Bing has nothing cached or a media file is missing. */
 const FALLBACK_COLOR: Record<ThemeName, string> = {
@@ -190,56 +185,10 @@ function VideoLayer({ config, theme }: { config: VideoWallpaperConfig; theme: Th
   );
 }
 
-/** Built-in CSS wallpapers: paper / mist / charcoal, with blur + vignette. */
-function PresetLayer({ config }: { config: PresetWallpaperConfig }) {
-  return (
-    <div
-      className="relative h-full w-full overflow-hidden"
-      style={{ backgroundColor: PRESET_FALLBACK_COLOR[config.preset] }}
-    >
-      <div
-        className="absolute inset-0"
-        style={{
-          backgroundImage: PRESET_BACKGROUNDS[config.preset],
-          backgroundSize: "cover",
-          backgroundPosition: "center",
-          filter: config.blur ? "blur(14px)" : undefined,
-          transform: config.blur ? "scale(1.08)" : undefined,
-        }}
-      />
-      {config.vignette && (
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.38) 100%)",
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function DecorLayer({ config, theme }: { config: DecorWallpaperConfig; theme: ThemeName }) {
-  return (
-    <div className="h-full w-full" style={{ background: config.backdrop }}>
-      {config.enabled && (
-        <DecorCanvas
-          effect={config.effect}
-          intensity={config.intensity}
-          speed={config.speed}
-          color={config.color}
-          theme={theme}
-        />
-      )}
-    </div>
-  );
-}
-
 /**
  * Bottom-most layer of the shell: the desktop wallpaper (docs/design.md
- * "壁纸与桌面装饰"). One config applies to both light and dark themes; the
- * effective theme only drives fallback colours and decoration tinting.
+ * "壁纸"). One config applies to both light and dark themes; the effective
+ * theme only drives fallback colours.
  */
 export function DesktopWallpaper() {
   const { config } = useWallpaperStore();
@@ -255,12 +204,6 @@ export function DesktopWallpaper() {
       break;
     case "video":
       layer = <VideoLayer config={config} theme={theme} />;
-      break;
-    case "preset":
-      layer = <PresetLayer config={config} />;
-      break;
-    case "decor":
-      layer = <DecorLayer config={config} theme={theme} />;
       break;
     default:
       layer = <Fallback theme={theme} />;
