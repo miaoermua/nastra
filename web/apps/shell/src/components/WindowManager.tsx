@@ -21,7 +21,7 @@ import {
 } from "../stores/persist";
 import { AppIcon } from "./AppIcon";
 import { isModuleKey, ModuleErrorBoundary, ModuleFallback, modulePage } from "./modulePages";
-import { QuickStartNav } from "./QuickStart";
+import { WelcomeNav } from "./Welcome";
 import { MonitorNav } from "./ResourceMonitor";
 
 type ResizeDir = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -66,8 +66,8 @@ function WindowFrame({
       <LogsNav />
     ) : win.key === "monitor" ? (
       <MonitorNav />
-    ) : win.key === "quickstart" ? (
-      <QuickStartNav />
+    ) : win.key === "welcome" ? (
+      <WelcomeNav />
     ) : undefined;
   const navLabel =
     win.key === "settings"
@@ -76,8 +76,8 @@ function WindowFrame({
         ? t("nav.logs")
         : win.key === "monitor"
           ? t("nav.monitor")
-          : win.key === "quickstart"
-            ? t("nav.quickstart")
+          : win.key === "welcome"
+            ? t("nav.welcome")
             : undefined;
 
   function startDrag(event: ReactPointerEvent<HTMLElement>) {
@@ -150,8 +150,26 @@ function WindowFrame({
   }
 
   let style: CSSProperties;
-  if (mobile) {
-    style = { position: "absolute", inset: 0, zIndex: win.z, display: hidden ? "none" : "flex" };
+  if (mobile && win.maximized) {
+    style = {
+      position: "absolute",
+      inset: "calc(env(safe-area-inset-top) + 48px) 0 0",
+      zIndex: win.z,
+      display: hidden ? "none" : "flex",
+    };
+  } else if (mobile) {
+    style = {
+      position: "absolute",
+      top: "calc(env(safe-area-inset-top) + 56px)",
+      right: 0,
+      bottom: 12,
+      left: 0,
+      width: "min(calc(100% - 24px), 520px)",
+      height: "min(calc(100% - 112px), 680px)",
+      margin: "auto",
+      zIndex: win.z,
+      display: hidden ? "none" : "flex",
+    };
   } else if (win.maximized) {
     style = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%", zIndex: win.z };
   } else {
@@ -184,10 +202,10 @@ function WindowFrame({
         mode={mode}
         focused={focused}
         minimized={!mobile && win.minimized}
-        flush={win.maximized || mobile}
+        flush={win.maximized}
         controls={
           <WindowControls
-            variant={mode}
+            variant={mobile ? "classic" : mode}
             labels={{
               close: t("taskbar.close"),
               minimize: t("taskbar.minimize"),
@@ -195,7 +213,7 @@ function WindowFrame({
               restore: t("window.restore"),
             }}
             maximized={win.maximized}
-            showMaximize={!mobile}
+            showMaximize
             onClose={() => closeWindow(win.key)}
             onMinimize={() => minimizeWindow(win.key)}
             onToggleMaximize={() => useShellStore.getState().toggleMaximize(win.key)}
@@ -250,7 +268,7 @@ export function WindowManager() {
   const mobile = breakpoint === "mobile";
   const windows = useShellStore((state) => state.windows);
   const activeKey = useShellStore((state) => state.activeKey);
-  const windowMode = useSettingsStore((state) => state.desktop.windowMode);
+  const windowMode = useSettingsStore((state) => state.appearance.windowMode);
   const params = useParams<{ module?: string; section?: string }>();
   const routeKey: ModuleKey | undefined = isModuleKey(params.module)
     ? params.module

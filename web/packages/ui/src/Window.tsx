@@ -1,4 +1,4 @@
-import { useState, type HTMLAttributes, type ReactNode } from "react";
+import { useEffect, useState, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "./cn";
 import type { WindowMode } from "./WindowControls";
 
@@ -74,11 +74,19 @@ export function AppWindow({
   children,
   ...props
 }: AppWindowProps) {
-  const [navCollapsed, setNavCollapsed] = useState(false);
+  const mobileViewport =
+    typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
+  const [navCollapsed, setNavCollapsed] = useState(() => mobileViewport);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const handleChange = (event: MediaQueryListEvent) => setNavCollapsed(event.matches);
+    media.addEventListener("change", handleChange);
+    return () => media.removeEventListener("change", handleChange);
+  }, []);
   const { className: titleBarClassName, ...titleBarRest } = titleBarProps ?? {};
   const hasNav = Boolean(nav);
   const sidebarVisible = hasNav && !navCollapsed;
-  const controlsInSidebar = mode === "modern" && sidebarVisible;
+  const controlsInSidebar = mode === "modern" && sidebarVisible && !mobileViewport;
   const collapseLabel = navCollapsed
     ? (navCollapseLabels?.expand ?? "Expand sidebar")
     : (navCollapseLabels?.collapse ?? "Collapse sidebar");
@@ -99,6 +107,11 @@ export function AppWindow({
             aria-label={navLabel}
             aria-hidden={!sidebarVisible || undefined}
             inert={!sidebarVisible || undefined}
+            onClick={(event) => {
+              if (mobileViewport && (event.target as HTMLElement).closest("a, button")) {
+                setNavCollapsed(true);
+              }
+            }}
           >
             <div className="nui-window-sidebar-head">{controlsInSidebar ? controls : null}</div>
             <div className="nui-window-nav">{nav}</div>
@@ -115,24 +128,24 @@ export function AppWindow({
             {...titleBarRest}
           >
             {mode === "modern" && !controlsInSidebar ? controls : null}
-            {icon ? <span className="nui-titlebar-icon">{icon}</span> : null}
-            <span className="nui-titlebar-title">{title}</span>
-            {hasNav || (mode === "classic" && controls) ? (
-              <div className="nui-window-actions">
-                {hasNav ? (
-                  <button
-                    type="button"
-                    className="nui-headerbtn"
-                    aria-label={collapseLabel}
-                    title={collapseLabel}
-                    aria-expanded={!navCollapsed}
-                    onClick={() => setNavCollapsed((value) => !value)}
-                  >
-                    <SidebarGlyph collapsed={navCollapsed} />
-                  </button>
-                ) : null}
-                {mode === "classic" ? controls : null}
-              </div>
+            <div className="nui-titlebar-identity">
+              {icon ? <span className="nui-titlebar-icon">{icon}</span> : null}
+              <span className="nui-titlebar-title">{title}</span>
+              {hasNav ? (
+                <button
+                  type="button"
+                  className="nui-headerbtn"
+                  aria-label={collapseLabel}
+                  title={collapseLabel}
+                  aria-expanded={!navCollapsed}
+                  onClick={() => setNavCollapsed((value) => !value)}
+                >
+                  <SidebarGlyph collapsed={navCollapsed} />
+                </button>
+              ) : null}
+            </div>
+            {mode === "classic" && controls ? (
+              <div className="nui-window-actions">{controls}</div>
             ) : null}
           </header>
 

@@ -19,7 +19,7 @@ export interface WindowControlsProps {
   variant?: WindowMode;
   labels: WindowControlLabels;
   maximized?: boolean;
-  /** Hide the maximize/restore button (e.g. mobile single-window mode). */
+  /** Hide the maximize/restore button when the host cannot change window size. */
   showMaximize?: boolean;
   onClose?: () => void;
   onMinimize?: () => void;

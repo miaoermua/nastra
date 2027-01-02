@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ContextMenu, type ContextMenuItem } from "@nastra/ui";
 import { useAppActions } from "../hooks/useAppActions";
 import { useApps } from "../hooks/useApps";
+import { useBreakpoint } from "../hooks/useBreakpoint";
 import { useShellStore } from "../stores/useShellStore";
 import { useTaskbarStore } from "../stores/useTaskbarStore";
 import type { ModuleKey } from "../stores/persist";
@@ -22,6 +23,7 @@ interface MenuState {
  */
 export function DesktopCanvas() {
   const { t } = useTranslation();
+  const mobile = useBreakpoint() === "mobile";
   const { apps, refetch } = useApps();
   const desktop = useShellStore((state) => state.desktop);
   const windows = useShellStore((state) => state.windows);
@@ -100,7 +102,7 @@ export function DesktopCanvas() {
         {
           type: "action",
           label: t("desktop.changeWallpaper"),
-          onSelect: () => openSettings("desktop"),
+          onSelect: () => openSettings("appearance"),
         },
         {
           type: "action",
@@ -199,6 +201,7 @@ export function DesktopCanvas() {
                 onClick={(event) => {
                   event.stopPropagation();
                   setSelected(key);
+                  if (mobile) openApp(key);
                 }}
                 onDoubleClick={() => openApp(key)}
                 onContextMenu={(event) => {
