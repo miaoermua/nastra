@@ -222,7 +222,19 @@ P0（特权操作审计）、P1（Agent IPC）、P2（web 降权、files-helper 
 - **非正常关机检测**：用持久化标记 / boot id 区分正常关机与断电 / 崩溃；下次启动时给所有管理员发 warning 通知「系统上次为异常关机，已恢复运行」并写入事件日志（参考 DSM 的「系统关机异常」通知项）。
 - 后续再做定时关机 / 重启的计划与提前提醒（如关机前 N 分钟通知在线会话）。
 
-### 5.3 事件类别与通知规则
+### 5.3 事件与通知的数据模型
+
+把「发生了什么」（事件/告警）和「推给谁、读了没」（通知）拆开，避免每个模块各自调 `notify()` 写死一条消息：
+
+- **`alert_events` 事件表**（命名避开现有全局 SSE `/api/v1/events`）：每条持续性问题一行——`id`、`kind`（如 `storage.smart` / `storage.array` / `power.abnormal_shutdown` / `network.link_down`）、`category`、`level`、`signature`（稳定指纹，用于去重）、`state`（`active` / `resolved`）、`title` / `body` / `payload`、`link`、`source`（哪个探针/操作上报）、`first_seen_at`、`last_seen_at`、`resolved_at`。
+  - 状态机：`detected → active`（首次出现，写一条事件并投递）→ 指纹变化时更新标题/正文并按级别决定是否再次投递 → `resolved`（标记解决并投递恢复 info）。一次性操作（服务启停、电源操作结果）也写事件，直接以成功/失败落库留历史。
+  - 事件唯一性按 `(kind, signature)` 约束，恢复时按同一行关闭，不做「每次检查插入一行」。
+- **`notifications` 通知表**（保留现有结构）：仍是「发给某个用户的一条消息」（id、username、title、body、level、link、created_at、read），新增 `event_id` 关联到事件。事件首次出现 / 变化 / 恢复时按收件人（管理员、操作者、在线会话）fan-out 每人一条；已读状态仍按用户维度。
+- **`notification_rules` 规则表**（第一版可用代码内置默认，表结构预留）：`category`、最小级别、是否站内投递、收件人组（all_admins / operator / session）、外部渠道开关（后续接邮件 / Webhook）。
+- **职责边界**：探针与监控器只上报事件（`report_event(kind, signature, state, …)`），不直接写通知；规则层决定投递对象与级别；通知模块统一写通知表并走 SSE + 浏览器 Notification。`disk_health` 的 `storage.smart_alert_state` 签名状态迁移进 `alert_events`，`services` 的成功/失败通知也改走同一入口。
+- **保留**：已解决事件保留一段时间或按条数清理；通知沿用现有「清空 / 已读」交互。事件表与审计日志分离——事件是系统状态，审计是谁做了什么。
+
+### 5.4 事件类别与通知规则
 
 参照群晖「通知规则」按事件类别分发（站内通知中心 + SSE + 浏览器 Notification 已有，外部渠道后加）：
 
@@ -239,13 +251,13 @@ P0（特权操作审计）、P1（Agent IPC）、P2（web 降权、files-helper 
 - 外部推送（邮件 / Webhook / Telegram 等）作为后续阶段，按类别配置规则与渠道；先保证站内闭环。
 - 网络类监控归 agent 侧只读探测（接口 carrier / operstate、默认路由），不在 web 里直接依赖外部命令。
 
-### 5.4 分批与验收
+### 5.5 分批与验收
 
 | 阶段 | 内容 |
 |---|---|
 | N0 | 前端全局连接状态：SSE 断线 / 重连横幅、通知 SSE 断线处理与重拉、agent 健康端点与降级横幅、断线时不堆叠报错 |
 | N1 | 电源生命周期反馈：持久化 power_state、重启 / 关机过渡页与自动重连、电源事件记录、异常关机检测 + 管理员通知 |
-| N2 | 事件与监控补齐：阵列 / SMART 告警接上存储计划 S0、网络接口 / 路由 / 证书检查、服务 failed 监控、事件签名与恢复通知、通知规则模型 |
+| N2 | 事件模型与监控补齐：`alert_events` + `notifications.event_id` 拆分、`report_event` 上报入口、通知规则模型；阵列 / SMART 告警接上存储计划 S0、网络接口 / 路由 / 证书检查、服务 failed 监控、事件签名与恢复通知 |
 | N3 | 外部通知渠道（邮件 / Webhook 等）与定时电源任务提醒 |
 
 验收：
@@ -254,6 +266,7 @@ P0（特权操作审计）、P1（Agent IPC）、P2（web 降权、files-helper 
 - 停掉 `nastra-agent`：出现「系统代理未连接」降级提示；agent 恢复后自动恢复，不锁死为永久不可用。
 - 点击重启：页面进入「正在重启」状态并持续重试；主机回来后自动恢复，事件日志记录发起人与结果；断电后再次启动能发异常关机通知。
 - 阵列降级、SMART 异常、网络接口 down、服务 failed 各触发一次通知并带链接；恢复时发 info，不重复刷屏。
+- 同一问题连续多轮探测只保留一行 `alert_events`、不重复产生通知；恢复后同一行标为 `resolved` 并关联恢复通知。
 
 ## 6. 其他路线图
 
