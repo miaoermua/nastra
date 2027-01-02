@@ -35,15 +35,13 @@ use nastra_platform::format::{
     is_allowed_format_type, is_system_device, swap_device_names, validate_label,
 };
 use nastra_platform::mounts::{
-    MOUNT_ROOT, DeviceNodeFacts, device_holders, device_node_facts, has_mount_privilege,
-    lsblk_device_type, mount_device, mount_root_is_real_dir, mountinfo_has_device,
-    mountinfo_submounts, mountpoint_is_symlink, mounted_at, normalize_mount_options,
-    read_mountinfo, same_device, umount_at, validate_device, validate_mountpoint,
+    DeviceNodeFacts, MOUNT_ROOT, device_holders, device_node_facts, has_mount_privilege,
+    lsblk_device_type, mount_device, mount_root_is_real_dir, mounted_at, mountinfo_has_device,
+    mountinfo_submounts, mountpoint_is_symlink, normalize_mount_options, read_mountinfo,
+    same_device, umount_at, validate_device, validate_mountpoint,
 };
 use nastra_platform::power::{CpuPowerUpdate, PowerError, apply_cpu_power};
-use nastra_protocol::{
-    AgentRequest, ApiError, DeviceFingerprint, ErrorCode, is_valid_unit_name,
-};
+use nastra_protocol::{AgentRequest, ApiError, DeviceFingerprint, ErrorCode, is_valid_unit_name};
 use std::path::Path;
 use std::sync::Arc;
 use tracing::{info, warn};
@@ -91,10 +89,10 @@ impl DeviceGuard {
                 fingerprint.size_bytes, self.size_bytes
             ));
         }
-        if let (Some(planned), Some(actual)) = (&fingerprint.serial, &self.serial) {
-            if planned != actual {
-                return Some("device serial does not match the plan".to_string());
-            }
+        if let (Some(planned), Some(actual)) = (&fingerprint.serial, &self.serial)
+            && planned != actual
+        {
+            return Some("device serial does not match the plan".to_string());
         }
         None
     }
@@ -237,9 +235,7 @@ impl FormatExecutor for PlatformFormat {
         let mountinfo = read_mountinfo(Path::new("/proc/self/mountinfo")).unwrap_or_default();
         let mounted = identity.mounted || mountinfo_has_device(&mountinfo, &identity.path);
         let swaps = swap_device_names(Path::new("/proc/swaps"));
-        let in_swap = swaps
-            .iter()
-            .any(|swap| same_device(swap, &identity.path));
+        let in_swap = swaps.iter().any(|swap| same_device(swap, &identity.path));
         Ok(DeviceGuard {
             exists: true,
             name: Some(identity.name.clone()),
@@ -411,15 +407,17 @@ pub fn validate(request: &AgentRequest) -> Result<(), ApiError> {
                     "at least one of governor, min_freq_khz, max_freq_khz, energy_performance_preference or boost is required",
                 ));
             }
-            if let Some(governor) = governor {
-                if !is_safe_sysfs_token(governor) {
-                    return Err(invalid(format!("invalid governor: {governor}")));
-                }
+            if let Some(governor) = governor
+                && !is_safe_sysfs_token(governor)
+            {
+                return Err(invalid(format!("invalid governor: {governor}")));
             }
-            if let Some(epp) = energy_performance_preference {
-                if !is_safe_sysfs_token(epp) {
-                    return Err(invalid(format!("invalid energy_performance_preference: {epp}")));
-                }
+            if let Some(epp) = energy_performance_preference
+                && !is_safe_sysfs_token(epp)
+            {
+                return Err(invalid(format!(
+                    "invalid energy_performance_preference: {epp}"
+                )));
             }
             Ok(())
         }
@@ -707,10 +705,7 @@ async fn run<B: SystemdBackend, L: LogindBackend>(
             }
             // Submounts make a plain umount impossible; refuse instead of
             // reaching for lazy/forced detach.
-            let submounts = exec
-                .mounts
-                .submounts(mountpoint)
-                .map_err(executor_error)?;
+            let submounts = exec.mounts.submounts(mountpoint).map_err(executor_error)?;
             if !submounts.is_empty() {
                 return Err(invalid(format!(
                     "{mountpoint} has submounts ({})",
@@ -762,12 +757,12 @@ async fn run<B: SystemdBackend, L: LogindBackend>(
             }
             // Device fingerprint: the plan-time identity is re-verified so a
             // renumbered device (`/dev/sdb` → `/dev/sdc`) is never wiped.
-            if let Some(fingerprint) = fingerprint {
-                if let Some(mismatch) = guard.fingerprint_mismatch(fingerprint) {
-                    return Err(invalid(format!(
-                        "device identity check failed for {device}: {mismatch}"
-                    )));
-                }
+            if let Some(fingerprint) = fingerprint
+                && let Some(mismatch) = guard.fingerprint_mismatch(fingerprint)
+            {
+                return Err(invalid(format!(
+                    "device identity check failed for {device}: {mismatch}"
+                )));
             }
             exec.formats
                 .format(device, fstype, label.as_deref())
@@ -823,8 +818,8 @@ async fn run<B: SystemdBackend, L: LogindBackend>(
             conflict,
             run_as_uid,
         } => {
-            let uid = run_as_uid
-                .ok_or_else(|| invalid("file workers require a resolved run-as UID"))?;
+            let uid =
+                run_as_uid.ok_or_else(|| invalid("file workers require a resolved run-as UID"))?;
             let task = FileWorkerTask {
                 source: std::path::PathBuf::from(source),
                 target: std::path::PathBuf::from(target),
@@ -1526,13 +1521,16 @@ mod tests {
     async fn cpu_power_updates_go_through_the_applier() {
         let exec = exec_with(FakeMounts::new(), FakeFormats::new(ok_guard()));
         // Empty update is refused before the applier runs.
-        let err = run_case(&exec, &AgentRequest::ApplyCpuPower {
-            governor: None,
-            min_freq_khz: None,
-            max_freq_khz: None,
-            energy_performance_preference: None,
-            boost: None,
-        })
+        let err = run_case(
+            &exec,
+            &AgentRequest::ApplyCpuPower {
+                governor: None,
+                min_freq_khz: None,
+                max_freq_khz: None,
+                energy_performance_preference: None,
+                boost: None,
+            },
+        )
         .await
         .unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidRequest);
@@ -1572,9 +1570,12 @@ mod tests {
         )
         .await
         .unwrap();
-        run_case(&exec, &AgentRequest::SleepDisk {
-            device: "/dev/sda".into(),
-        })
+        run_case(
+            &exec,
+            &AgentRequest::SleepDisk {
+                device: "/dev/sda".into(),
+            },
+        )
         .await
         .unwrap();
     }

@@ -443,7 +443,7 @@ impl AppState {
             )),
             agent: Arc::new(RwLock::new(
                 Arc::new(crate::agent_control::AgentAgentControl::from_env())
-                    as Arc<dyn crate::agent_control::AgentControl>
+                    as Arc<dyn crate::agent_control::AgentControl>,
             )),
             wallpaper: WallpaperService::new(wallpaper::default_dir()),
             tls: crate::tls::TlsManager::new(
@@ -1033,6 +1033,24 @@ fn kernel_release() -> String {
     }
 }
 
+/// Flip a unit's active state in the fallback list (tests use it to make a
+/// shares plan stale between plan and apply).
+pub fn set_unit_active(state: &AppState, name: &str, active: bool) {
+    let mut units = state.units.write().unwrap();
+    if let Some(unit) = units.iter_mut().find(|u| u.name == name) {
+        unit.active_state = if active {
+            "active".into()
+        } else {
+            "inactive".into()
+        };
+        unit.sub_state = if active {
+            "running".into()
+        } else {
+            "dead".into()
+        };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1101,23 +1119,5 @@ path_exists = "/nonexistent/path/for/test"
         let modules = state.modules.read().unwrap();
         assert!(!modules.contains_key("broken"));
         assert!(modules.contains_key("settings"), "desktop still boots");
-    }
-}
-
-/// Flip a unit's active state in the fallback list (tests use it to make a
-/// shares plan stale between plan and apply).
-pub fn set_unit_active(state: &AppState, name: &str, active: bool) {
-    let mut units = state.units.write().unwrap();
-    if let Some(unit) = units.iter_mut().find(|u| u.name == name) {
-        unit.active_state = if active {
-            "active".into()
-        } else {
-            "inactive".into()
-        };
-        unit.sub_state = if active {
-            "running".into()
-        } else {
-            "dead".into()
-        };
     }
 }

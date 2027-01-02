@@ -12,8 +12,8 @@
 
 use nastra_platform::{FormatHost, MountHost, SystemFormatHost, SystemMountHost};
 use nastra_protocol::{
-    AGENT_PROTOCOL_VERSION, AgentEnvelope, AgentRequest, AgentResponse, ApiError, DeviceFingerprint,
-    ErrorCode, ServiceUnit,
+    AGENT_PROTOCOL_VERSION, AgentEnvelope, AgentRequest, AgentResponse, ApiError,
+    DeviceFingerprint, ErrorCode, ServiceUnit,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -178,11 +178,7 @@ impl AgentClient {
     /// mount is expected to correspond to. The agent refuses a mount point
     /// that now carries a different device, has submounts, or is not a
     /// Nastra-managed mount.
-    pub fn unmount(
-        &self,
-        mountpoint: &str,
-        expected_device: Option<&str>,
-    ) -> Result<(), ApiError> {
+    pub fn unmount(&self, mountpoint: &str, expected_device: Option<&str>) -> Result<(), ApiError> {
         self.call(
             &AgentRequest::Unmount {
                 mountpoint: mountpoint.into(),

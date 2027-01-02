@@ -70,10 +70,7 @@ impl crate::agent_control::AgentControl for FakeAgentControl {
     }
 
     fn set_disk_sleep(&self, enabled: bool, idle_minutes: u32) -> Result<(), String> {
-        self.policies
-            .lock()
-            .unwrap()
-            .push((enabled, idle_minutes));
+        self.policies.lock().unwrap().push((enabled, idle_minutes));
         Ok(())
     }
 
@@ -3377,7 +3374,13 @@ async fn power_routes_require_auth_and_validate_updates() {
     // refusal); unknown fields never leave this process.
     let resp = send(
         &t.app,
-        json_request(Method::PUT, "/api/v1/system/cpupower", &session, &csrf, &serde_json::json!({})),
+        json_request(
+            Method::PUT,
+            "/api/v1/system/cpupower",
+            &session,
+            &csrf,
+            &serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);

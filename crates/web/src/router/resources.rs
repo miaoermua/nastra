@@ -503,10 +503,10 @@ fn read_disk_temperature(name: &str) -> Option<f32> {
         let dir_ok = fs::canonicalize(&dir)
             .map(|d| d.starts_with(&disk_device))
             .unwrap_or(false);
-        if device_ok || dir_ok {
-            if let Some(temp) = read_hwmon_temp(&dir) {
-                return Some(temp);
-            }
+        if (device_ok || dir_ok)
+            && let Some(temp) = read_hwmon_temp(&dir)
+        {
+            return Some(temp);
         }
     }
     None

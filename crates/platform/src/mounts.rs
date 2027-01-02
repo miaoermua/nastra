@@ -322,17 +322,13 @@ pub fn device_node_facts(
 
 /// `lsblk` type of one device (`disk`, `part`, `lvm`, `crypt`, …), or `None`
 /// when the device is not listed.
-pub fn lsblk_device_type(runner: &dyn CommandRunner, device: &str) -> Result<Option<String>, String> {
+pub fn lsblk_device_type(
+    runner: &dyn CommandRunner,
+    device: &str,
+) -> Result<Option<String>, String> {
     let out = run(
         runner,
-        &[
-            "lsblk",
-            "--json",
-            "-b",
-            "-o",
-            "PATH,TYPE",
-            device,
-        ],
+        &["lsblk", "--json", "-b", "-o", "PATH,TYPE", device],
     )
     .ok_or_else(|| "lsblk is not available".to_string())?;
     #[derive(Deserialize)]
@@ -347,7 +343,10 @@ pub fn lsblk_device_type(runner: &dyn CommandRunner, device: &str) -> Result<Opt
     }
     let parsed: TypeOutput =
         serde_json::from_str(&out).map_err(|e| format!("invalid lsblk json: {e}"))?;
-    Ok(parsed.blockdevices.first().and_then(|row| row.r#type.clone()))
+    Ok(parsed
+        .blockdevices
+        .first()
+        .and_then(|row| row.r#type.clone()))
 }
 
 /// Whether the mount point path is a symlink. Nastra refuses to mount over a
@@ -421,8 +420,7 @@ pub fn parse_mountinfo(text: &str) -> Vec<MountInfoEntry> {
 
 /// Read and parse `/proc/self/mountinfo` (or an injected path in tests).
 pub fn read_mountinfo(path: &std::path::Path) -> Result<Vec<MountInfoEntry>, String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|e| format!("cannot read mountinfo: {e}"))?;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read mountinfo: {e}"))?;
     Ok(parse_mountinfo(&text))
 }
 
@@ -1208,11 +1206,9 @@ mod tests {
         let result = device_node_facts(&root.join("sys"), &file.to_string_lossy());
         assert!(result.is_err(), "non-/dev target must be refused");
         // Missing device: error, not Ok(None) confusion.
-        assert!(device_node_facts(
-            &root.join("sys"),
-            &root.join("gone").to_string_lossy()
-        )
-        .is_err());
+        assert!(
+            device_node_facts(&root.join("sys"), &root.join("gone").to_string_lossy()).is_err()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1227,8 +1223,7 @@ mod tests {
         assert!(mountpoint_is_symlink(&link.to_string_lossy()).unwrap());
         assert!(!mountpoint_is_symlink(&target.to_string_lossy()).unwrap());
         assert!(
-            !mountpoint_is_symlink(&root.join("absent").to_string_lossy())
-                .unwrap(),
+            !mountpoint_is_symlink(&root.join("absent").to_string_lossy()).unwrap(),
             "a missing mount point is not a symlink"
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -1239,10 +1234,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("nastra-mroot-{}", std::process::id()));
         std::fs::create_dir_all(root.join("real")).unwrap();
         std::os::unix::fs::symlink(root.join("real"), root.join("fake")).unwrap();
-        assert!(!mount_root_is_real_dir(&root.join("fake").to_string_lossy()));
+        assert!(!mount_root_is_real_dir(
+            &root.join("fake").to_string_lossy()
+        ));
         assert!(mount_root_is_real_dir(&root.join("real").to_string_lossy()));
         // A missing root is allowed; the agent creates it as a real directory.
-        assert!(mount_root_is_real_dir(&root.join("absent").to_string_lossy()));
+        assert!(mount_root_is_real_dir(
+            &root.join("absent").to_string_lossy()
+        ));
         // A regular file is not a mount root.
         let file = root.join("plain");
         std::fs::write(&file, "x").unwrap();
@@ -1261,9 +1260,18 @@ mod tests {
         assert_eq!(
             entries,
             vec![
-                MountInfoEntry { mountpoint: "/mnt/data".into(), source: "/dev/sdb1".into() },
-                MountInfoEntry { mountpoint: "/mnt/data/docker".into(), source: "/dev/sdb1".into() },
-                MountInfoEntry { mountpoint: "/proc".into(), source: "proc".into() },
+                MountInfoEntry {
+                    mountpoint: "/mnt/data".into(),
+                    source: "/dev/sdb1".into()
+                },
+                MountInfoEntry {
+                    mountpoint: "/mnt/data/docker".into(),
+                    source: "/dev/sdb1".into()
+                },
+                MountInfoEntry {
+                    mountpoint: "/proc".into(),
+                    source: "proc".into()
+                },
             ]
         );
         assert!(mountinfo_has_device(&entries, "/dev/sdb1"));

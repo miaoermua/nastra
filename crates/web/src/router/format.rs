@@ -484,9 +484,10 @@ pub(crate) async fn apply_format(
         size_bytes: request.identity.size_bytes,
         serial: request.identity.serial.clone(),
     };
-    let formatted =
-        match host_call(move || host.format(&device, &fstype, label.as_deref(), Some(&fingerprint)))
-            .await
+    let formatted = match host_call(move || {
+        host.format(&device, &fstype, label.as_deref(), Some(&fingerprint))
+    })
+    .await
     {
         Ok(result) => result,
         Err(resp) => {

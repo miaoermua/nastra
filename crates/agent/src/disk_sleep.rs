@@ -53,21 +53,12 @@ impl DiskSleepConfig {
 
 /// Shared runtime copy of the policy, mutated by `SetDiskSleep` requests and
 /// read by the watcher task.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DiskSleepRuntime {
     pub config: DiskSleepConfig,
     /// Bumped on every policy update so the watcher restarts its idle timers
     /// instead of sleeping a disk immediately after it is enabled.
     pub revision: u64,
-}
-
-impl Default for DiskSleepRuntime {
-    fn default() -> Self {
-        Self {
-            config: DiskSleepConfig::default(),
-            revision: 0,
-        }
-    }
 }
 
 /// Environment override for the restore file (development and tests).
@@ -209,8 +200,12 @@ pub fn disk_sleep_tick(
 }
 
 /// Lock helper that turns a poisoned mutex into a clean error message.
-pub(crate) fn lock_runtime(runtime: &Mutex<DiskSleepRuntime>) -> Result<MutexGuard<'_, DiskSleepRuntime>, String> {
-    runtime.lock().map_err(|_| "disk sleep runtime lock poisoned".to_string())
+pub(crate) fn lock_runtime(
+    runtime: &Mutex<DiskSleepRuntime>,
+) -> Result<MutexGuard<'_, DiskSleepRuntime>, String> {
+    runtime
+        .lock()
+        .map_err(|_| "disk sleep runtime lock poisoned".to_string())
 }
 
 /// Spawn the background disk-idle watcher (called from agent startup). It
@@ -283,9 +278,7 @@ mod tests {
     }
 
     fn write_diskstats(root: &Path, read: u64, written: u64) {
-        let line = format!(
-            "   8       0 sda {read} 0 {read} 0 {written} 0 {written} 0 0 0 0\n"
-        );
+        let line = format!("   8       0 sda {read} 0 {read} 0 {written} 0 {written} 0 0 0 0\n");
         fs::create_dir_all(root.join("proc")).unwrap();
         fs::write(root.join("proc/diskstats"), line).unwrap();
     }
@@ -301,7 +294,10 @@ mod tests {
         save_config_file(&path, &config).unwrap();
         assert_eq!(load_config_file(&path), config);
         // Missing file falls back to the default.
-        assert_eq!(load_config_file(&dir.path().join("absent.json")), DiskSleepConfig::default());
+        assert_eq!(
+            load_config_file(&dir.path().join("absent.json")),
+            DiskSleepConfig::default()
+        );
         // Garbage falls back to the default too.
         fs::write(&path, "not json").unwrap();
         assert_eq!(load_config_file(&path), DiskSleepConfig::default());

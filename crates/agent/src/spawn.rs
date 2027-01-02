@@ -158,7 +158,10 @@ mod tests {
         unsafe {
             std::env::set_var("NASTRA_FILES_HELPER", "/tmp/nastra-files-test");
         }
-        assert_eq!(helper_path(), std::path::PathBuf::from("/tmp/nastra-files-test"));
+        assert_eq!(
+            helper_path(),
+            std::path::PathBuf::from("/tmp/nastra-files-test")
+        );
         unsafe {
             std::env::remove_var("NASTRA_FILES_HELPER");
         }

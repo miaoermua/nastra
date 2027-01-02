@@ -976,15 +976,15 @@ async fn wallpaper_file(
         Some((start, end)) => (StatusCode::PARTIAL_CONTENT, start, end),
         None => (StatusCode::OK, 0, total.saturating_sub(1)),
     };
-    if start > 0 {
-        if let Err(e) = file.seek(std::io::SeekFrom::Start(start)).await {
-            tracing::error!(error = %e, "cannot seek wallpaper file");
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::Internal,
-                "cannot read wallpaper file",
-            );
-        }
+    if start > 0
+        && let Err(e) = file.seek(std::io::SeekFrom::Start(start)).await
+    {
+        tracing::error!(error = %e, "cannot seek wallpaper file");
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            "cannot read wallpaper file",
+        );
     }
     let len = if total == 0 { 0 } else { end - start + 1 };
     let stream = ReaderStream::new(file.take(len));
@@ -1755,7 +1755,7 @@ mod tests {
 
         // A PNG over the image limit is cut off with UPLOAD_TOO_LARGE.
         let mut big = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        big.extend(std::iter::repeat(7u8).take(1024));
+        big.extend(std::iter::repeat_n(7u8, 1024));
         let resp = post_upload(
             &t.app,
             &session,

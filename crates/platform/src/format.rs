@@ -27,10 +27,10 @@
 //! mock).
 
 use crate::capability::{CommandOutput, CommandResult, CommandRunner, SystemRunner};
-use nastra_protocol::DeviceFingerprint;
 use crate::mounts::{MAX_DEVICE_LEN, validate_device};
 use crate::power::{DiskPowerState, disk_power_status};
 use crate::storage::{DiskInfo, clean, parse_lsblk};
+use nastra_protocol::DeviceFingerprint;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

@@ -482,7 +482,10 @@ impl AgentRequest {
             Self::Format { device, fstype, .. } => format!("{device} as {fstype}"),
             Self::Reboot | Self::Shutdown => "host".to_string(),
             Self::ApplyCpuPower { .. } => "cpufreq".to_string(),
-            Self::SetDiskSleep { enabled, idle_minutes } => {
+            Self::SetDiskSleep {
+                enabled,
+                idle_minutes,
+            } => {
                 format!("disk_sleep enabled={enabled} idle_minutes={idle_minutes}")
             }
             Self::SleepDisk { device } => device.clone(),

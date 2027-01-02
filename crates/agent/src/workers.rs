@@ -159,9 +159,8 @@ impl crate::dispatch::FileWorkerLauncher for AgentFileWorkers {
             use std::os::unix::process::CommandExt;
             let uid = task.run_as_uid;
             unsafe {
-                command.pre_exec(move || spawn::drop_privileges(uid).map_err(|e| {
-                    std::io::Error::other(e)
-                }));
+                command
+                    .pre_exec(move || spawn::drop_privileges(uid).map_err(std::io::Error::other));
             }
         }
         let child = command
@@ -182,7 +181,9 @@ impl crate::dispatch::FileWorkerLauncher for AgentFileWorkers {
                         .and_then(serde_json::Value::as_str)
                         .map(str::to_string)
                 })
-                .unwrap_or_else(|| format!("nastra-files exited with {status}", status = output.status));
+                .unwrap_or_else(|| {
+                    format!("nastra-files exited with {status}", status = output.status)
+                });
             return Err(reason);
         }
         Ok(())

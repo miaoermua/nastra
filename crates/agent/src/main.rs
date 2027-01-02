@@ -10,12 +10,12 @@
 //! answered with [`AgentResponse`] lines.
 
 use nastra_agent::backend::{BackendError, MockBackend, SystemdBackend, ZbusSystemdBackend};
-use nastra_agent::dispatch::{
-    AgentExec, DiskControl, PlatformCpuPower, PlatformFormat, PlatformMounts, execute,
-};
 use nastra_agent::disk_sleep::{
     DiskSleepConfig, DiskSleepRuntime, config_file, load_config_file, save_config_file,
     spawn_watcher,
+};
+use nastra_agent::dispatch::{
+    AgentExec, DiskControl, PlatformCpuPower, PlatformFormat, PlatformMounts, execute,
 };
 use nastra_agent::logind::{LogindBackend, LogindError, MockLogindBackend, ZbusLogindBackend};
 use nastra_agent::workers::AgentFileWorkers;
@@ -114,7 +114,8 @@ fn restrict_socket(socket_path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o660))
+        if let Err(e) =
+            std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o660))
         {
             warn!(error = %e, "could not set agent socket mode 0660");
             return;
@@ -133,7 +134,11 @@ fn restrict_socket(socket_path: &Path) {
         // SAFETY: the socket path is a valid NUL-terminated C string; chown
         // only changes ownership, never content.
         unsafe {
-            libc::chown(socket_path.to_string_lossy().as_bytes().as_ptr() as *const libc::c_char, 0, gid);
+            libc::chown(
+                socket_path.to_string_lossy().as_bytes().as_ptr() as *const libc::c_char,
+                0,
+                gid,
+            );
         }
     }
     #[cfg(not(unix))]
@@ -180,7 +185,9 @@ impl DiskControl for RuntimeDiskControl {
             .find(|disk| disk.name == name)
             .ok_or_else(|| format!("disk {name} not found"))?;
         if !disk.rotational {
-            return Err(format!("disk {name} does not support standby (not rotational)"));
+            return Err(format!(
+                "disk {name} does not support standby (not rotational)"
+            ));
         }
         sleep_disk(&SystemRunner, device)
     }
@@ -242,7 +249,8 @@ async fn handle_connection(
                                     ErrorCode::InvalidRequest,
                                     format!(
                                         "agent protocol major {} is required, got {}",
-                                        nastra_protocol::AGENT_PROTOCOL_VERSION, envelope.version
+                                        nastra_protocol::AGENT_PROTOCOL_VERSION,
+                                        envelope.version
                                     ),
                                 ),
                             )
@@ -628,7 +636,8 @@ mod tests {
     /// is closed: no operation runs on a failed handshake (fail closed).
     #[tokio::test]
     async fn handshake_mismatch_is_refused_and_closes_the_connection() {
-        let dir = std::env::temp_dir().join(format!("nastra-agent-handshake-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("nastra-agent-handshake-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("agent.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -669,7 +678,10 @@ mod tests {
         let mut buf = [0u8; 64];
         use tokio::io::AsyncReadExt;
         let n = client.read(&mut buf).await.unwrap();
-        assert_eq!(n, 0, "agent must close the connection after a failed handshake");
+        assert_eq!(
+            n, 0,
+            "agent must close the connection after a failed handshake"
+        );
         tokio::time::timeout(std::time::Duration::from_secs(5), server)
             .await
             .expect("connection handler finished")

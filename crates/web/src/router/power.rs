@@ -28,9 +28,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use nastra_core::{PlanError, StoredPlan};
 use nastra_platform::{
-    CpuPowerInfo, CpuPowerUpdate, DiskPowerState, PowerProfile, RebootCapability,
-    RebootChecklist, SystemRunner, disk_power_status, list_physical_disks, load_power_profile,
-    read_cpu_power, save_power_profile,
+    CpuPowerInfo, CpuPowerUpdate, DiskPowerState, PowerProfile, RebootCapability, RebootChecklist,
+    SystemRunner, disk_power_status, list_physical_disks, load_power_profile, read_cpu_power,
+    save_power_profile,
 };
 use nastra_protocol::{ErrorCode, JobStatus, PlanStep};
 use serde::{Deserialize, Serialize};
@@ -123,8 +123,9 @@ async fn put_cpupower(
             // Freshly read state for the response; reads stay local (read-only).
             match tokio::task::spawn_blocking(|| read_cpu_power(FsPath::new("/sys"))).await {
                 Ok(info) => Json(info).into_response(),
-                Err(_) => Json(serde_json::json!({ "available": false, "policies": [] }))
-                    .into_response(),
+                Err(_) => {
+                    Json(serde_json::json!({ "available": false, "policies": [] })).into_response()
+                }
             }
         }
         Ok(Err(message)) => agent_error(&message),
@@ -144,7 +145,11 @@ async fn put_cpupower(
 /// variant the message is classified conservatively as a backend failure.
 fn agent_error(message: &str) -> Response {
     if message.contains("not available") || message.contains("not supported") {
-        err(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Unsupported, message)
+        err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Unsupported,
+            message,
+        )
     } else {
         err(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message)
     }
@@ -232,15 +237,16 @@ async fn put_power_profile(
             }
             tracing::info!(user = %session.username, profile = %profile.key(), "audit: power profile updated");
             // Freshly read state for the response; reads stay local (read-only).
-            let info = match tokio::task::spawn_blocking(|| read_cpu_power(FsPath::new("/sys"))).await {
-                Ok(info) => info,
-                Err(_) => CpuPowerInfo {
-                    available: false,
-                    scaling_driver: None,
-                    boost: None,
-                    policies: Vec::new(),
-                },
-            };
+            let info =
+                match tokio::task::spawn_blocking(|| read_cpu_power(FsPath::new("/sys"))).await {
+                    Ok(info) => info,
+                    Err(_) => CpuPowerInfo {
+                        available: false,
+                        scaling_driver: None,
+                        boost: None,
+                        policies: Vec::new(),
+                    },
+                };
             Json(serde_json::json!({
                 "profile": profile.key(),
                 "label": profile.label(),
@@ -861,7 +867,7 @@ async fn power_apply(
                 "temporary mount could not be unmounted; power action aborted"
             );
             fail_job(
-                &state,
+                state,
                 &job.id,
                 &format!("unmount of {mountpoint} failed: {reason}"),
             )
@@ -887,7 +893,7 @@ async fn power_apply(
         PowerKind::Shutdown => host.power_off().await,
     };
     if let Err(reason) = result {
-        fail_job(&state, &job.id, &reason).await;
+        fail_job(state, &job.id, &reason).await;
         tracing::info!(
             user = %session.username,
             action = kind.action(),

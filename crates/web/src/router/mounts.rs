@@ -837,13 +837,14 @@ pub(crate) async fn apply_unmount(
     // here comes from the live state and matched the plan fingerprint, so a
     // re-purposed mount point was already refused as PLAN_STALE.
     let device_owned = device.clone();
-    let unmounted = match host_call(move || host.umount(&mountpoint_owned, Some(&device_owned))).await {
-        Ok(result) => result,
-        Err(resp) => {
-            fail_job(&state, &job.id, "mount host call failed").await;
-            return resp;
-        }
-    };
+    let unmounted =
+        match host_call(move || host.umount(&mountpoint_owned, Some(&device_owned))).await {
+            Ok(result) => result,
+            Err(resp) => {
+                fail_job(&state, &job.id, "mount host call failed").await;
+                return resp;
+            }
+        };
     if let Err(reason) = unmounted {
         fail_job(&state, &job.id, &reason).await;
         tracing::info!(

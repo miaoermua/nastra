@@ -50,21 +50,12 @@ impl DiskSleepConfig {
 
 /// Shared runtime copy of the policy (configured from the database at startup
 /// and updated by `PUT /api/v1/storage/sleep`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DiskSleepRuntime {
     pub config: DiskSleepConfig,
     /// Bumped on every policy update so the background task restarts its idle
     /// timers instead of sleeping a disk immediately after it is enabled.
     pub revision: u64,
-}
-
-impl Default for DiskSleepRuntime {
-    fn default() -> Self {
-        Self {
-            config: DiskSleepConfig::default(),
-            revision: 0,
-        }
-    }
 }
 
 /// Load the persisted policy, falling back to the default when missing or

@@ -228,7 +228,7 @@ impl ZbusLogindBackend {
 /// logind is not available, everything else is a failure.
 fn classify_error(method: &str, text: &str) -> LogindError {
     if text.contains("ServiceUnknown") || text.contains("not available") {
-        LogindError::Unsupported(format!("systemd-logind is not available"))
+        LogindError::Unsupported("systemd-logind is not available".to_string())
     } else {
         LogindError::Failed(format!("{method}: {text}"))
     }
