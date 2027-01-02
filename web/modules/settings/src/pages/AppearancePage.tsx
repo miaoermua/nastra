@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, Upload } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ArrowRight, Languages, RefreshCw, RotateCcw, Upload } from "lucide-react";
 import {
   apiErrorText,
   useApiClient,
@@ -14,8 +15,10 @@ import {
   PRESET_BACKGROUNDS,
   PRESET_FALLBACK_COLOR,
   WALLPAPER_FITS,
+  THEME_PREFERENCES,
   WINDOW_MODES,
   WALLPAPER_PRESETS,
+  requestLayoutReset,
   WALLPAPER_RESOLUTIONS,
   defaultWallpaperFor,
   useSettingsStore,
@@ -128,7 +131,7 @@ function BingPanel({
   return (
     <div className="space-y-2 text-xs">
       <label className="flex items-center gap-2">
-        <span className="w-16 text-zinc-500">{t("settings.desktop.resolution")}</span>
+        <span className="w-16 text-zinc-500">{t("settings.appearance.resolution")}</span>
         <select
           value={config.resolution}
           onChange={(event) =>
@@ -160,22 +163,22 @@ function BingPanel({
               />
             ) : (
               <div className="flex h-full items-center justify-center px-2 text-center text-[10px] text-zinc-500">
-                {t("settings.desktop.bingNoCache")}
+                {t("settings.appearance.bingNoCache")}
               </div>
             )}
           </div>
           <div className="min-w-0 flex-1 space-y-1">
             {info.title && <p className="truncate font-medium">{info.title}</p>}
             <p className="break-words text-zinc-500">
-              {info.copyright || t("settings.desktop.bingHint")}
+              {info.copyright || t("settings.appearance.bingHint")}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               {info.cached ? (
                 <Badge tone="success">
-                  {t("settings.desktop.bingCached", { date: info.date })}
+                  {t("settings.appearance.bingCached", { date: info.date })}
                 </Badge>
               ) : (
-                <Badge tone="muted">{t("settings.desktop.bingUncached")}</Badge>
+                <Badge tone="muted">{t("settings.appearance.bingUncached")}</Badge>
               )}
               <Button
                 size="sm"
@@ -188,8 +191,8 @@ function BingPanel({
                   className={refresh.isPending ? "animate-spin" : undefined}
                 />
                 {refresh.isPending
-                  ? t("settings.desktop.refreshing")
-                  : t("settings.desktop.refresh")}
+                  ? t("settings.appearance.refreshing")
+                  : t("settings.appearance.refresh")}
               </Button>
             </div>
             {refresh.isError && <Unavailable error={refresh.error} />}
@@ -240,8 +243,8 @@ function MediaPanel({
     },
     onSuccess: (stored) => {
       if (stored.kind !== kind) {
-        setClientError(t("settings.desktop.wrongKind"));
-        toast.error(t("settings.desktop.wrongKind"));
+        setClientError(t("settings.appearance.wrongKind"));
+        toast.error(t("settings.appearance.wrongKind"));
         return;
       }
       setClientError(null);
@@ -267,11 +270,11 @@ function MediaPanel({
     const formatOk =
       spec.extensions.includes(ext) || file.type.toLowerCase().startsWith(spec.mimePrefix);
     if (!formatOk) {
-      setClientError(t("settings.desktop.invalidFormat"));
+      setClientError(t("settings.appearance.invalidFormat"));
       return;
     }
     if (file.size > spec.maxBytes) {
-      setClientError(t("settings.desktop.tooLarge", { limit: spec.maxLabel }));
+      setClientError(t("settings.appearance.tooLarge", { limit: spec.maxLabel }));
       return;
     }
     setClientError(null);
@@ -308,7 +311,7 @@ function MediaPanel({
       >
         <Upload size={16} className="text-zinc-400" />
         <p className="text-zinc-500">
-          {t(kind === "image" ? "settings.desktop.dropImage" : "settings.desktop.dropVideo")}
+          {t(kind === "image" ? "settings.appearance.dropImage" : "settings.appearance.dropVideo")}
         </p>
         <Button
           size="sm"
@@ -316,14 +319,14 @@ function MediaPanel({
           disabled={upload.isPending}
           onClick={() => inputRef.current?.click()}
         >
-          {upload.isPending ? t("settings.desktop.uploading") : t("settings.desktop.chooseFile")}
+          {upload.isPending ? t("settings.appearance.uploading") : t("settings.appearance.chooseFile")}
         </Button>
         <input
           ref={inputRef}
           type="file"
           accept={spec.accept}
           className="hidden"
-          aria-label={t(kind === "image" ? "settings.desktop.dropImage" : "settings.desktop.dropVideo")}
+          aria-label={t(kind === "image" ? "settings.appearance.dropImage" : "settings.appearance.dropVideo")}
           onChange={(event) => {
             acceptFile(event.target.files?.[0]);
             event.target.value = "";
@@ -333,7 +336,7 @@ function MediaPanel({
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="w-16 shrink-0 text-nui-text-muted">
-          {t(kind === "image" ? "settings.desktop.imageUrl" : "settings.desktop.videoUrl")}
+          {t(kind === "image" ? "settings.appearance.imageUrl" : "settings.appearance.videoUrl")}
         </span>
         <input
           type="url"
@@ -345,8 +348,8 @@ function MediaPanel({
               applyUrl();
             }
           }}
-          placeholder={t("settings.desktop.urlPlaceholder")}
-          aria-label={t(kind === "image" ? "settings.desktop.imageUrl" : "settings.desktop.videoUrl")}
+          placeholder={t("settings.appearance.urlPlaceholder")}
+          aria-label={t(kind === "image" ? "settings.appearance.imageUrl" : "settings.appearance.videoUrl")}
           spellCheck={false}
           className={CONTENT_INPUT_CLASS + " min-w-0 flex-1 font-mono"}
         />
@@ -356,7 +359,7 @@ function MediaPanel({
           disabled={!trimmedUrl || trimmedUrl === config.url}
           onClick={applyUrl}
         >
-          {t("settings.desktop.applyUrl")}
+          {t("settings.appearance.applyUrl")}
         </Button>
       </div>
 
@@ -389,14 +392,14 @@ function MediaPanel({
           <div className="min-w-0 flex-1 space-y-1.5">
             {config.name && (
               <p className="truncate font-medium">
-                {t("settings.desktop.currentFile", { name: config.name })}
+                {t("settings.appearance.currentFile", { name: config.name })}
               </p>
             )}
             <label className="flex items-center gap-2">
-              <span className="w-16 text-zinc-500">{t("settings.desktop.fit")}</span>
+              <span className="w-16 text-zinc-500">{t("settings.appearance.fit")}</span>
               <select
                 value={config.fit}
-                aria-label={t("settings.desktop.fit")}
+                aria-label={t("settings.appearance.fit")}
                 onChange={(event) => {
                   const fit = event.target.value as WallpaperFit;
                   if (kind === "image") {
@@ -409,18 +412,18 @@ function MediaPanel({
               >
                 {WALLPAPER_FITS.map((fit) => (
                   <option key={fit} value={fit}>
-                    {t(`settings.desktop.fits.${fit}`)}
+                    {t(`settings.appearance.fits.${fit}`)}
                   </option>
                 ))}
               </select>
             </label>
             {kind === "video" && (
-              <p className="text-zinc-500">{t("settings.desktop.videoHint")}</p>
+              <p className="text-zinc-500">{t("settings.appearance.videoHint")}</p>
             )}
           </div>
         </div>
       ) : (
-        <p className="text-zinc-500">{t("settings.desktop.noFile")}</p>
+        <p className="text-zinc-500">{t("settings.appearance.noFile")}</p>
       )}
     </div>
   );
@@ -457,7 +460,7 @@ function PresetPanel({
             }
           >
             <span className="rounded bg-white/70 px-1 py-0.5 dark:bg-black/50">
-              {t(`settings.desktop.presets.${id}`)}
+              {t(`settings.appearance.presets.${id}`)}
             </span>
           </button>
         ))}
@@ -465,18 +468,18 @@ function PresetPanel({
       <label className="flex items-center gap-2">
         <Switch
           checked={config.blur}
-          label={t("settings.desktop.blur")}
+          label={t("settings.appearance.blur")}
           onChange={(blur) => onChange({ ...config, blur })}
         />
-        <span>{t("settings.desktop.blur")}</span>
+        <span>{t("settings.appearance.blur")}</span>
       </label>
       <label className="flex items-center gap-2">
         <Switch
           checked={config.vignette}
-          label={t("settings.desktop.vignette")}
+          label={t("settings.appearance.vignette")}
           onChange={(vignette) => onChange({ ...config, vignette })}
         />
-        <span>{t("settings.desktop.vignette")}</span>
+        <span>{t("settings.appearance.vignette")}</span>
       </label>
     </div>
   );
@@ -498,14 +501,14 @@ function DecorPanel({
       <label className="flex items-center gap-2">
         <Switch
           checked={config.enabled}
-          label={t("settings.desktop.decorEnabled")}
+          label={t("settings.appearance.decorEnabled")}
           onChange={(enabled) => onChange({ ...config, enabled })}
         />
-        <span>{t("settings.desktop.decorEnabled")}</span>
+        <span>{t("settings.appearance.decorEnabled")}</span>
       </label>
 
       <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.desktop.effect")}</span>
+        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.effect")}</span>
         <select
           value={config.effect}
           onChange={(event) =>
@@ -515,14 +518,14 @@ function DecorPanel({
         >
           {DECOR_EFFECTS.map((effect) => (
             <option key={effect} value={effect}>
-              {t(`settings.desktop.effects.${effect}`)}
+              {t(`settings.appearance.effects.${effect}`)}
             </option>
           ))}
         </select>
       </label>
 
       <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.desktop.intensity")}</span>
+        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.intensity")}</span>
         <input
           type="range"
           min={0.2}
@@ -536,7 +539,7 @@ function DecorPanel({
       </label>
 
       <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.desktop.speed")}</span>
+        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.speed")}</span>
         <input
           type="range"
           min={0.2}
@@ -550,10 +553,10 @@ function DecorPanel({
       </label>
 
       <div className="flex flex-wrap items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.desktop.particleColor")}</span>
+        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.particleColor")}</span>
         <select
           value={custom ? "custom" : "auto"}
-          aria-label={t("settings.desktop.particleColor")}
+          aria-label={t("settings.appearance.particleColor")}
           onChange={(event) =>
             onChange({
               ...config,
@@ -562,13 +565,13 @@ function DecorPanel({
           }
           className={CONTENT_INPUT_CLASS}
         >
-          <option value="auto">{t("settings.desktop.colorAuto")}</option>
-          <option value="custom">{t("settings.desktop.colorCustom")}</option>
+          <option value="auto">{t("settings.appearance.colorAuto")}</option>
+          <option value="custom">{t("settings.appearance.colorCustom")}</option>
         </select>
         {custom && (
           <input
             type="color"
-            aria-label={t("settings.desktop.particleColor")}
+            aria-label={t("settings.appearance.particleColor")}
             value={customHex}
             onChange={(event) => onChange({ ...config, color: event.target.value })}
             className="h-8 w-10 cursor-pointer rounded-md border border-zinc-200 bg-transparent dark:border-zinc-700"
@@ -577,7 +580,7 @@ function DecorPanel({
       </div>
 
       <label className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-zinc-500">{t("settings.desktop.backdrop")}</span>
+        <span className="w-16 shrink-0 text-zinc-500">{t("settings.appearance.backdrop")}</span>
         <input
           type="text"
           value={config.backdrop}
@@ -596,7 +599,7 @@ function DecorPanel({
 
 function WallpaperEditor() {
   const { t } = useTranslation();
-  const config = useSettingsStore((store) => store.desktop.wallpaper);
+  const config = useSettingsStore((store) => store.appearance.wallpaper);
   const setWallpaper = useSettingsStore((store) => store.setWallpaper);
   const source: SourceChoice = config.type;
 
@@ -607,11 +610,11 @@ function WallpaperEditor() {
 
   return (
     <Section
-      title={t("settings.desktop.wallpaperTitle")}
-      description={t("settings.desktop.wallpaperHint")}
+      title={t("settings.appearance.wallpaperTitle")}
+      description={t("settings.appearance.wallpaperHint")}
     >
       <fieldset className="space-y-3">
-        <legend className="sr-only">{t("settings.desktop.source")}</legend>
+        <legend className="sr-only">{t("settings.appearance.source")}</legend>
         <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs">
           {SOURCE_CHOICES.map((choice) => (
             <label key={choice} className="flex items-center gap-1.5">
@@ -621,7 +624,7 @@ function WallpaperEditor() {
                 checked={source === choice}
                 onChange={() => choose(choice)}
               />
-              {t(`settings.desktop.sources.${choice}`)}
+              {t(`settings.appearance.sources.${choice}`)}
             </label>
           ))}
         </div>
@@ -682,17 +685,17 @@ function WindowModePreview({ mode }: { mode: (typeof WINDOW_MODES)[number] }) {
  */
 function WindowModeSection() {
   const { t } = useTranslation();
-  const mode = useSettingsStore((store) => store.desktop.windowMode);
+  const mode = useSettingsStore((store) => store.appearance.windowMode);
   const setWindowMode = useSettingsStore((store) => store.setWindowMode);
 
   return (
     <Section
-      title={t("settings.desktop.windowMode.title")}
-      description={t("settings.desktop.windowMode.hint")}
+      title={t("settings.appearance.windowMode.title")}
+      description={t("settings.appearance.windowMode.hint")}
     >
       <div
         role="radiogroup"
-        aria-label={t("settings.desktop.windowMode.title")}
+        aria-label={t("settings.appearance.windowMode.title")}
         className="grid gap-2 sm:grid-cols-2"
       >
         {WINDOW_MODES.map((value) => {
@@ -714,10 +717,10 @@ function WindowModeSection() {
               <WindowModePreview mode={value} />
               <span className="min-w-0">
                 <span className="block text-xs font-medium">
-                  {t(`settings.desktop.windowMode.${value}`)}
+                  {t(`settings.appearance.windowMode.${value}`)}
                 </span>
                 <span className="mt-0.5 block text-[11px] text-nui-text-muted">
-                  {t(`settings.desktop.windowMode.${value}Hint`)}
+                  {t(`settings.appearance.windowMode.${value}Hint`)}
                 </span>
               </span>
             </button>
@@ -728,22 +731,105 @@ function WindowModeSection() {
   );
 }
 
-/**
- * Desktop settings (设置 → 桌面): window mode and one theme-agnostic wallpaper
- * (custom URL / upload / Bing / preset / decoration). The same wallpaper is
- * used in light and dark themes.
- */
-export function WallpaperSettings() {
+function LanguageSection() {
+  const { t, i18n } = useTranslation();
+  const language = (i18n.resolvedLanguage ?? i18n.language).startsWith("en") ? "en" : "zh";
+
+  return (
+    <Section title={t("settings.appearance.language.title")}>
+      <label className="flex items-center gap-2 text-xs">
+        <Languages size={14} className="text-nui-text-muted" />
+        <span className="sr-only">{t("settings.appearance.language.title")}</span>
+        <select
+          value={language}
+          onChange={(event) => void i18n.changeLanguage(event.target.value)}
+          className={CONTENT_INPUT_CLASS}
+        >
+          <option value="zh">{t("settings.appearance.language.zh")}</option>
+          <option value="en">{t("settings.appearance.language.en")}</option>
+        </select>
+      </label>
+    </Section>
+  );
+}
+
+function ThemePreferenceSection() {
+  const { t } = useTranslation();
+  const theme = useSettingsStore((state) => state.appearance.theme);
+  const setThemePreference = useSettingsStore((state) => state.setThemePreference);
+
+  return (
+    <Section
+      title={t("settings.appearance.theme.title")}
+      description={t("settings.appearance.theme.hint")}
+    >
+      <div role="radiogroup" aria-label={t("settings.appearance.theme.title")} className="flex flex-wrap gap-2">
+        {THEME_PREFERENCES.map((option) => (
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={theme === option}
+            onClick={() => setThemePreference(option)}
+            className={cn(
+              "nui-interactive rounded-nui-sm border px-3 py-2 text-xs",
+              theme === option
+                ? "border-[var(--nastra-color-accent)] bg-nui-accent-soft"
+                : "border-nui-border hover:bg-[var(--nastra-color-surface-hover)]",
+            )}
+          >
+            {t(`settings.appearance.theme.${option}`)}
+          </button>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+function LayoutAndPowerSection() {
+  const { t } = useTranslation();
+
+  return (
+    <Section title={t("settings.appearance.actions.title")}>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            if (window.confirm(t("settings.appearance.actions.confirmReset"))) {
+              requestLayoutReset();
+              toast.success(t("settings.appearance.actions.resetDone"));
+            }
+          }}
+        >
+          <RotateCcw size={13} />
+          {t("settings.appearance.actions.resetLayout")}
+        </Button>
+        <Link
+          to="/app/settings/power"
+          className="nui-interactive inline-flex h-7 items-center gap-1.5 rounded-nui-sm border border-nui-border bg-nui-surface px-2 text-xs hover:bg-[var(--nastra-color-surface-hover)]"
+        >
+          {t("settings.appearance.actions.power")}
+          <ArrowRight size={13} />
+        </Link>
+      </div>
+    </Section>
+  );
+}
+
+/** Appearance settings: language, colour scheme, window chrome and wallpaper. */
+export default function AppearancePage() {
   const { t } = useTranslation();
 
   return (
     <>
-      <h2 className="text-sm font-semibold">{t("settings.desktop.title")}</h2>
-      <p className="text-xs text-zinc-500">{t("settings.desktop.hint")}</p>
+      <h2 className="text-sm font-semibold">{t("settings.appearance.title")}</h2>
+      <p className="text-xs text-zinc-500">{t("settings.appearance.hint")}</p>
+      <LanguageSection />
+      <ThemePreferenceSection />
       <WindowModeSection />
       <WallpaperEditor />
+      <LayoutAndPowerSection />
     </>
   );
 }
-
-export default WallpaperSettings;

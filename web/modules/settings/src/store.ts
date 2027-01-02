@@ -22,15 +22,25 @@ export const WIDGET_IDS = [
 export type WidgetId = (typeof WIDGET_IDS)[number];
 
 /**
- * Window chrome mode (设置 → 桌面 → 窗口模式). Both modes are familiar
- * ("habit") layouts sharing the same theme tokens; only the titlebar controls
- * differ: classic = icon buttons on the right, modern = traffic lights on the
- * left.
+ * Window chrome mode (设置 → 外观 → 窗口模式). Both modes share the same
+ * theme tokens; only the titlebar controls differ: classic = icon buttons on
+ * the right, modern = traffic lights on the left.
  */
 export const WINDOW_MODES = ["classic", "modern"] as const;
 export type WindowMode = (typeof WINDOW_MODES)[number];
 
-/* ── Wallpaper (settings.desktop.wallpaper, docs/design.md) ───────────── */
+export const THEME_PREFERENCES = ["light", "dark", "system"] as const;
+export type ThemePreference = (typeof THEME_PREFERENCES)[number];
+
+export const LAYOUT_RESET_EVENT = "nastra:reset-layout";
+
+export function requestLayoutReset(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(LAYOUT_RESET_EVENT));
+  }
+}
+
+/* ── Appearance settings (settings.appearance, docs/design.md) ───────── */
 
 export type ThemeName = "light" | "dark";
 
@@ -174,22 +184,25 @@ export function defaultWallpaperFor(source: WallpaperConfig["type"]): WallpaperC
 export interface ClientSettings {
   /** settings.widgets.enabled[] — widget ids shown on the desktop. */
   widgets: { enabled: string[]; collapsed: boolean };
-  desktop: {
-    /** settings.desktop.customIcons[appId] = url */
+  appearance: {
+    /** settings.appearance.customIcons[appId] = url */
     customIcons: Record<string, string>;
-    /** settings.desktop.wallpaper — one config for light and dark */
+    /** settings.appearance.wallpaper — one config for light and dark */
     wallpaper: WallpaperConfig;
-    /** settings.desktop.windowMode — classic | modern titlebar */
+    /** settings.appearance.windowMode — classic | modern titlebar */
     windowMode: WindowMode;
+    /** settings.appearance.theme — explicit colour scheme or system */
+    theme: ThemePreference;
   };
 }
 
 export const DEFAULT_SETTINGS: ClientSettings = {
   widgets: { enabled: [...WIDGET_IDS], collapsed: false },
-  desktop: {
+  appearance: {
     customIcons: {},
     wallpaper: DEFAULT_WALLPAPER,
     windowMode: "modern",
+    theme: "system",
   },
 };
 
@@ -202,6 +215,8 @@ interface SettingsStoreState extends ClientSettings {
   setWallpaper: (config: WallpaperConfig) => void;
   /** Switch the window titlebar mode (classic / modern). */
   setWindowMode: (mode: WindowMode) => void;
+  /** Set the colour-scheme preference. */
+  setThemePreference: (theme: ThemePreference) => void;
 }
 
 export const useSettingsStore = create<SettingsStoreState>()(
@@ -229,40 +244,74 @@ export const useSettingsStore = create<SettingsStoreState>()(
 
       setCustomIcon: (appId, url) =>
         set((state) => {
-          const customIcons = { ...state.desktop.customIcons };
+          const customIcons = { ...state.appearance.customIcons };
           const trimmed = url?.trim() ?? "";
           if (trimmed) customIcons[appId] = trimmed;
           else delete customIcons[appId];
-          return { desktop: { ...state.desktop, customIcons } };
+          return { appearance: { ...state.appearance, customIcons } };
         }),
 
       setWallpaper: (config) =>
         set((state) => ({
-          desktop: { ...state.desktop, wallpaper: config },
+          appearance: { ...state.appearance, wallpaper: config },
         })),
 
       setWindowMode: (windowMode) =>
-        set((state) => ({ desktop: { ...state.desktop, windowMode } })),
+        set((state) => ({ appearance: { ...state.appearance, windowMode } })),
+
+      setThemePreference: (theme) =>
+        set((state) => ({ appearance: { ...state.appearance, theme } })),
     }),
     {
       name: SETTINGS_STORAGE_KEY,
-      // v0 stored only the original two widgets. v1 appends the new resource
-      // widgets once on upgrade; later user toggles (version 1) are preserved.
-      version: 1,
+      // v0 stored only the original two widgets; v1 appends resource widgets.
+      // v2 renames the settings-owned `desktop` slice to `appearance` and
+      // imports the old shell theme preference without discarding user data.
+      version: 2,
       migrate: (persisted, version) => {
         const state = persisted as
-          | { widgets?: { enabled?: string[]; collapsed?: boolean } }
+          | {
+              widgets?: { enabled?: string[]; collapsed?: boolean };
+              desktop?: Partial<ClientSettings["appearance"]>;
+              appearance?: Partial<ClientSettings["appearance"]>;
+            }
           | undefined;
-        if (version < 1 && state?.widgets?.enabled) {
-          return {
-            ...state,
+        if (!state) return state;
+
+        let migrated = state;
+        if (version < 1 && state.widgets?.enabled) {
+          migrated = {
+            ...migrated,
             widgets: {
               ...state.widgets,
               enabled: Array.from(new Set([...state.widgets.enabled, ...WIDGET_IDS])),
             },
           };
         }
-        return state;
+        if (version < 2) {
+          let legacyTheme: ThemePreference = "system";
+          try {
+            const rawShell =
+              typeof window === "undefined" ? null : window.localStorage.getItem("nastra.windows");
+            const shellTheme = rawShell ? JSON.parse(rawShell)?.state?.ui?.theme : undefined;
+            if ((THEME_PREFERENCES as readonly unknown[]).includes(shellTheme)) {
+              legacyTheme = shellTheme as ThemePreference;
+            }
+          } catch {
+            // Ignore malformed legacy storage and retain the default theme.
+          }
+          const savedTheme = state.appearance?.theme;
+          const theme =
+            typeof savedTheme === "string" &&
+            (THEME_PREFERENCES as readonly string[]).includes(savedTheme)
+              ? (savedTheme as ThemePreference)
+              : legacyTheme;
+          migrated = {
+            ...migrated,
+            appearance: { ...state.desktop, ...state.appearance, theme },
+          };
+        }
+        return migrated;
       },
       // Merge field by field so a stored blob missing a newer key still gets
       // the defaults, and the actions on the state are never overwritten.
@@ -270,15 +319,16 @@ export const useSettingsStore = create<SettingsStoreState>()(
         const stored = persisted as
           | {
               widgets?: Partial<ClientSettings["widgets"]>;
-              desktop?: Partial<ClientSettings["desktop"]>;
+              appearance?: Partial<ClientSettings["appearance"]>;
+              /** Legacy key retained only to migrate older local storage. */
+              desktop?: Partial<ClientSettings["appearance"]>;
             }
           | undefined;
-        // Wallpaper is now one config shared by light and dark. Old blobs
-        // stored { light, dark } slots and removed colour/gradient configs:
-        // pick the slot for the current system scheme, and fall back to the
-        // default Bing wallpaper for anything we no longer understand.
-        const rawWallpaper = stored?.desktop?.wallpaper as unknown;
-        let wallpaper: WallpaperConfig = current.desktop.wallpaper;
+        const appearance = stored?.appearance ?? stored?.desktop;
+        // Wallpaper is one config shared by light and dark. Older blobs stored
+        // { light, dark } slots; select the current system scheme on migration.
+        const rawWallpaper = appearance?.wallpaper as unknown;
+        let wallpaper: WallpaperConfig = current.appearance.wallpaper;
         if (isWallpaperConfig(rawWallpaper)) {
           wallpaper = rawWallpaper;
         } else if (rawWallpaper && typeof rawWallpaper === "object") {
@@ -290,16 +340,22 @@ export const useSettingsStore = create<SettingsStoreState>()(
           const picked = prefersDark ? legacy.dark : legacy.light;
           if (isWallpaperConfig(picked)) wallpaper = picked;
         }
+        const theme = appearance?.theme;
         return {
           ...current,
           widgets: {
             enabled: stored?.widgets?.enabled ?? current.widgets.enabled,
             collapsed: stored?.widgets?.collapsed ?? current.widgets.collapsed,
           },
-          desktop: {
-            customIcons: stored?.desktop?.customIcons ?? current.desktop.customIcons,
+          appearance: {
+            customIcons: appearance?.customIcons ?? current.appearance.customIcons,
             wallpaper,
-            windowMode: stored?.desktop?.windowMode ?? current.desktop.windowMode,
+            windowMode: appearance?.windowMode ?? current.appearance.windowMode,
+            theme:
+              typeof theme === "string" &&
+              (THEME_PREFERENCES as readonly string[]).includes(theme)
+                ? (theme as ThemePreference)
+                : current.appearance.theme,
           },
         };
       },
@@ -356,11 +412,11 @@ export interface WallpaperStore {
 }
 
 /**
- * Wallpaper slice (settings.desktop.wallpaper). Backed by the persisted
+ * Wallpaper slice (settings.appearance.wallpaper). Backed by the persisted
  * settings store; the same wallpaper applies in light and dark themes.
  */
 export function useWallpaperStore(): WallpaperStore {
-  const config = useSettingsStore((state) => state.desktop.wallpaper);
+  const config = useSettingsStore((state) => state.appearance.wallpaper);
   const setWallpaper = useSettingsStore((state) => state.setWallpaper);
   return { config, setWallpaper };
 }

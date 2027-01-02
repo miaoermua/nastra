@@ -1,14 +1,13 @@
 import { useEffect } from "react";
-import { useResolvedTheme, useWallpaperStore } from "@nastra/settings/store";
+import { useResolvedTheme, useSettingsStore, useWallpaperStore } from "@nastra/settings/store";
 import { useShellStore } from "../stores/useShellStore";
-import type { ThemePreference } from "../stores/persist";
 
 /**
  * The theme actually in effect: explicit light/dark preference, or the
  * system colour scheme when set to "system".
  */
 export function useEffectiveTheme(): "light" | "dark" {
-  const preference = useShellStore((state) => state.ui.theme);
+  const preference = useSettingsStore((state) => state.appearance.theme);
   const system = useResolvedTheme();
   if (preference === "system") return system;
   return preference;
@@ -25,10 +24,6 @@ export function useApplyTheme(): void {
     root.classList.toggle("dark", effective === "dark");
     root.style.colorScheme = effective;
   }, [effective]);
-}
-
-export function preferenceLabelKey(preference: ThemePreference): string {
-  return `userMenu.${preference}`;
 }
 
 /**

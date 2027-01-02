@@ -6,7 +6,7 @@ import { useApiClient, type SystemInfo } from "@nastra/api";
 import { formatUptime } from "../format";
 import { Loading, Section, Unavailable } from "../ui";
 
-const QUICK_LINKS = ["storage", "network", "power", "users", "apps"] as const;
+const QUICK_LINKS = ["storage", "network", "power", "users", "apps", "appearance"] as const;
 
 /** 概览: system summary, version and shortcuts into the other sections. */
 export default function OverviewPage() {

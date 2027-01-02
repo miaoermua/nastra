@@ -47,7 +47,7 @@ export function moduleEnabled(module: ModuleSummary): boolean {
  * built-in lucide glyph (docs/design.md "桌面快捷方式").
  */
 function AppIconPreview({ appId }: { appId: string }) {
-  const customIcon = useSettingsStore((state) => state.desktop.customIcons[appId]);
+  const customIcon = useSettingsStore((state) => state.appearance.customIcons[appId]);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => setFailed(false), [customIcon]);
@@ -84,7 +84,7 @@ function ShortcutRowView({
   onToggleModule: (id: string, enabled: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const customIcon = useSettingsStore((state) => state.desktop.customIcons[row.id]);
+  const customIcon = useSettingsStore((state) => state.appearance.customIcons[row.id]);
   const setCustomIcon = useSettingsStore((state) => state.setCustomIcon);
 
   const enabled = row.module ? moduleEnabled(row.module) : true;

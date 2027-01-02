@@ -5,7 +5,7 @@ import { MODULE_ICONS } from "./moduleIcons";
 
 /**
  * App tile (docs/design.md "图标策略"):
- * - custom icon URL from settings.desktop.customIcons[appId] wins when set
+ * - custom icon URL from settings.appearance.customIcons[appId] wins when set
  *   and loadable;
  * - otherwise a rounded tile filled with the app's stable palette colour, a
  *   white lucide glyph when the module has one (manifest icon), or white
@@ -29,7 +29,7 @@ export function AppIcon({
   tile?: boolean;
 }) {
   const customIcon = useSettingsStore(
-    (state) => state.desktop.customIcons[appId],
+    (state) => state.appearance.customIcons[appId],
   );
   const [failed, setFailed] = useState(false);
   const color = useIconColor(appId);
