@@ -21,19 +21,21 @@ use std::sync::Mutex;
 
 /// Challenges expire after this many seconds (`docs/api.md`).
 pub const CHALLENGE_TTL_SECS: u64 = 300;
-/// Setting this variable to anything other than `0`/`false` disables all
-/// passkey endpoints, which then answer `PASSKEY_NOT_SUPPORTED`.
+/// Passkeys are enabled by default. Setting this variable to anything other
+/// than `0`/`false`/empty disables all passkey endpoints, which then answer
+/// `PASSKEY_NOT_SUPPORTED`.
 pub const DISABLED_ENV: &str = "NASTRA_PASSKEYS_DISABLED";
 /// Optional deployment overrides for the relying party id and allowed
 /// origins; defaults are derived from the request `Host` header.
 pub const RP_ID_ENV: &str = "NASTRA_PASSKEY_RP_ID";
 pub const ORIGINS_ENV: &str = "NASTRA_PASSKEY_ORIGINS";
 
-/// Whether this host serves WebAuthn at all.
+/// Whether this host serves WebAuthn at all: enabled by default, disabled
+/// only when the variable is set to a truthy value (`true`, `1`, ...).
 pub fn supported() -> bool {
     match std::env::var(DISABLED_ENV) {
         Ok(value) => !matches!(value.as_str(), "" | "0" | "false"),
-        Err(_) => false,
+        Err(_) => true,
     }
 }
 
