@@ -164,7 +164,7 @@ impl crate::dispatch::FileWorkerLauncher for AgentFileWorkers {
                 }));
             }
         }
-        let mut child = command
+        let child = command
             .spawn()
             .map_err(|e| format!("nastra-files spawn failed: {e}"))?;
         let output = child

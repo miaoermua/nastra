@@ -360,12 +360,21 @@ pub fn mountpoint_is_symlink(path: &str) -> Result<bool, String> {
     }
 }
 
-/// Whether the mount root (`/mnt`) itself is a real directory (not a symlink
-/// into somewhere else).
+/// Whether the mount root (`/mnt`) is safe as a mount root: a real directory
+/// whose canonical path equals itself. A missing root is allowed (the agent
+/// creates it as a real directory); a symlink into somewhere else is not.
 pub fn mount_root_is_real_dir(root: &str) -> bool {
-    match std::fs::canonicalize(root) {
-        Ok(canonical) => canonical.to_string_lossy() == root,
-        Err(_) => false,
+    match std::fs::symlink_metadata(root) {
+        Err(_) => true, // missing: will be created as a real directory
+        Ok(meta) => {
+            if !meta.is_dir() || meta.file_type().is_symlink() {
+                return false;
+            }
+            match std::fs::canonicalize(root) {
+                Ok(canonical) => canonical.to_string_lossy() == root,
+                Err(_) => false,
+            }
+        }
     }
 }
 
@@ -693,7 +702,11 @@ pub trait MountHost: Send + Sync {
         fstype: &str,
         options: &[String],
     ) -> Result<(), String>;
-    fn umount(&self, mountpoint: &str) -> Result<(), String>;
+    /// Unmount one mount point, bound to the device the mount is expected to
+    /// correspond to. `None` skips the device-binding check; hosts that talk
+    /// to the agent refuse points whose device changed, carry submounts, or
+    /// are not Nastra-managed (plain umount only, never lazy/force).
+    fn umount(&self, mountpoint: &str, expected_device: Option<&str>) -> Result<(), String>;
 }
 
 /// Real host: util-linux commands through [`SystemRunner`], directories
@@ -758,7 +771,9 @@ impl MountHost for SystemMountHost {
         mount_device(&SystemRunner, device, mountpoint, fstype, options)
     }
 
-    fn umount(&self, mountpoint: &str) -> Result<(), String> {
+    fn umount(&self, mountpoint: &str, _expected_device: Option<&str>) -> Result<(), String> {
+        // The local host runs as the caller (root today); device binding and
+        // submount refusal happen in the agent host, which re-checks them.
         umount_at(&SystemRunner, mountpoint)
     }
 }
@@ -1226,6 +1241,12 @@ mod tests {
         std::os::unix::fs::symlink(root.join("real"), root.join("fake")).unwrap();
         assert!(!mount_root_is_real_dir(&root.join("fake").to_string_lossy()));
         assert!(mount_root_is_real_dir(&root.join("real").to_string_lossy()));
+        // A missing root is allowed; the agent creates it as a real directory.
+        assert!(mount_root_is_real_dir(&root.join("absent").to_string_lossy()));
+        // A regular file is not a mount root.
+        let file = root.join("plain");
+        std::fs::write(&file, "x").unwrap();
+        assert!(!mount_root_is_real_dir(&file.to_string_lossy()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
