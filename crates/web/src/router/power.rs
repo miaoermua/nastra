@@ -28,8 +28,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use nastra_core::{PlanError, StoredPlan};
 use nastra_platform::{
-    CpuPowerUpdate, DiskPowerState, PowerError, RebootCapability, RebootChecklist, SystemRunner,
-    apply_cpu_power, disk_power_status, list_physical_disks, read_cpu_power, sleep_disk,
+    CpuPowerUpdate, DiskPowerState, PowerError, PowerProfile, RebootCapability, RebootChecklist,
+    SystemRunner, apply_cpu_power, apply_power_profile, disk_power_status, list_physical_disks,
+    load_power_profile, read_cpu_power, save_power_profile, sleep_disk,
 };
 use nastra_protocol::{ErrorCode, JobStatus, PlanStep};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/system/cpupower",
             get(get_cpupower).put(put_cpupower),
+        )
+        .route(
+            "/api/v1/system/power/profile",
+            get(get_power_profile).put(put_power_profile),
         )
         .route(
             "/api/v1/storage/sleep",
@@ -128,7 +133,108 @@ async fn put_cpupower(
     }
 }
 
-// --- disk standby ----------------------------------------------------------
+/// GET /api/v1/system/power/profile — current power profile.
+async fn get_power_profile(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = authorize(&headers, &state, PERM_POWER_READ).await {
+        return resp;
+    }
+    match load_power_profile(&state.db).await {
+        Ok(profile) => Json(serde_json::json!({
+            "profile": profile.key(),
+            "label": profile.label(),
+        }))
+        .into_response(),
+        Err(e) => db_error(e),
+    }
+}
+
+/// PUT /api/v1/system/power/profile — set power profile.
+/// Body: { "profile": "performance" | "balanced" | "powersave" }
+async fn put_power_profile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let session = match authorize_csrf(&headers, &state, PERM_POWER_MANAGE).await {
+        Ok(session) => session,
+        Err(resp) => return resp,
+    };
+    let profile_key = match body.get("profile").and_then(|v| v.as_str()) {
+        Some(key) => key,
+        None => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidRequest,
+                "missing 'profile' field",
+            );
+        }
+    };
+    let profile = match PowerProfile::from_key(profile_key) {
+        Some(p) => p,
+        None => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidRequest,
+                format!(
+                    "invalid profile '{}'; allowed: performance, balanced, powersave",
+                    profile_key
+                ),
+            );
+        }
+    };
+    // Read current CPU info to apply the profile
+    let info = match tokio::task::spawn_blocking(|| read_cpu_power(FsPath::new("/sys"))).await {
+        Ok(info) => info,
+        Err(e) => {
+            tracing::warn!(%e, "cpupower read failed");
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "cannot read cpufreq state",
+            );
+        }
+    };
+    // Apply the profile
+    let result = tokio::task::spawn_blocking(move || {
+        apply_power_profile(FsPath::new("/sys"), profile, &info)
+    })
+    .await;
+    match result {
+        Ok(Ok(info)) => {
+            if let Err(e) = save_power_profile(&state.db, profile).await {
+                return db_error(e);
+            }
+            tracing::info!(user = %session.username, profile = %profile.key(), "audit: power profile updated");
+            Json(serde_json::json!({
+                "profile": profile.key(),
+                "label": profile.label(),
+                "cpupower": info,
+            }))
+            .into_response()
+        }
+        Ok(Err(PowerError::Invalid(message))) => {
+            err(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, message)
+        }
+        Ok(Err(PowerError::Unavailable(message))) => err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::Unsupported,
+            message,
+        ),
+        Ok(Err(PowerError::Failed(message))) => {
+            err(StatusCode::BAD_GATEWAY, ErrorCode::Internal, message)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "power profile apply task failed");
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "cannot apply power profile",
+            )
+        }
+    }
+}
+
+/// --- disk standby ----------------------------------------------------------
 
 #[derive(Debug, Serialize)]
 struct DiskSleepDiskView {

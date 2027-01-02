@@ -35,13 +35,14 @@ const SECTION_PAGES: Record<SettingsSection, LazyExoticComponent<ComponentType>>
   storage: lazy(() => import("./pages/StoragePage")),
   shares: lazy(() => import("./pages/SharesPage")),
   network: lazy(() => import("./pages/NetworkPage")),
+  power: lazy(() => import("./pages/PowerPage")),
   users: lazy(() => import("./pages/UsersPage")),
   apps: lazy(() => import("./pages/AppsPage")),
   desktop: lazy(() => import("./pages/DesktopPage")),
 };
 
 /**
- * Settings module: seven sections under /app/settings/<section>, each a lazy
+ * Settings module: eight sections under /app/settings/<section>, each a lazy
  * page rendered in the window's main panel. The section lives in the URL so
  * refresh and sharing keep the view (docs/design.md "设置"). `section` pins
  * the section for a background window in the floating window manager; the

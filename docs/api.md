@@ -321,6 +321,20 @@ v0.1 没有这类操作。流程：
 - 同时改上下限时按「先抬高上限再抬下限 / 先降下限再降上限」的顺序写，保证中间状态始终满足 `min <= max`。频率单位均为 kHz。
 - 每次修改写一条 `tracing` 审计日志。
 
+### 电源模式（power profile）
+
+把 CPU 调频参数打包成三档预设，一键切换：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/system/power/profile` | `{ "profile": "performance" \| "balanced" \| "powersave", "label": "性能优先" \| "平衡" \| "省电" }`；未保存过或值非法时回退 `balanced` |
+| PUT | `/api/v1/system/power/profile` | 请求体 `{ "profile": "performance" \| "balanced" \| "powersave" }`，换算成 `CpuPowerUpdate` 后走与 cpupower 相同的校验与写入，成功后保存到 `settings` 表的 `power.profile`；返回 `{ "profile", "label", "cpupower" }`（`cpupower` 同 GET cpupower） |
+
+- `performance`：governor `performance`、上限取各 policy 的最高硬件频率、EPP `performance`、开启 boost。
+- `balanced`：governor 优先 `schedutil`（不可用时 `ondemand`）、频率区间不变、EPP `balance_performance`、开启 boost。
+- `powersave`：governor `powersave`、下限取各 policy 的最低硬件频率、EPP `power`、关闭 boost。
+- 校验失败 / 主机无 cpufreq 的错误码与 cpupower 一致。
+
 ### 磁盘休眠
 
 | 方法 | 路径 | 说明 |

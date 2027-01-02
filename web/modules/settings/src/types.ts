@@ -242,3 +242,102 @@ export interface Account {
 export interface AccountList {
   users: Account[];
 }
+
+/* ── 电源管理（docs/api.md「电源管理与 SMART」） ─────────────────────────── */
+
+/** One cpufreq policy from GET /api/v1/system/cpupower. */
+export interface CpuFrequencyPolicy {
+  policy: string;
+  cpus: number[];
+  governor: string;
+  available_governors: string[];
+  current_freq_khz: number;
+  min_freq_khz: number;
+  max_freq_khz: number;
+  hw_min_freq_khz: number;
+  hw_max_freq_khz: number;
+  available_frequencies_khz?: number[];
+  energy_performance_preference?: string;
+  available_epp?: string[];
+}
+
+/** GET/PUT /api/v1/system/cpupower. */
+export interface CpuPowerInfo {
+  available: boolean;
+  scaling_driver?: string;
+  boost?: boolean;
+  policies: CpuFrequencyPolicy[];
+}
+
+/** PUT /api/v1/system/cpupower body (all fields optional, at least one). */
+export interface CpuPowerUpdate {
+  governor?: string;
+  min_freq_khz?: number;
+  max_freq_khz?: number;
+  energy_performance_preference?: string;
+  boost?: boolean;
+}
+
+export type PowerProfileKey = "performance" | "balanced" | "powersave";
+
+/** GET/PUT /api/v1/system/power/profile. */
+export interface PowerProfileResponse {
+  profile: PowerProfileKey | (string & {});
+  label: string;
+  cpupower?: CpuPowerInfo;
+}
+
+export type DiskPowerState = "active" | "standby" | "sleep" | "unknown";
+
+/** One disk row from GET /api/v1/storage/sleep. */
+export interface DiskSleepDisk {
+  name: string;
+  path: string;
+  model: string;
+  size_bytes: number;
+  rotational: boolean;
+  state: DiskPowerState;
+  supported: boolean;
+}
+
+/** GET/PUT /api/v1/storage/sleep. */
+export interface DiskSleepPolicy {
+  enabled: boolean;
+  idle_minutes: number;
+  disks: DiskSleepDisk[];
+}
+
+/** GET /api/v1/power/status. */
+export interface PowerStatus {
+  status: "ready" | "unmanaged" | (string & {});
+  reboot: boolean;
+  shutdown: boolean;
+  reboot_required: boolean;
+  reason?: string;
+}
+
+export interface PowerPlanStep {
+  description: string;
+  operation: string;
+}
+
+export interface PowerChecklist {
+  sync_tasks: string[];
+  temp_mounts: string[];
+  share_clients: string[];
+  pending_jobs: string[];
+  login_sessions: string[];
+  reboot_required: boolean;
+}
+
+/** POST /api/v1/power/{reboot,shutdown}/plan. */
+export interface PowerPlan {
+  plan_id: string;
+  expires_at: number;
+  action: string;
+  target: string;
+  steps: PowerPlanStep[];
+  impact: string;
+  checklist: PowerChecklist;
+  fingerprint: string;
+}

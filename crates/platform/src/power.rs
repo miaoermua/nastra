@@ -102,6 +102,114 @@ pub struct CpuPowerUpdate {
     pub boost: Option<bool>,
 }
 
+/// Power profile preset — a named combination of CPU settings.
+/// Stored in settings table under `power.profile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PowerProfile {
+    /// Maximum performance: performance governor, max freq, boost on.
+    Performance,
+    /// Balanced: schedutil/ondemand governor, wide freq range, boost on.
+    Balanced,
+    /// Power saving: powersave governor, low max freq, boost off.
+    PowerSave,
+}
+
+impl PowerProfile {
+    /// All known profiles in display order.
+    pub const ALL: [PowerProfile; 3] = [
+        PowerProfile::Performance,
+        PowerProfile::Balanced,
+        PowerProfile::PowerSave,
+    ];
+
+    /// Human-readable label.
+    pub fn label(self) -> &'static str {
+        match self {
+            PowerProfile::Performance => "性能优先",
+            PowerProfile::Balanced => "平衡",
+            PowerProfile::PowerSave => "省电",
+        }
+    }
+
+    /// Machine-readable key.
+    pub fn key(self) -> &'static str {
+        match self {
+            PowerProfile::Performance => "performance",
+            PowerProfile::Balanced => "balanced",
+            PowerProfile::PowerSave => "powersave",
+        }
+    }
+
+    /// Parse from key string.
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "performance" => Some(PowerProfile::Performance),
+            "balanced" => Some(PowerProfile::Balanced),
+            "powersave" => Some(PowerProfile::PowerSave),
+            _ => None,
+        }
+    }
+
+    /// Convert this profile into a CpuPowerUpdate for application.
+    pub fn to_update(self, info: &CpuPowerInfo) -> CpuPowerUpdate {
+        match self {
+            PowerProfile::Performance => {
+                let max_freq = info
+                    .policies
+                    .iter()
+                    .map(|p| p.hw_max_freq_khz)
+                    .max()
+                    .unwrap_or(0);
+                CpuPowerUpdate {
+                    governor: Some("performance".to_string()),
+                    max_freq_khz: Some(max_freq),
+                    min_freq_khz: None,
+                    energy_performance_preference: Some("performance".to_string()),
+                    boost: Some(true),
+                }
+            }
+            PowerProfile::Balanced => {
+                // Use schedutil if available, else ondemand
+                let gov = if info
+                    .policies
+                    .iter()
+                    .any(|p| p.available_governors.contains(&"schedutil".to_string()))
+                {
+                    "schedutil"
+                } else {
+                    "ondemand"
+                };
+                CpuPowerUpdate {
+                    governor: Some(gov.to_string()),
+                    max_freq_khz: None,
+                    min_freq_khz: None,
+                    energy_performance_preference: Some("balance_performance".to_string()),
+                    boost: Some(true),
+                }
+            }
+            PowerProfile::PowerSave => {
+                let min_freq = info
+                    .policies
+                    .iter()
+                    .map(|p| p.hw_min_freq_khz)
+                    .min()
+                    .unwrap_or(0);
+                CpuPowerUpdate {
+                    governor: Some("powersave".to_string()),
+                    min_freq_khz: Some(min_freq),
+                    max_freq_khz: None,
+                    energy_performance_preference: Some("power".to_string()),
+                    boost: Some(false),
+                }
+            }
+        }
+    }
+}
+
+/// Settings key for the active power profile.
+pub const POWER_PROFILE_SETTING_KEY: &str = "power.profile";
+
 fn read_trim(path: &Path) -> Option<String> {
     fs::read_to_string(path)
         .ok()
@@ -849,6 +957,41 @@ pub fn reboot_checklist(runner: &dyn CommandRunner, root: &Path) -> RebootCheckl
     }
 }
 
+/// Load the persisted power profile, falling back to Balanced when missing or invalid.
+pub async fn load_power_profile(
+    db: &nastra_core::db::Db,
+) -> Result<PowerProfile, nastra_core::db::DbError> {
+    let Some(raw) = db.get_setting(POWER_PROFILE_SETTING_KEY).await? else {
+        return Ok(PowerProfile::Balanced);
+    };
+    match serde_json::from_str::<PowerProfile>(&raw) {
+        Ok(profile) => Ok(profile),
+        Err(_) => {
+            tracing::warn!("stored power profile is invalid; using Balanced");
+            Ok(PowerProfile::Balanced)
+        }
+    }
+}
+
+/// Persist the power profile to the settings table.
+pub async fn save_power_profile(
+    db: &nastra_core::db::Db,
+    profile: PowerProfile,
+) -> Result<(), nastra_core::db::DbError> {
+    let raw = serde_json::to_string(&profile).unwrap_or_else(|_| "\"balanced\"".into());
+    db.set_setting(POWER_PROFILE_SETTING_KEY, &raw).await
+}
+
+/// Apply a power profile to the host by converting it to a CpuPowerUpdate.
+pub fn apply_power_profile(
+    sys_root: &Path,
+    profile: PowerProfile,
+    info: &CpuPowerInfo,
+) -> Result<CpuPowerInfo, PowerError> {
+    let update = profile.to_update(info);
+    apply_cpu_power(sys_root, &update)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1353,5 +1496,76 @@ mod tests {
 
         let runner = PowerMock::failed();
         assert!(sleep_disk(&runner, "/dev/sda").is_err());
+    }
+
+    #[test]
+    fn power_profile_labels_and_keys() {
+        assert_eq!(PowerProfile::Performance.key(), "performance");
+        assert_eq!(PowerProfile::Balanced.key(), "balanced");
+        assert_eq!(PowerProfile::PowerSave.key(), "powersave");
+        assert_eq!(PowerProfile::Performance.label(), "性能优先");
+        assert_eq!(PowerProfile::Balanced.label(), "平衡");
+        assert_eq!(PowerProfile::PowerSave.label(), "省电");
+    }
+
+    #[test]
+    fn power_profile_from_key() {
+        assert_eq!(
+            PowerProfile::from_key("performance"),
+            Some(PowerProfile::Performance)
+        );
+        assert_eq!(
+            PowerProfile::from_key("balanced"),
+            Some(PowerProfile::Balanced)
+        );
+        assert_eq!(
+            PowerProfile::from_key("powersave"),
+            Some(PowerProfile::PowerSave)
+        );
+        assert_eq!(PowerProfile::from_key("invalid"), None);
+    }
+
+    #[test]
+    fn power_profile_to_update_performance() {
+        let dir = TempDir::new();
+        fake_cpufreq(dir.path());
+        let info = read_cpu_power(dir.path());
+        let update = PowerProfile::Performance.to_update(&info);
+        assert_eq!(update.governor, Some("performance".to_string()));
+        assert_eq!(update.boost, Some(true));
+        assert_eq!(
+            update.energy_performance_preference,
+            Some("performance".to_string())
+        );
+        assert!(update.max_freq_khz.is_some());
+    }
+
+    #[test]
+    fn power_profile_to_update_balanced() {
+        let dir = TempDir::new();
+        fake_cpufreq(dir.path());
+        let info = read_cpu_power(dir.path());
+        let update = PowerProfile::Balanced.to_update(&info);
+        assert!(update.governor.is_some());
+        assert_eq!(update.boost, Some(true));
+        assert_eq!(
+            update.energy_performance_preference,
+            Some("balance_performance".to_string())
+        );
+    }
+
+    #[test]
+    fn power_profile_to_update_powersave() {
+        let dir = TempDir::new();
+        fake_cpufreq(dir.path());
+        let info = read_cpu_power(dir.path());
+        let update = PowerProfile::PowerSave.to_update(&info);
+        assert_eq!(update.governor, Some("powersave".to_string()));
+        assert_eq!(update.boost, Some(false));
+        assert_eq!(
+            update.energy_performance_preference,
+            Some("power".to_string())
+        );
+        assert!(update.min_freq_khz.is_some());
     }
 }

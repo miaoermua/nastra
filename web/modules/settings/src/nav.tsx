@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
-import { Blocks, Gauge, HardDrive, Image, Network, Share2, Users, type LucideIcon } from "lucide-react";
+import { Battery, Blocks, Gauge, HardDrive, Image, Network, Share2, Users, type LucideIcon } from "lucide-react";
 import { SidebarNav, navItemClass } from "@nastra/ui";
 
 /** Fixed order of the settings navigation (docs/design.md). */
@@ -9,6 +9,7 @@ export const SETTINGS_SECTIONS = [
   "storage",
   "shares",
   "network",
+  "power",
   "users",
   "apps",
   "desktop",
@@ -20,6 +21,7 @@ export const SECTION_ICONS: Record<SettingsSection, LucideIcon> = {
   storage: HardDrive,
   shares: Share2,
   network: Network,
+  power: Battery,
   users: Users,
   apps: Blocks,
   desktop: Image,
