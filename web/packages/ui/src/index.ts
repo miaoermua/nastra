@@ -8,6 +8,13 @@ export {
   type ContextMenuProps,
   type ContextMenuItem,
 } from "./ContextMenu";
+export {
+  DropdownMenu,
+  type DropdownMenuProps,
+  type DropdownTriggerProps,
+  type DropdownAlign,
+} from "./DropdownMenu";
+export { type MenuItem, type MenuListProps } from "./Menu";
 export { AppWindow, type AppWindowProps } from "./Window";
 export {
   WindowControls,
@@ -17,7 +24,14 @@ export {
 } from "./WindowControls";
 export { SidebarNav, navItemClass } from "./Sidebar";
 export { Tabs, type TabItem, type TabsProps } from "./Tabs";
-export { Modal, type ModalProps, type ModalSize } from "./Modal";
+export {
+  Modal,
+  type ModalProps,
+  type ModalSize,
+  type ModalRole,
+  type ModalTone,
+} from "./Modal";
+export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog";
 export {
   StateTranslatorProvider,
   LoadingState,

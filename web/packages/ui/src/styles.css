@@ -509,6 +509,127 @@
       0 1px 2px rgba(0, 0, 0, 0.06);
   }
 
+  /* ── Menus (ContextMenu / DropdownMenu) ─────────────────────────────── */
+
+  /*
+   * One menu surface for pointer-anchored and trigger-anchored menus. Both
+   * portals render in fixed viewport coordinates, so the glass-blurred chrome
+   * above them never becomes their containing block. Hover and keyboard focus
+   * share the same highlight; the focused item IS the active item.
+   */
+
+  .nui-menu {
+    position: fixed;
+    z-index: var(--nastra-z-popover);
+    min-width: 192px;
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    margin: 0;
+    padding: 6px;
+    border: 1px solid var(--nastra-color-border);
+    border-radius: var(--nastra-radius-lg);
+    background: var(--nastra-glass-strong-bg);
+    -webkit-backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+    backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+    box-shadow: var(--nastra-shadow-menu);
+    color: var(--nastra-color-text);
+    font-family: var(--nastra-font-sans);
+    font-size: 13px;
+    line-height: 1.2;
+    outline: none;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--nastra-color-border-strong) transparent;
+  }
+
+  .nui-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 32px;
+    margin: 0;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--nastra-radius-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: default;
+    outline: none;
+  }
+
+  .nui-menu-item:hover,
+  .nui-menu-item:focus {
+    background: var(--nastra-color-surface-hover);
+  }
+
+  .nui-menu-item:disabled {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  .nui-menu-item[data-danger="true"] {
+    color: var(--nastra-color-danger);
+  }
+
+  .nui-menu-item[data-danger="true"]:hover,
+  .nui-menu-item[data-danger="true"]:focus {
+    background: var(--nastra-color-danger-soft);
+  }
+
+  .nui-menu-item-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    color: var(--nastra-color-text-muted);
+  }
+
+  .nui-menu-item[data-danger="true"] .nui-menu-item-icon {
+    color: inherit;
+  }
+
+  .nui-menu-item-icon svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .nui-menu-item-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .nui-menu-item-shortcut {
+    flex: none;
+    margin-left: auto;
+    padding-left: 16px;
+    font-family: var(--nastra-font-mono);
+    font-size: 11px;
+    color: var(--nastra-color-text-subtle);
+  }
+
+  .nui-menu-separator {
+    height: 1px;
+    margin: 6px 0;
+    background: var(--nastra-color-border);
+  }
+
+  .nui-menu-label {
+    padding: 6px 8px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--nastra-color-text-subtle);
+  }
+
   /* ── Modal dialog ────────────────────────────────────────────────────── */
 
   /*
@@ -547,7 +668,7 @@
   }
 
   .nui-modal--sm {
-    max-width: 384px;
+    max-width: 420px;
   }
 
   .nui-modal--md {
@@ -560,7 +681,42 @@
 
   .nui-modal-header {
     flex: none;
-    padding: 14px 16px 0;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px 16px 0;
+  }
+
+  .nui-modal-icon {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--nastra-radius-full);
+    background: var(--nastra-color-surface-muted);
+    color: var(--nastra-color-text-muted);
+  }
+
+  .nui-modal-icon[data-tone="danger"] {
+    background: var(--nastra-color-danger-soft);
+    color: var(--nastra-color-danger);
+  }
+
+  .nui-modal-icon svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .nui-modal-heading {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-top: 1px;
+  }
+
+  .nui-modal-icon + .nui-modal-heading {
+    padding-top: 7px;
   }
 
   .nui-modal-title {
@@ -568,6 +724,48 @@
     font-size: 14px;
     font-weight: 600;
     letter-spacing: 0.01em;
+    line-height: 1.35;
+  }
+
+  .nui-modal-description {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--nastra-color-text-muted);
+  }
+
+  .nui-modal-close {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin: -2px -4px 0 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--nastra-radius-xs);
+    background: transparent;
+    color: var(--nastra-color-text-subtle);
+    cursor: default;
+    transition:
+      background-color var(--nastra-duration-fast) var(--nastra-ease-standard),
+      color var(--nastra-duration-fast) var(--nastra-ease-standard);
+  }
+
+  .nui-modal-close:hover {
+    background: var(--nastra-color-surface-hover);
+    color: var(--nastra-color-text);
+  }
+
+  .nui-modal-close:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--nastra-color-accent);
+  }
+
+  .nui-modal-close svg {
+    width: 14px;
+    height: 14px;
   }
 
   .nui-modal-body {
@@ -575,8 +773,13 @@
     min-height: 0;
     overflow: auto;
     padding: 12px 16px;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--nastra-color-border-strong) transparent;
+  }
+
+  .nui-modal-body:last-child {
+    padding-bottom: 16px;
   }
 
   .nui-modal-footer {
@@ -586,6 +789,11 @@
     justify-content: flex-end;
     gap: 8px;
     padding: 0 16px 14px;
+  }
+
+  /* Dialog with header + footer and no body (ConfirmDialog): keep a gap. */
+  .nui-modal-header + .nui-modal-footer {
+    margin-top: 16px;
   }
 }
 

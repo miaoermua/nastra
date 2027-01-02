@@ -1,10 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { cn } from "./cn";
+import { MenuList, type MenuItem } from "./Menu";
 
-export type ContextMenuItem =
-  | { type: "separator" }
-  | { type: "action"; label: string; onSelect?: () => void; disabled?: boolean };
+/** Backwards-compatible alias; both menus share the same item model. */
+export type ContextMenuItem = MenuItem;
 
 export interface ContextMenuProps {
   /** Viewport coordinates from the triggering `contextmenu` event. */
@@ -12,70 +11,72 @@ export interface ContextMenuProps {
   y: number;
   items: ContextMenuItem[];
   onClose: () => void;
+  ariaLabel?: string;
 }
 
-const MENU_WIDTH = 176;
+const VIEWPORT_PADDING = 8;
 
-/** Hand-written context menu: fixed positioning, click-outside and Esc close. */
-export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
-  const ref = useRef<HTMLDivElement>(null);
+/**
+ * Pointer-anchored menu. Positioning and clamping use the menu's measured
+ * size (not an item-count estimate), so separators, labels and shortcuts do
+ * not push the menu off a viewport edge. Keyboard handling lives in
+ * `MenuList`, shared with `DropdownMenu`.
+ */
+export function ContextMenu({ x, y, items, onClose, ariaLabel }: ContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
 
+  // Measure before paint and clamp inside the viewport.
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(x, window.innerWidth - rect.width - VIEWPORT_PADDING),
+    );
+    const top = Math.max(
+      VIEWPORT_PADDING,
+      Math.min(y, window.innerHeight - rect.height - VIEWPORT_PADDING),
+    );
+    setPosition({ left, top });
+  }, [x, y, items]);
+
+  // Click outside closes; Esc is handled inside MenuList (and re-checked here
+  // for the case where focus never reached the menu); resize closes.
   useEffect(() => {
-    function onKey(event: KeyboardEvent) {
+    function onPointerDown(event: PointerEvent): void {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) onClose();
+    }
+    function onKeyDown(event: KeyboardEvent): void {
       if (event.key === "Escape") onClose();
     }
-    function onPointerDown(event: PointerEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) onClose();
+    function onResize(): void {
+      onClose();
     }
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
     return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
     };
   }, [onClose]);
 
-  // Clamp to the viewport so menus near an edge stay reachable.
-  const left = Math.min(x, window.innerWidth - MENU_WIDTH - 8);
-  const top = Math.min(y, Math.max(8, window.innerHeight - items.length * 32 - 16));
-
-  // Portalled to <body>: `fixed` coordinates are viewport-relative, and
+  // Portalled to <body>: fixed coordinates are viewport-relative, and
   // ancestors with backdrop-filter (taskbar, top bar) would otherwise become
   // the containing block and shift the menu.
   return createPortal(
-    <div
-      ref={ref}
-      role="menu"
-      style={{ left, top, width: MENU_WIDTH }}
-      className={cn(
-        "nui-anim-pop nui-glass-strong fixed z-50 origin-top-left rounded-nui-lg border border-nui-border py-1 shadow-nui-menu",
-      )}
-    >
-      {items.map((item, index) =>
-        item.type === "separator" ? (
-          <div key={`sep-${index}`} className="my-1 border-t border-nui-border" />
-        ) : (
-          <button
-            key={item.label}
-            type="button"
-            role="menuitem"
-            disabled={item.disabled}
-            onClick={() => {
-              item.onSelect?.();
-              onClose();
-            }}
-            className={cn(
-              "nui-interactive block w-full px-3 py-1.5 text-left text-xs text-nui-text",
-              "hover:bg-[var(--nastra-color-surface-hover)]",
-              "focus-visible:outline-none focus-visible:bg-[var(--nastra-color-surface-hover)]",
-              "disabled:pointer-events-none disabled:opacity-50",
-            )}
-          >
-            {item.label}
-          </button>
-        ),
-      )}
-    </div>,
+    <MenuList
+      menuRef={menuRef}
+      items={items}
+      onClose={onClose}
+      ariaLabel={ariaLabel}
+      initialFocus="container"
+      transformOrigin="top left"
+      style={{ left: position?.left ?? x, top: position?.top ?? y }}
+    />,
     document.body,
   );
 }
