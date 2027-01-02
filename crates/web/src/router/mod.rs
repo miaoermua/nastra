@@ -11,13 +11,17 @@ pub mod format;
 pub mod mounts;
 pub mod network;
 pub mod notifications;
+pub mod passkeys;
 pub mod power;
+pub mod rbac;
 pub mod resources;
 pub mod services;
+pub mod sessions;
 pub mod settings;
 pub mod shares;
 pub mod storage;
 pub mod tls;
+pub mod two_factor;
 
 #[cfg(test)]
 mod tests;
@@ -60,6 +64,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(crate::modules_proxy::routes())
         .merge(auth_tokens::routes())
+        .merge(passkeys::routes())
+        .merge(two_factor::routes())
+        .merge(sessions::routes())
+        .merge(rbac::routes())
         .merge(settings::routes())
         .merge(services::routes())
         .merge(resources::routes())

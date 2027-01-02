@@ -50,6 +50,8 @@ pub async fn bearer_session(headers: &HeaderMap, state: &AppState) -> Option<Ses
         // Bearer clients sign every request themselves; CSRF does not apply.
         csrf_token: String::new(),
         expires_at: 0,
+        // Bearer clients are not browser sessions; they never match `current`.
+        id: String::new(),
     })
 }
 

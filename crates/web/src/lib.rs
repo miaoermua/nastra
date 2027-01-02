@@ -15,7 +15,9 @@ pub mod power_host;
 pub mod router;
 pub mod state;
 pub mod tls;
+pub mod totp;
 pub mod wallpaper;
+pub mod webauthn;
 
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
@@ -53,6 +55,10 @@ pub struct LoginRequest {
     /// Optional init code (first boot).
     #[serde(default)]
     pub init_code: Option<String>,
+    /// TOTP or backup code, sent on the retry after a
+    /// `two_factor_required` response (`docs/api.md`, "登录与 2FA").
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 pub fn err(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Response {
@@ -116,7 +122,7 @@ pub async fn require_csrf(
     Ok(session)
 }
 
-fn client_key(headers: &HeaderMap) -> String {
+pub(crate) fn client_key(headers: &HeaderMap) -> String {
     headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
@@ -127,11 +133,22 @@ fn client_key(headers: &HeaderMap) -> String {
         .to_string()
 }
 
-fn cookie_pair(name: &str, value: &str, max_age: i64) -> String {
+/// The `User-Agent` of the caller, captured when a session is created so the
+/// session list can name the client (`docs/api.md`: `user_agent` per session).
+pub(crate) fn user_agent_of(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|agent| !agent.is_empty())
+        .map(str::to_string)
+}
+
+pub(crate) fn cookie_pair(name: &str, value: &str, max_age: i64) -> String {
     format!("{name}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}")
 }
 
-fn csrf_cookie(value: &str) -> String {
+pub(crate) fn csrf_cookie(value: &str) -> String {
     format!("{CSRF_COOKIE}={value}; SameSite=Strict; Path=/; Max-Age=86400")
 }
 
@@ -350,13 +367,44 @@ async fn login(
     };
     match nastra_core::verify_password(&body.password, &user.password_hash) {
         Ok(()) => {
+            // 2FA accounts must supply a code before a session exists
+            // (docs/api.md, "登录与 2FA").
+            if user.totp_secret.is_some() {
+                let Some(code) = body
+                    .code
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                else {
+                    info!(user = %user.username, "audit: login needs 2FA code");
+                    return Json(serde_json::json!({
+                        "status": "two_factor_required",
+                        "username": user.username,
+                    }))
+                    .into_response();
+                };
+                match crate::router::two_factor::verify_login_code(&state, &user, code).await {
+                    Ok(()) => {}
+                    Err(_) => {
+                        warn!(user = %user.username, client = %key, "audit: login failed (bad 2FA code)");
+                        return err(
+                            StatusCode::BAD_REQUEST,
+                            ErrorCode::TwoFactorRequired,
+                            "invalid or expired verification code",
+                        );
+                    }
+                }
+            }
             info!(user = %user.username, "audit: login succeeded");
             state.login_limiter.reset(&key);
-            let (session_id, session) = match state.create_session(&user.username).await {
+            let (session_id, session) = match state
+                .create_session(&user.username, user_agent_of(&headers))
+                .await
+            {
                 Ok(pair) => pair,
                 Err(e) => return db_error(e),
             };
-            let body = serde_json::json!({ "username": user.username });
+            let body = serde_json::json!({ "status": "ok", "username": user.username });
             let mut response = Json(body).into_response();
             let max_age = SESSION_TTL.as_secs() as i64;
             response.headers_mut().append(

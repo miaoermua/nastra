@@ -184,6 +184,10 @@ pub struct Session {
     pub username: String,
     pub csrf_token: String,
     pub expires_at: u64,
+    /// Hashed session id of the browser session, used to mark the `current`
+    /// entry in `GET /api/v1/auth/sessions`. Empty for bearer-token clients,
+    /// which are not browser sessions.
+    pub id: String,
 }
 
 /// Shared application state.
@@ -240,6 +244,12 @@ pub struct AppState {
     /// (B9). Nested like `power` so tests can swap in a fake; production
     /// talks to the agent socket.
     pub agent: Arc<RwLock<Arc<dyn crate::agent_control::AgentControl>>>,
+    /// One-time WebAuthn challenges, in memory: a restart drops any pending
+    /// registration or passkey login, which simply has to be restarted.
+    pub passkey_challenges: Arc<crate::webauthn::ChallengeStore>,
+    /// Pending TOTP secrets during enrolment (`docs/api.md`, "2FA"): username
+    /// → base32 secret, valid until confirmed or replaced. In memory only.
+    pub totp_pending: Arc<Mutex<HashMap<String, String>>>,
     /// Desktop wallpaper cache and uploads (Bing daily image, user files).
     pub wallpaper: WallpaperService,
     /// Built-in TLS: certificate store view, dynamic resolver and the
@@ -435,6 +445,8 @@ impl AppState {
                 Arc::new(crate::agent_control::AgentAgentControl::from_env())
                     as Arc<dyn crate::agent_control::AgentControl>,
             )),
+            passkey_challenges: Arc::new(crate::webauthn::ChallengeStore::new()),
+            totp_pending: Arc::new(Mutex::new(HashMap::new())),
             wallpaper: WallpaperService::new(wallpaper::default_dir()),
             tls: crate::tls::TlsManager::new(
                 crate::tls::certs_dir(),
@@ -621,8 +633,12 @@ impl AppState {
     }
 
     /// Create a persisted session. Returns the raw session id for the cookie;
-    /// only its hash is stored.
-    pub async fn create_session(&self, username: &str) -> Result<(String, Session), DbError> {
+    /// only its hash is stored. `user_agent` is captured for the session list.
+    pub async fn create_session(
+        &self,
+        username: &str,
+        user_agent: Option<String>,
+    ) -> Result<(String, Session), DbError> {
         let raw_id = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -631,19 +647,23 @@ impl AppState {
         let csrf_token = uuid::Uuid::new_v4().simple().to_string();
         let created_at = now_seconds();
         let expires_at = created_at + SESSION_TTL.as_secs();
+        let stored_id = hash_secret(&raw_id);
         self.db
             .create_session(&SessionRecord {
-                id: hash_secret(&raw_id),
+                id: stored_id.clone(),
                 username: username.into(),
                 csrf_token: csrf_token.clone(),
                 created_at,
                 expires_at,
+                user_agent: user_agent.filter(|agent| !agent.trim().is_empty()),
+                last_seen_at: Some(created_at),
             })
             .await?;
         let session = Session {
             username: username.into(),
             csrf_token,
             expires_at,
+            id: stored_id,
         };
         Ok((raw_id, session))
     }
@@ -652,16 +672,20 @@ impl AppState {
         self.db.delete_session(&hash_secret(raw_id)).await
     }
 
-    /// Look up a live session by the raw cookie value.
+    /// Look up a live session by the raw cookie value, refreshing
+    /// `last_seen_at` so the session list reports recent activity.
     pub async fn session(&self, raw_id: &str) -> Result<Option<Session>, DbError> {
-        let record = self
-            .db
-            .session_by_id(&hash_secret(raw_id), now_seconds())
-            .await?;
+        let hashed = hash_secret(raw_id);
+        let now = now_seconds();
+        let record = self.db.session_by_id(&hashed, now).await?;
+        if let Some(record) = &record {
+            self.db.touch_session(&record.id, now).await?;
+        }
         Ok(record.map(|r| Session {
             username: r.username,
             csrf_token: r.csrf_token,
             expires_at: r.expires_at,
+            id: r.id,
         }))
     }
 

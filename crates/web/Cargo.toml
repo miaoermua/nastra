@@ -37,6 +37,11 @@ rustls-pemfile = "2"
 rcgen = { version = "0.14", features = ["x509-parser"] }
 x509-parser = "0.18"
 time = "0.3"
+# Passkey (WebAuthn) verification: pure Rust only, no OpenSSL, so zigbuild
+# cross-compiles the Linux target unchanged. `ring` is already in the tree
+# via rustls; `ciborium` decodes the CBOR structures of the ceremony.
+ring = "0.17"
+ciborium = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true

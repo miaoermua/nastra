@@ -48,6 +48,28 @@ pub enum ErrorCode {
     UploadTooLarge,
     /// Upload with `conflict: "fail"` hit an existing file.
     TargetExists,
+    /// The account has 2FA enabled and the request lacks or carries a wrong
+    /// `code` (docs/api.md; the login first step uses `status:
+    /// "two_factor_required"` instead of an error).
+    TwoFactorRequired,
+    /// WebAuthn credential failed verification; the reason is never
+    /// distinguished, to prevent enumeration (docs/api.md, "Passkey").
+    PasskeyVerificationFailed,
+    /// The requested passkey does not exist.
+    PasskeyNotFound,
+    /// WebAuthn is disabled or unavailable on this host.
+    PasskeyNotSupported,
+    /// The requested resource does not exist (RBAC: roles, bindings, users).
+    NotFound,
+    /// The role is builtin: its name and permission set are immutable and it
+    /// can never be deleted or unbound (docs/access.md, RBAC).
+    RoleImmutable,
+    /// A role with this name already exists.
+    RoleNameTaken,
+    /// Users still reference the role; move them to another role first.
+    RoleInUse,
+    /// The permission name is not part of the permission catalog.
+    UnknownPermission,
 }
 
 impl ErrorCode {
@@ -69,6 +91,15 @@ impl ErrorCode {
             Self::FileNotFound => "FILE_NOT_FOUND",
             Self::UploadTooLarge => "UPLOAD_TOO_LARGE",
             Self::TargetExists => "TARGET_EXISTS",
+            Self::TwoFactorRequired => "TWO_FACTOR_REQUIRED",
+            Self::PasskeyVerificationFailed => "PASSKEY_VERIFICATION_FAILED",
+            Self::PasskeyNotFound => "PASSKEY_NOT_FOUND",
+            Self::PasskeyNotSupported => "PASSKEY_NOT_SUPPORTED",
+            Self::NotFound => "NOT_FOUND",
+            Self::RoleImmutable => "ROLE_IMMUTABLE",
+            Self::RoleNameTaken => "ROLE_NAME_TAKEN",
+            Self::RoleInUse => "ROLE_IN_USE",
+            Self::UnknownPermission => "UNKNOWN_PERMISSION",
         }
     }
 }
@@ -79,6 +110,10 @@ pub struct ApiError {
     pub code: ErrorCode,
     pub message: String,
     pub request_id: String,
+    /// Optional structured detail (docs/api.md: a `403` carries
+    /// `details.required` naming the permission the caller lacks).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
 }
 
 impl ApiError {
@@ -87,7 +122,13 @@ impl ApiError {
             code,
             message: message.into(),
             request_id: Uuid::new_v4().to_string(),
+            details: None,
         }
+    }
+
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = Some(details);
+        self
     }
 
     pub fn with_request_id(mut self, request_id: impl Into<String>) -> Self {
