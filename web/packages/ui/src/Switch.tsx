@@ -29,7 +29,9 @@ export function Switch({ checked, onChange, label, disabled }: SwitchProps) {
         className={cn(
           "inline-block h-4 w-4 rounded-full bg-white shadow-sm",
           "transition-transform duration-[var(--nastra-duration-base)] ease-nui-emphasized",
-          checked ? "translate-x-4" : "translate-x-0.5",
+          // Track is 36px wide with a 16px knob: 2px inset on both ends, so
+          // the checked knob travels to 18px (not 16px, which left 4px right).
+          checked ? "translate-x-[18px]" : "translate-x-0.5",
         )}
       />
     </button>
