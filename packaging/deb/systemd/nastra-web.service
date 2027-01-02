@@ -24,6 +24,10 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/nastra
+# The optional 80/443 TLS redirect (tls.redirect_enabled, default off) binds
+# privileged ports; CAP_NET_BIND_SERVICE is the single narrow capability that
+# allows it without running the web service as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target
