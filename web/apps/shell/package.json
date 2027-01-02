@@ -1,6 +1,6 @@
 {
   "name": "@nastra/shell",
-  "version": "0.2.7",
+  "version": "0.2.36",
   "private": true,
   "type": "module",
   "scripts": {
