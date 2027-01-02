@@ -1,15 +1,19 @@
 //! `nastra-agent`: root-side privileged operations over a local Unix socket.
 //!
-//! Only the five whitelisted `AgentRequest` variants are accepted. Every
-//! request produces one audit log line via `tracing`. Connections are checked
-//! with `SO_PEERCRED` (Linux) / `getpeereid` (development hosts) against the
-//! configured web service UID before any operation runs.
+//! Only the whitelisted `AgentRequest` variants are accepted (System unit
+//! operations and reads, Storage mount/unmount, Format, HostPower reboot /
+//! shutdown); every request is independently validated in
+//! [`nastra_agent::dispatch`] and produces one audit log line via `tracing`.
+//! Connections are checked with `SO_PEERCRED` (Linux) / `getpeereid`
+//! (development hosts) against the configured web service UID before any
+//! operation runs. Requests arrive as framed [`AgentEnvelope`] lines and are
+//! answered with [`AgentResponse`] lines.
 
-use nastra_agent::backend::{
-    BackendError, MockBackend, SystemdBackend, UnitOp, ZbusSystemdBackend, is_valid_unit_name,
-};
+use nastra_agent::backend::{BackendError, MockBackend, SystemdBackend, ZbusSystemdBackend};
+use nastra_agent::dispatch::{AgentExec, PlatformFormat, PlatformMounts, execute};
+use nastra_agent::logind::{LogindBackend, LogindError, MockLogindBackend, ZbusLogindBackend};
 use nastra_agent::{journald, logfanout};
-use nastra_protocol::{AgentRequest, ApiError, ErrorCode};
+use nastra_protocol::{AgentEnvelope, AgentResponse, ApiError, ErrorCode};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -77,68 +81,25 @@ pub fn expected_web_uid() -> u32 {
         .unwrap_or(DEFAULT_WEB_UID)
 }
 
-/// Validate and dispatch one whitelisted agent request.
-pub async fn dispatch<B: SystemdBackend>(
-    request: &AgentRequest,
-    backend: &B,
-) -> Result<(), ApiError> {
-    // Storage, format and power variants are accepted on the wire but not
-    // executed yet; they land in the socket dispatcher next.
-    let Some(name) = request.unit_name() else {
-        return Err(ApiError::new(
-            ErrorCode::Unsupported,
-            format!(
-                "operation {} is not executed by this agent build",
-                request.op_name()
-            ),
-        ));
-    };
-    if !is_valid_unit_name(name) {
-        return Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            format!("invalid unit name: {name}"),
-        ));
-    }
-    let op = match request {
-        AgentRequest::StartUnit { .. } => UnitOp::Start,
-        AgentRequest::StopUnit { .. } => UnitOp::Stop,
-        AgentRequest::RestartUnit { .. } => UnitOp::Restart,
-        AgentRequest::EnableUnit { .. } => UnitOp::Enable,
-        AgentRequest::DisableUnit { .. } => UnitOp::Disable,
-        // Unreachable: only unit requests reach this match.
-        _ => {
-            return Err(ApiError::new(
-                ErrorCode::Unsupported,
-                "not a unit operation",
-            ));
-        }
-    };
-    info!(
-        op = request.op_name(),
-        unit = name,
-        "agent audit: authorized operation"
-    );
-    backend.apply(op, name).await.map_err(|e| match e {
-        BackendError::ServiceNotFound(_) => ApiError::new(
-            ErrorCode::ServiceNotFound,
-            format!("service {name} not found"),
-        ),
-        BackendError::InvalidUnitName(_) => ApiError::new(
-            ErrorCode::InvalidRequest,
-            format!("invalid unit name: {name}"),
-        ),
-        BackendError::Unsupported(msg) => ApiError::new(ErrorCode::Unsupported, msg),
-        BackendError::Failed(msg) => ApiError::new(ErrorCode::Internal, msg),
-    })
+/// Nanoseconds since the Unix epoch, used for synthesizing request ids when
+/// a peer sends an envelope without one.
+fn nanos_since_epoch() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
 }
 
-async fn handle_connection<B: SystemdBackend>(
+/// Serve one authorized connection: framed request lines in, framed response
+/// lines out. Each request is validated and executed by
+/// [`nastra_agent::dispatch::execute`], which writes the audit line.
+async fn handle_connection(
     stream: tokio::net::UnixStream,
-    backend: Arc<B>,
+    exec: Arc<AgentExec<AgentBackend, AgentLogind>>,
     expected_uid: u32,
 ) {
-    match peer_uid(&stream) {
-        Ok(uid) if authorized_peer(uid, expected_uid) => {}
+    let caller_uid = match peer_uid(&stream) {
+        Ok(uid) if authorized_peer(uid, expected_uid) => uid,
         Ok(uid) => {
             warn!(
                 uid,
@@ -150,23 +111,48 @@ async fn handle_connection<B: SystemdBackend>(
             warn!(error = %e, "agent audit: failed to read peer credentials");
             return;
         }
-    }
+    };
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     loop {
         match lines.next_line().await {
             Ok(Some(line)) if line.trim().is_empty() => continue,
             Ok(Some(line)) => {
-                let response: Result<(), ApiError> = match serde_json::from_str::<AgentRequest>(
-                    &line,
-                ) {
-                    Ok(req) => dispatch(&req, backend.as_ref()).await,
+                let response = match serde_json::from_str::<AgentEnvelope>(&line) {
+                    Ok(envelope) => {
+                        if envelope.version != nastra_protocol::AGENT_PROTOCOL_VERSION {
+                            // Negotiation is only logged until P5 enforces it.
+                            warn!(
+                                version = envelope.version,
+                                expected = nastra_protocol::AGENT_PROTOCOL_VERSION,
+                                "agent request carries a different protocol version"
+                            );
+                        }
+                        let id = if envelope.id.is_empty() {
+                            format!("agent-{}", nanos_since_epoch())
+                        } else {
+                            envelope.id.clone()
+                        };
+                        match execute(exec.as_ref(), &id, caller_uid, &envelope.request).await {
+                            Ok(data) => {
+                                let response = AgentResponse::succeeded(id);
+                                match data {
+                                    Some(data) => response.with_data(data),
+                                    None => response,
+                                }
+                            }
+                            Err(error) => AgentResponse::failed(id, error),
+                        }
+                    }
                     Err(e) => {
                         warn!(error = %e, "agent audit: rejected malformed or non-whitelisted request");
-                        Err(ApiError::new(
-                            ErrorCode::InvalidRequest,
-                            "unsupported or malformed agent operation",
-                        ))
+                        AgentResponse::failed(
+                            String::new(),
+                            ApiError::new(
+                                ErrorCode::InvalidRequest,
+                                "unsupported or malformed agent operation",
+                            ),
+                        )
                     }
                 };
                 let payload = serde_json::to_string(&response).unwrap_or_else(|_| "{}".into());
@@ -195,7 +181,11 @@ enum AgentBackend {
 }
 
 impl SystemdBackend for AgentBackend {
-    async fn apply(&self, op: UnitOp, name: &str) -> Result<(), BackendError> {
+    async fn apply(
+        &self,
+        op: nastra_agent::backend::UnitOp,
+        name: &str,
+    ) -> Result<(), BackendError> {
         match self {
             Self::Real(inner) => inner.apply(op, name).await,
             Self::Mock(inner) => inner.apply(op, name).await,
@@ -216,6 +206,41 @@ impl SystemdBackend for AgentBackend {
         match self {
             Self::Real(inner) => inner.get_unit_status(name).await,
             Self::Mock(inner) => inner.get_unit_status(name).await,
+        }
+    }
+}
+
+/// Concrete logind selection: real logind on Linux, mock off-target.
+enum AgentLogind {
+    Real(ZbusLogindBackend),
+    Mock(MockLogindBackend),
+}
+
+impl LogindBackend for AgentLogind {
+    async fn execute(&self, action: nastra_agent::logind::PowerAction) -> Result<(), LogindError> {
+        match self {
+            Self::Real(inner) => inner.execute(action).await,
+            Self::Mock(inner) => inner.execute(action).await,
+        }
+    }
+
+    async fn inhibit(
+        &self,
+        what: &str,
+        who: &str,
+        why: &str,
+        mode: nastra_agent::logind::InhibitMode,
+    ) -> Result<String, LogindError> {
+        match self {
+            Self::Real(inner) => inner.inhibit(what, who, why, mode).await,
+            Self::Mock(inner) => inner.inhibit(what, who, why, mode).await,
+        }
+    }
+
+    async fn release_inhibit(&self, cookie: &str) -> Result<(), LogindError> {
+        match self {
+            Self::Real(inner) => inner.release_inhibit(cookie).await,
+            Self::Mock(inner) => inner.release_inhibit(cookie).await,
         }
     }
 }
@@ -304,12 +329,37 @@ async fn main() -> std::io::Result<()> {
         ])))
     };
 
+    // Real logind backend on Linux; development hosts fall back to the mock
+    // so reboot/shutdown requests fail with a recorded reason instead of
+    // pretending to work.
+    let logind: Arc<AgentLogind> = if cfg!(target_os = "linux") {
+        match ZbusLogindBackend::connect().await {
+            Ok(backend) => {
+                info!("logind connected; reboot/shutdown available");
+                Arc::new(AgentLogind::Real(backend))
+            }
+            Err(e) => {
+                warn!(error = %e, "logind unavailable; reboot/shutdown requests will fail");
+                Arc::new(AgentLogind::Mock(MockLogindBackend::new()))
+            }
+        }
+    } else {
+        Arc::new(AgentLogind::Mock(MockLogindBackend::new()))
+    };
+
+    let exec = Arc::new(AgentExec {
+        systemd: Arc::clone(&backend),
+        logind,
+        mounts: Arc::new(PlatformMounts),
+        formats: Arc::new(PlatformFormat),
+    });
+
     loop {
         match listener.accept().await {
             Ok((stream, _addr)) => {
-                let backend = Arc::clone(&backend);
+                let exec = Arc::clone(&exec);
                 tokio::spawn(async move {
-                    handle_connection(stream, backend, expected_uid).await;
+                    handle_connection(stream, exec, expected_uid).await;
                 });
             }
             Err(e) => error!(error = %e, "agent accept failed"),
@@ -321,50 +371,91 @@ async fn main() -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn dispatch_accepts_all_five_variants() {
-        let backend = MockBackend::with_units(["ssh.service"]);
-        for req in [
-            AgentRequest::StartUnit {
-                name: "ssh.service".into(),
-            },
-            AgentRequest::StopUnit {
-                name: "ssh.service".into(),
-            },
-            AgentRequest::RestartUnit {
-                name: "ssh.service".into(),
-            },
-            AgentRequest::EnableUnit {
-                name: "ssh.service".into(),
-            },
-            AgentRequest::DisableUnit {
-                name: "ssh.service".into(),
-            },
-        ] {
-            assert!(
-                tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .unwrap()
-                    .block_on(dispatch(&req, &backend))
-                    .is_ok()
-            );
+    /// Read one newline-terminated line from the socket.
+    async fn read_socket_line(stream: &mut tokio::net::UnixStream) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut out: Vec<u8> = Vec::new();
+        let mut buf = [0u8; 1024];
+        loop {
+            let n = stream.read(&mut buf).await.unwrap();
+            assert!(n > 0, "socket closed before a full response");
+            out.extend_from_slice(&buf[..n]);
+            if buf[..n].contains(&b'\n') {
+                break;
+            }
         }
-        assert_eq!(backend.applied.lock().unwrap().len(), 5);
+        String::from_utf8(out).unwrap()
     }
 
+    /// The UID this test process runs as (what `SO_PEERCRED`/`getpeereid`
+    /// reports for its own connections).
+    fn peer_uid_of_self() -> u32 {
+        #[cfg(target_os = "linux")]
+        {
+            libc::geteuid()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            unsafe { libc::geteuid() }
+        }
+    }
+
+    /// End-to-end framing: a real socket connection speaks envelope lines in
+    /// and response lines out, validated and executed by the dispatcher.
     #[tokio::test]
-    async fn dispatch_maps_missing_service_to_error_code() {
-        let backend = MockBackend::with_units(Vec::<String>::new());
-        let err = dispatch(
-            &AgentRequest::RestartUnit {
-                name: "missing.service".into(),
-            },
-            &backend,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(err.code, ErrorCode::ServiceNotFound);
+    async fn connection_serves_framed_requests() {
+        let dir = std::env::temp_dir().join(format!("nastra-agent-conn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let exec = Arc::new(AgentExec {
+            systemd: Arc::new(AgentBackend::Mock(MockBackend::with_units(["ssh.service"]))),
+            logind: Arc::new(AgentLogind::Mock(MockLogindBackend::new())),
+            mounts: Arc::new(PlatformMounts),
+            formats: Arc::new(PlatformFormat),
+        });
+        // The peer-credential check passes when the expected UID equals the
+        // UID this test process runs as.
+        let expected_uid = peer_uid_of_self();
+        let server_exec = Arc::clone(&exec);
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handle_connection(stream, server_exec, expected_uid).await;
+        });
+
+        let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+        use tokio::io::AsyncWriteExt;
+        client
+            .write_all(br#"{"id":"req-1","op":"RestartUnit","args":{"name":"ssh.service"}}"#)
+            .await
+            .unwrap();
+        client.write_all(b"\n").await.unwrap();
+        let line = read_socket_line(&mut client).await;
+        let response: nastra_protocol::AgentResponse = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(response.id, "req-1");
+        assert!(response.ok);
+        // A non-whitelisted operation on the same connection is refused.
+        client
+            .write_all(br#"{"id":"req-2","op":"Shell","args":{}}"#)
+            .await
+            .unwrap();
+        client.write_all(b"\n").await.unwrap();
+        let line = read_socket_line(&mut client).await;
+        let response: nastra_protocol::AgentResponse = serde_json::from_str(line.trim()).unwrap();
+        assert!(!response.ok);
+        assert_eq!(
+            response.error.unwrap().code,
+            nastra_protocol::ErrorCode::InvalidRequest
+        );
+        // Closing the client ends the connection handler, so the server task
+        // completes instead of waiting forever.
+        drop(client);
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .expect("connection handler finished after client closed")
+            .unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]

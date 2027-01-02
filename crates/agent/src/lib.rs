@@ -6,6 +6,7 @@
 //! a second implementation.
 
 pub mod backend;
+pub mod dispatch;
 pub mod journald;
 pub mod logind;
 
