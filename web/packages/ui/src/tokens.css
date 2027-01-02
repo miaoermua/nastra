@@ -120,6 +120,8 @@
   --nastra-color-danger: #ef4444;
   --nastra-color-danger-hover: #f87171;
   --nastra-color-danger-soft: rgba(239, 68, 68, 0.16);
+  --nastra-color-success: #22c55e;
+  --nastra-color-warning: #f59e0b;
   --nastra-color-action: #fafafa;
   --nastra-color-action-hover: #e4e4e7;
   --nastra-color-action-contrast: #18181b;

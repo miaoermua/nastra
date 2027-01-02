@@ -15,6 +15,7 @@
   --color-nui-surface-muted: var(--nastra-color-surface-muted);
   --color-nui-border: var(--nastra-color-border);
   --color-nui-border-strong: var(--nastra-color-border-strong);
+  --color-nui-glass-border: var(--nastra-glass-border);
   --color-nui-text: var(--nastra-color-text);
   --color-nui-text-muted: var(--nastra-color-text-muted);
   --color-nui-text-subtle: var(--nastra-color-text-subtle);
@@ -46,23 +47,26 @@
 }
 
 @layer components {
-  /* ── Taskbar ─────────────────────────────────────────────────────────── */
+  /* ── Taskbar & glass material ────────────────────────────────────────── */
+
+  /*
+   * ONE frosted-glass material shared by the taskbar and every glass panel
+   * (notification drawer, mobile pill, ...): same background, blur and
+   * saturation, so they always read as the same connected surface.
+   */
+  .nui-taskbar,
+  .nui-glass {
+    background: var(--nastra-glass-bg);
+    -webkit-backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+    backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
+  }
 
   /* Fixed-width rail: the width never depends on the viewport. */
   .nui-taskbar {
     width: var(--nastra-taskbar-width);
     min-width: var(--nastra-taskbar-width);
     max-width: var(--nastra-taskbar-width);
-    background: var(--nastra-glass-bg);
-    -webkit-backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
-    backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
     border-right: 1px solid var(--nastra-glass-border);
-  }
-
-  .nui-glass {
-    background: var(--nastra-glass-bg);
-    -webkit-backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
-    backdrop-filter: blur(var(--nastra-glass-blur)) saturate(1.4);
   }
 
   .nui-glass-strong {
@@ -186,6 +190,14 @@
     padding-right: 6px;
   }
 
+  .nui-titlebar-identity {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
   .nui-titlebar-icon {
     display: inline-flex;
     flex: none;
@@ -195,7 +207,7 @@
   }
 
   .nui-titlebar-title {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -442,6 +454,139 @@
       inset 0 0 0 1px var(--nastra-color-panel-ring),
       0 1px 2px rgba(0, 0, 0, 0.06);
   }
+
+  /* ── Tabs (in-content 页签) ──────────────────────────────────────────── */
+
+  /*
+   * Segmented control: a muted track with a raised pill for the active tab.
+   * The active treatment mirrors `.nui-nav-item.is-active` (surface + panel
+   * ring + soft shadow) so tabs belong to the same visual family as the
+   * sidebar. Works in both themes because every colour is a token.
+   */
+
+  .nui-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    padding: 2px;
+    border-radius: var(--nastra-radius-md);
+    background: var(--nastra-color-surface-muted);
+  }
+
+  .nui-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    margin: 0;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--nastra-radius-sm);
+    background: transparent;
+    color: var(--nastra-color-text-muted);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    outline: none;
+    cursor: default;
+  }
+
+  .nui-tab:hover {
+    color: var(--nastra-color-text);
+  }
+
+  .nui-tab:focus-visible {
+    box-shadow: 0 0 0 2px var(--nastra-color-accent);
+  }
+
+  .nui-tab.is-active {
+    background: var(--nastra-color-surface);
+    color: var(--nastra-color-text);
+    box-shadow:
+      inset 0 0 0 1px var(--nastra-color-panel-ring),
+      0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+
+  /* ── Modal dialog ────────────────────────────────────────────────────── */
+
+  /*
+   * Backdrop + centred card. The overlay is `position: fixed` and rendered
+   * through a portal, so window transforms never offset it. The darker
+   * backdrop in dark theme keeps the card clearly raised.
+   */
+
+  .nui-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--nastra-z-popover);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(0, 0, 0, 0.4);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+  }
+
+  .dark .nui-modal-overlay {
+    background: rgba(0, 0, 0, 0.6);
+  }
+
+  .nui-modal {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: calc(100dvh - 32px);
+    border-radius: var(--nastra-radius-lg);
+    background: var(--nastra-color-surface);
+    color: var(--nastra-color-text);
+    box-shadow: var(--nastra-shadow-floating);
+    outline: none;
+  }
+
+  .nui-modal--sm {
+    max-width: 384px;
+  }
+
+  .nui-modal--md {
+    max-width: 512px;
+  }
+
+  .nui-modal--lg {
+    max-width: 672px;
+  }
+
+  .nui-modal-header {
+    flex: none;
+    padding: 14px 16px 0;
+  }
+
+  .nui-modal-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  .nui-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 16px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--nastra-color-border-strong) transparent;
+  }
+
+  .nui-modal-footer {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 16px 14px;
+  }
 }
 
 /* Scrollbars inside panels and navigation stay unobtrusive. */
@@ -462,4 +607,31 @@
 .nui-window-panel::-webkit-scrollbar-track,
 .nui-window-nav::-webkit-scrollbar-track {
   background: transparent;
+}
+
+@media (max-width: 767px) {
+  .nui-window-layout {
+    position: relative;
+  }
+
+  .nui-window-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 5;
+    width: min(220px, calc(100% - 24px));
+    margin-right: 0;
+    border-right: 1px solid var(--nastra-color-border);
+    background: var(--nastra-color-chrome);
+    box-shadow: var(--nastra-shadow-floating);
+  }
+
+  .nui-window-sidebar.is-collapsed {
+    width: 0;
+    margin-right: 0;
+  }
+
+  .nui-window-header {
+    position: relative;
+    z-index: 6;
+  }
 }

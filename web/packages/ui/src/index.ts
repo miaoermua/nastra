@@ -16,6 +16,8 @@ export {
   type WindowMode,
 } from "./WindowControls";
 export { SidebarNav, navItemClass } from "./Sidebar";
+export { Tabs, type TabItem, type TabsProps } from "./Tabs";
+export { Modal, type ModalProps, type ModalSize } from "./Modal";
 export {
   StateTranslatorProvider,
   LoadingState,

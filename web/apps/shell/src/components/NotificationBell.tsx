@@ -170,7 +170,7 @@ export function NotificationBell() {
             <div
               role="dialog"
               aria-label={t("notifications.title")}
-              className="nui-anim-drawer nui-glass-strong fixed bottom-0 right-0 top-0 z-50 flex w-80 max-w-full flex-col overflow-hidden border-l border-nui-border shadow-nui-floating"
+              className="nui-anim-drawer nui-glass fixed bottom-0 right-0 top-0 z-50 flex w-80 max-w-full flex-col overflow-hidden border-l border-nui-glass-border shadow-nui-floating"
             >
             <div className="flex items-center gap-2 border-b border-nui-border px-3 py-2">
               <h2 className="flex-1 text-xs font-semibold">{t("notifications.title")}</h2>
