@@ -4,7 +4,7 @@
 
 `nastra-web` 面向网络，假设它可能被攻破。`nastra-agent` 是最后一道防线，因此不信任来自 web 的任何输入。
 
-部署身份（deb/systemd）：`nastra-web` 以普通用户 `nastra` 运行（`User=nastra`，systemd-sysusers 创建，UID 不硬编码），`nastra-agent` 以 root 运行；`nastra-web` 通过 `/run/nastra/agent.sock`（目录 0750、socket 0660、root:nastra-agent）与 agent 通信。web 的 `SupplementaryGroups=nastra-agent` 只是让普通用户能连 socket，真正的授权由 agent 的 `SO_PEERCRED` UID 校验决定：`NASTRA_AGENT_WEB_UID` 在安装时写入真实 `nastra` UID（`/etc/nastra/agent.env`），不是默认 0。web 不可达 agent 时所有特权操作失败关闭，绝不本地回退。
+部署身份（deb/systemd）：`nastra-web` 以普通用户 `nastra` 运行（`User=nastra`，systemd-sysusers 创建，UID 不硬编码），`nastra-agent` 以 root 运行；`nastra-web` 通过 `/run/nastra/agent.sock`（目录 0750、socket 0660、root:nastra-agent）与 agent 通信。web 的 `SupplementaryGroups=nastra-agent` 只是让普通用户能连 socket，真正的授权由 agent 的 `SO_PEERCRED` UID 校验决定：`NASTRA_AGENT_WEB_UID` 在安装时写入真实 `nastra` UID（`/etc/nastra/agent.env`），不是默认 0。web 不可达 agent 时所有特权操作失败关闭，绝不本地回退。web unit 带 `NoNewPrivileges` / `ProtectSystem=strict` / `ProtectHome` / `PrivateTmp` 沙箱，只额外给一项窄能力 `AmbientCapabilities=CAP_NET_BIND_SERVICE`，用于可选的 80/443 TLS 跳转（`tls.redirect_enabled`，默认关）绑定低端口；没有其他 capability。
 
 ## agent 的规则
 
