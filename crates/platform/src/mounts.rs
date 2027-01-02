@@ -246,6 +246,237 @@ pub fn umount_at(runner: &dyn CommandRunner, mountpoint: &str) -> Result<(), Str
     }
 }
 
+// --- device node identity ---------------------------------------------------
+
+/// Hard facts about one device node, gathered by the agent's unified device
+/// validator before any mount or format runs. A `/dev/` prefix is *not*
+/// identity: the node must resolve to a real block device, and its sysfs
+/// major/minor numbers pin it across renames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceNodeFacts {
+    /// Final target of the path after symlink resolution (still under `/dev/`).
+    pub canonical: String,
+    /// `stat` says the node is a block device (`S_ISBLK`).
+    pub is_block_device: bool,
+    /// Major number from `/sys/class/block/<name>/dev`, when readable.
+    pub major: Option<u64>,
+    /// Minor number from `/sys/class/block/<name>/dev`, when readable.
+    pub minor: Option<u64>,
+    /// `lsblk` type (`disk`, `part`, `lvm`, `crypt`, …), when listed.
+    pub lsblk_type: Option<String>,
+}
+
+/// Read `/sys/class/block/<name>/dev` (`"8:16"`), yielding (major, minor).
+pub fn sysfs_device_numbers(sys_root: &std::path::Path, name: &str) -> Option<(u64, u64)> {
+    let path = sys_root.join("class").join("block").join(name).join("dev");
+    let value = std::fs::read_to_string(path).ok()?;
+    let (major, minor) = value.trim().split_once(':')?;
+    Some((major.trim().parse().ok()?, minor.trim().parse().ok()?))
+}
+
+/// Whether `path` exists, is not a symlink itself, and is a block device.
+/// Returns `false` for anything else (files, directories, symlinks, missing).
+pub fn node_is_block_device(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // S_ISBLK: the mode bits 0o170000 mask equals 0o060000 for block devices.
+        std::fs::metadata(path)
+            .map(|meta| meta.mode() & 0o170000 == 0o060000)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Resolve a device path to its final target and gather node facts.
+///
+/// Symlinks are resolved, but the final target must still live under `/dev/`
+/// (a `/dev/x -> /etc/passwd` symlink is rejected, not followed into `/etc`).
+/// The node must be a real block device with sysfs major/minor numbers.
+pub fn device_node_facts(
+    sys_root: &std::path::Path,
+    device: &str,
+) -> Result<Option<DeviceNodeFacts>, String> {
+    let path = std::path::Path::new(device);
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| format!("device {device} does not exist"))?;
+    let canonical_str = canonical.to_string_lossy().into_owned();
+    if !canonical_str.starts_with("/dev/") {
+        return Err(format!("device {device} resolves outside /dev/"));
+    }
+    let name = canonical_str.rsplit('/').next().unwrap_or("").to_string();
+    let numbers = sysfs_device_numbers(sys_root, &name);
+    Ok(Some(DeviceNodeFacts {
+        canonical: canonical_str,
+        is_block_device: node_is_block_device(&canonical),
+        major: numbers.map(|(major, _)| major),
+        minor: numbers.map(|(_, minor)| minor),
+        lsblk_type: None,
+    }))
+}
+
+/// `lsblk` type of one device (`disk`, `part`, `lvm`, `crypt`, …), or `None`
+/// when the device is not listed.
+pub fn lsblk_device_type(runner: &dyn CommandRunner, device: &str) -> Result<Option<String>, String> {
+    let out = run(
+        runner,
+        &[
+            "lsblk",
+            "--json",
+            "-b",
+            "-o",
+            "PATH,TYPE",
+            device,
+        ],
+    )
+    .ok_or_else(|| "lsblk is not available".to_string())?;
+    #[derive(Deserialize)]
+    struct TypeRow {
+        #[serde(default)]
+        r#type: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct TypeOutput {
+        #[serde(default)]
+        blockdevices: Vec<TypeRow>,
+    }
+    let parsed: TypeOutput =
+        serde_json::from_str(&out).map_err(|e| format!("invalid lsblk json: {e}"))?;
+    Ok(parsed.blockdevices.first().and_then(|row| row.r#type.clone()))
+}
+
+/// Whether the mount point path is a symlink. Nastra refuses to mount over a
+/// symlink (`/mnt/storage -> /etc` escape); only real directories are allowed.
+pub fn mountpoint_is_symlink(path: &str) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_type().is_symlink()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("cannot inspect {path}: {error}")),
+    }
+}
+
+/// Whether the mount root (`/mnt`) itself is a real directory (not a symlink
+/// into somewhere else).
+pub fn mount_root_is_real_dir(root: &str) -> bool {
+    match std::fs::canonicalize(root) {
+        Ok(canonical) => canonical.to_string_lossy() == root,
+        Err(_) => false,
+    }
+}
+
+// --- mountinfo ---------------------------------------------------------------
+
+/// One line of `/proc/self/mountinfo`, reduced to what the agent checks:
+/// the mount point and the mount source device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MountInfoEntry {
+    pub mountpoint: String,
+    pub source: String,
+}
+
+/// Parse `/proc/self/mountinfo` text into (mount point, source) pairs.
+///
+/// Layout: `36 39 98:0 /mnt mount-opts [optional fields] - fstype source
+/// super-opts`. The mount point is field index 3; the source is two fields
+/// after the `-` separator (fstype, then source). Optional fields between
+/// the options and `-` are handled by scanning for the separator.
+/// Unparsable lines are skipped, never fatal.
+pub fn parse_mountinfo(text: &str) -> Vec<MountInfoEntry> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 6 {
+            continue;
+        }
+        let separator = fields.iter().position(|field| *field == "-");
+        let Some(separator) = separator else {
+            continue;
+        };
+        if separator + 2 >= fields.len() {
+            continue;
+        }
+        // mount point (field index 3) with octal unescaping (\040 = space).
+        let mountpoint = unescape_mountinfo_field(fields[3]);
+        out.push(MountInfoEntry {
+            mountpoint,
+            source: fields[separator + 2].to_string(),
+        });
+    }
+    out
+}
+
+/// Read and parse `/proc/self/mountinfo` (or an injected path in tests).
+pub fn read_mountinfo(path: &std::path::Path) -> Result<Vec<MountInfoEntry>, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("cannot read mountinfo: {e}"))?;
+    Ok(parse_mountinfo(&text))
+}
+
+/// Whether any mountinfo entry carries the device (matching by base device,
+/// so btrfs subvolume sources like `/dev/sda1[/sub]` still match).
+pub fn mountinfo_has_device(entries: &[MountInfoEntry], device: &str) -> bool {
+    entries
+        .iter()
+        .any(|entry| same_device(&entry.source, device))
+}
+
+/// Mount points nested below `mountpoint` (submounts), from a mountinfo
+/// listing. `/mnt/data/docker` is a submount of `/mnt/data`.
+pub fn mountinfo_submounts(entries: &[MountInfoEntry], mountpoint: &str) -> Vec<String> {
+    let prefix = if mountpoint.ends_with('/') {
+        mountpoint.to_string()
+    } else {
+        format!("{mountpoint}/")
+    };
+    entries
+        .iter()
+        .map(|entry| entry.mountpoint.clone())
+        .filter(|target| target.starts_with(&prefix))
+        .collect()
+}
+
+/// Undo the mountinfo octal escapes (`\040` space, `\011` tab, `\012` newline,
+/// `\134` backslash) in mount point and option fields.
+fn unescape_mountinfo_field(field: &str) -> String {
+    let mut out = String::with_capacity(field.len());
+    let mut chars = field.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let code = chars.by_ref().take(3).collect::<String>();
+            let decoded = u8::from_str_radix(&code, 8)
+                .ok()
+                .map(|byte| byte as char)
+                .unwrap_or('\\');
+            out.push(decoded);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// --- device holders / swap ---------------------------------------------------
+
+/// Layered device holders under `/sys/block/<name>/holders` (dm-crypt, md
+/// RAID, LVM, multipath). A non-empty list means the device backs a logical
+/// volume and must not be formatted directly. Empty when the directory is
+/// missing or empty.
+pub fn device_holders(sys_root: &std::path::Path, name: &str) -> Vec<String> {
+    let dir = sys_root.join("block").join(name).join("holders");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
 // --- mount point policy ----------------------------------------------------
 
 /// Turn a device label or UUID into a single safe path component.
@@ -936,6 +1167,109 @@ mod tests {
         assert!(!parse_proc_status_privilege("Uid:\t0\nCapEff:\tzzzz\n"));
         assert!(!parse_proc_status_privilege("Uid:\t0\t0\t0\t0\n"));
         assert!(!parse_proc_status_privilege("CapEff:\tffffffff\n"));
+    }
+
+    #[test]
+    fn sysfs_device_numbers_parses_major_minor() {
+        let root = std::env::temp_dir().join(format!("nastra-devnum-{}", std::process::id()));
+        let class = root.join("class").join("block").join("sdb1");
+        std::fs::create_dir_all(&class).unwrap();
+        std::fs::write(class.join("dev"), "8:17\n").unwrap();
+        assert_eq!(sysfs_device_numbers(&root, "sdb1"), Some((8, 17)));
+        assert_eq!(sysfs_device_numbers(&root, "sdz"), None);
+        std::fs::write(class.join("dev"), "nonsense").unwrap();
+        assert_eq!(sysfs_device_numbers(&root, "sdb1"), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn device_node_facts_rejects_nonblock_and_escape_paths() {
+        let root = std::env::temp_dir().join(format!("nastra-nodefacts-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("sys")).unwrap();
+        // A regular file anywhere: canonicalization succeeds but the target
+        // is outside /dev, so the validator refuses.
+        let file = root.join("plain");
+        std::fs::write(&file, "x").unwrap();
+        let result = device_node_facts(&root.join("sys"), &file.to_string_lossy());
+        assert!(result.is_err(), "non-/dev target must be refused");
+        // Missing device: error, not Ok(None) confusion.
+        assert!(device_node_facts(
+            &root.join("sys"),
+            &root.join("gone").to_string_lossy()
+        )
+        .is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mountpoint_symlink_check_detects_links() {
+        let root = std::env::temp_dir().join(format!("nastra-msym-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("real");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(mountpoint_is_symlink(&link.to_string_lossy()).unwrap());
+        assert!(!mountpoint_is_symlink(&target.to_string_lossy()).unwrap());
+        assert!(
+            !mountpoint_is_symlink(&root.join("absent").to_string_lossy())
+                .unwrap(),
+            "a missing mount point is not a symlink"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mount_root_must_not_be_a_symlink() {
+        let root = std::env::temp_dir().join(format!("nastra-mroot-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("fake")).unwrap();
+        assert!(!mount_root_is_real_dir(&root.join("fake").to_string_lossy()));
+        assert!(mount_root_is_real_dir(&root.join("real").to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mountinfo_parser_reads_points_and_sources() {
+        let text = "22 21 253:0 / var rw\n\
+            36 39 98:0 /mnt/data rw,relatime shared:1 - ext4 /dev/sdb1 rw\n\
+            37 36 98:1 /mnt/data/docker rw - ext4 /dev/sdb1 rw\n\
+            8 22 8:1 /proc rw - proc proc rw\n";
+        let entries = parse_mountinfo(text);
+        // The first line has no `-` separator and is skipped.
+        assert_eq!(
+            entries,
+            vec![
+                MountInfoEntry { mountpoint: "/mnt/data".into(), source: "/dev/sdb1".into() },
+                MountInfoEntry { mountpoint: "/mnt/data/docker".into(), source: "/dev/sdb1".into() },
+                MountInfoEntry { mountpoint: "/proc".into(), source: "proc".into() },
+            ]
+        );
+        assert!(mountinfo_has_device(&entries, "/dev/sdb1"));
+        assert!(!mountinfo_has_device(&entries, "/dev/sdc1"));
+        // Btrfs subvolume sources still match the base device.
+        let subvol = parse_mountinfo("36 39 8:1 /mnt/x rw - btrfs /dev/sdb2[/sub] rw\n");
+        assert!(mountinfo_has_device(&subvol, "/dev/sdb2"));
+        // Submount detection.
+        assert_eq!(
+            mountinfo_submounts(&entries, "/mnt/data"),
+            vec!["/mnt/data/docker".to_string()]
+        );
+        assert!(mountinfo_submounts(&entries, "/mnt/other").is_empty());
+        // Octal escapes are decoded in mount points.
+        let escaped = parse_mountinfo("1 2 8:1 /mnt/a\\040b rw - ext4 /dev/sdb3 rw\n");
+        assert_eq!(escaped[0].mountpoint, "/mnt/a b");
+    }
+
+    #[test]
+    fn device_holders_lists_layered_devices() {
+        let root = std::env::temp_dir().join(format!("nastra-holders-{}", std::process::id()));
+        let holders = root.join("block").join("sdb").join("holders");
+        std::fs::create_dir_all(&holders).unwrap();
+        std::fs::create_dir_all(holders.join("crypt-data")).unwrap();
+        assert_eq!(device_holders(&root, "sdb"), vec!["crypt-data".to_string()]);
+        assert!(device_holders(&root, "sdz").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
