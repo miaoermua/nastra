@@ -124,6 +124,11 @@ fn contained_via_openat2(target: &Path, allowed: &[PathBuf]) -> bool {
         let Ok(rel) = canonical.strip_prefix(root) else {
             continue;
         };
+        if rel.as_os_str().is_empty() {
+            // The canonical target *is* the allowed root; there is nothing
+            // to probe below it (openat2 would reject the empty path).
+            return true;
+        }
         // SAFETY: root is a NUL-terminated C string buffer owned by `root`;
         // the syscall only reads it.
         let dirfd = unsafe {
